@@ -29,6 +29,21 @@ from fastapi.staticfiles import StaticFiles
 
 FROZEN = getattr(sys, "frozen", False)                         # True, wenn als Nova.exe gestartet
 BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))   # gebündelte Dateien
+
+if FROZEN and "--after-update" in sys.argv and os.environ.get("NOVA_FRESH") != "1":
+    # Ältere Versionen starten die neue exe mit ihrer eigenen PyInstaller-Umgebung. Dann würde diese
+    # den Temp-Ordner der alten Version benutzen, der gleich gelöscht wird -> sofort sauber neu starten.
+    _env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("_MEIPASS", "_PYI_"))}
+    _env.update(PYINSTALLER_RESET_ENVIRONMENT="1", NOVA_FRESH="1")
+    try:
+        import ctypes
+        ctypes.windll.kernel32.SetDllDirectoryW(None)
+    except Exception:
+        pass
+    subprocess.Popen([sys.executable] + sys.argv[1:], env=_env, cwd=str(Path(sys.executable).parent),
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     creationflags=0x00000008 | 0x00000200)
+    os._exit(0)
 if FROZEN:
     DATA_DIR = Path(os.environ.get("APPDATA", Path.home())) / "Nova"
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -1152,10 +1167,29 @@ async def install_update():
 
     def restart():
         time.sleep(1.0)                  # Antwort an das Fenster noch rausschicken
-        subprocess.Popen([str(EXE_PATH), "--after-update"], cwd=str(EXE_PATH.parent))
+        # Die neue exe muss sich frisch entpacken. Ohne saubere Umgebung würde sie den Temp-Ordner
+        # (_MEI…) der alten Version weiterbenutzen, der beim Beenden der alten gelöscht wird
+        # -> "Directory ...\_MEI…\static does not exist".
+        if IS_WIN:
+            try:
+                import ctypes
+                ctypes.windll.kernel32.SetDllDirectoryW(None)
+            except Exception:
+                pass
+        subprocess.Popen([str(EXE_PATH), "--after-update"], cwd=str(EXE_PATH.parent), env=fresh_env(),
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         creationflags=0x00000008 | 0x00000200 if IS_WIN else 0)  # DETACHED + NEW_GROUP
         os._exit(0)
     import threading
     threading.Thread(target=restart, daemon=True).start()
+
+
+def fresh_env():
+    """Umgebung ohne PyInstaller-Variablen der laufenden Nova (für einen sauberen Neustart)."""
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("_MEIPASS", "_PYI_"))}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    env["NOVA_FRESH"] = "1"
+    return env
 
 
 def cleanup_old_exe():
