@@ -27,6 +27,21 @@ PyInstaller.__main__.run([
     "--hidden-import", "pyautogui",
     "--hidden-import", "pyperclip",
     "--hidden-import", "pygetwindow",
+    # eigenes Programmfenster (WebView2 über pythonnet)
+    "--collect-all", "webview",
+    "--collect-all", "pythonnet",
+    "--collect-all", "clr_loader",
+    "--hidden-import", "clr",
+    # eigene Spracherkennung (Whisper)
+    "--collect-all", "faster_whisper",
+    "--collect-all", "ctranslate2",
+    "--collect-binaries", "onnxruntime",
+    "--collect-submodules", "onnxruntime.capi",
+    "--collect-all", "av",
+    "--collect-all", "tokenizers",
+    "--collect-submodules", "huggingface_hub",
+    "--exclude-module", "torch",
+    "--exclude-module", "matplotlib",
     "server.py",
 ])
 print("\nFertig: dist/Nova.exe  (Version", Path("version.txt").read_text(encoding="utf-8-sig").strip() + ")")
