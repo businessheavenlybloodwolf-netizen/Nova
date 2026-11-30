@@ -186,6 +186,29 @@ def first_run_setup():
     save_settings(result["values"])
 
 
+def ensure_single_instance():
+    """Nur eine Nova gleichzeitig (Windows-Mutex). Ein zweiter Start beendet sich still."""
+    if not IS_WIN:
+        return
+    import ctypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateMutexW.restype = ctypes.c_void_p
+    wait = 15 if "--after-update" in sys.argv else 0     # nach Update: warten, bis die alte Version weg ist
+    t0 = time.time()
+    while True:
+        handle = k32.CreateMutexW(None, False, "Local\\NovaAssistant_SingleInstance")
+        if ctypes.get_last_error() != 183:                  # 183 = ERROR_ALREADY_EXISTS
+            globals()["_INSTANCE_MUTEX"] = handle           # Handle offen halten, solange Nova läuft
+            return
+        k32.CloseHandle(ctypes.c_void_p(handle))
+        if time.time() - t0 >= wait:
+            print(f"{datetime.now():%H:%M:%S} Nova läuft bereits – zweiter Start wird beendet.")
+            os._exit(0)
+        time.sleep(0.25)
+
+
+if __name__ == "__main__":
+    ensure_single_instance()
 first_run_setup()
 
 
@@ -1089,6 +1112,9 @@ if __name__ == "__main__":
         uvicorn.Server(config).run()
     except BaseException as e:
         if isinstance(e, KeyboardInterrupt):
+            os._exit(0)
+        if nova_running_on(port):          # Port wurde von einer anderen Nova belegt -> kein Fehler zeigen
+            print("Port gehört bereits einer laufenden Nova – beende diese Instanz.")
             os._exit(0)
         tb = traceback.format_exc()
         print(tb)
