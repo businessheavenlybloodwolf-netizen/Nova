@@ -74,7 +74,11 @@ DEFAULTS = {
     "TTS_VOICE": "de-DE-ConradNeural",
     "TTS_RATE": "+8%",
     "CONFIRM_COMMANDS": "1",
+    "WINDOW_MODE": "app",       # app = eigenes Programmfenster, edge = Edge-App-Fenster (alt)
+    "STT_ENGINE": "whisper",    # whisper = eigene Spracherkennung (lokal), browser = Edge-Spracherkennung
+    "STT_MODEL": "small",       # Whisper-Modell: base | small | medium
 }
+SELFTEST = "--selftest" in sys.argv
 
 
 WOCHENTAGE = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
@@ -266,15 +270,21 @@ def show_existing_window():
             except Exception:
                 continue
             if info.get("nova"):
-                if not info.get("clients") and not info.get("opening"):
+                if info.get("mode") == "app":
+                    try:
+                        httpx.post(f"http://127.0.0.1:{port}/focus", timeout=2)
+                    except Exception:
+                        pass
+                elif not info.get("clients") and not info.get("opening"):
                     launch_window(port)
                 return
         time.sleep(1)
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and not SELFTEST:
     ensure_single_instance()
-first_run_setup()
+if not SELFTEST:
+    first_run_setup()
 
 
 # --------------------------------------------------------------------------
@@ -862,6 +872,68 @@ async def run_openai_style(provider, text, history, send, ask):
 
 
 # --------------------------------------------------------------------------
+# Spracherkennung (Whisper, lokal) – das eigene Programmfenster hat keine Edge-Spracherkennung
+# --------------------------------------------------------------------------
+import threading
+
+STT = {"model": None, "name": None, "state": "idle", "error": None}
+_stt_lock = threading.Lock()
+STT_SIZES = {"base": "ca. 150 MB", "small": "ca. 500 MB", "medium": "ca. 1,5 GB"}
+# Typische Whisper-"Halluzinationen" bei Stille/Rauschen (stammen aus Untertitel-Trainingsdaten)
+STT_JUNK = ("untertitel", "amara.org", "vielen dank für's zuschauen", "vielen dank fürs zuschauen",
+            "danke fürs zuschauen", "bis zum nächsten mal", "swr 20", "zdf", "copyright")
+
+
+def stt_model():
+    """Lädt das Whisper-Modell (beim ersten Mal wird es heruntergeladen)."""
+    name = cfg("STT_MODEL") if cfg("STT_MODEL") in STT_SIZES else "small"
+    with _stt_lock:
+        if STT["model"] is None or STT["name"] != name:
+            STT.update(state="loading", error=None, model=None)
+            try:
+                os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+                os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+                from faster_whisper import WhisperModel
+                print(f"Spracherkennung: lade Whisper-{name} …")
+                STT["model"] = WhisperModel(name, device="cpu", compute_type="int8",
+                                            download_root=str(DATA_DIR / "whisper"),
+                                            cpu_threads=max(2, min(8, (os.cpu_count() or 4) // 2)))
+                STT.update(name=name, state="ready")
+                print("Spracherkennung bereit.")
+            except Exception as e:
+                STT.update(state="error", error=f"{type(e).__name__}: {e}")
+                print("Spracherkennung-Fehler:", STT["error"])
+                raise
+    return STT["model"]
+
+
+def stt_preload():
+    if cfg("STT_ENGINE") == "whisper":
+        try:
+            stt_model()
+        except Exception:
+            pass
+
+
+def transcribe(pcm16: bytes) -> str:
+    import numpy as np
+    audio = np.frombuffer(pcm16, dtype=np.int16).astype(np.float32) / 32768.0
+    if audio.size < 16000 * 0.3:
+        return ""
+    model = stt_model()
+    with _stt_lock:
+        segs, _info = model.transcribe(audio, language="de", beam_size=2, vad_filter=True,
+                                       vad_parameters={"min_silence_duration_ms": 400},
+                                       condition_on_previous_text=False, hotwords=cfg("ASSISTANT_NAME"))
+        parts = [sg.text for sg in segs if sg.no_speech_prob < 0.6 and sg.avg_logprob > -1.0]
+    text = " ".join(t.strip() for t in parts).strip()
+    low = text.lower()
+    if not re.search(r"\w", low) or any(j in low for j in STT_JUNK):
+        return ""
+    return text
+
+
+# --------------------------------------------------------------------------
 # Ablauf pro Nachricht
 # --------------------------------------------------------------------------
 async def run_tool(name, inp, send, ask):
@@ -934,11 +1006,14 @@ LIFE = {"seen_client": False, "last_client": time.time(), "window_opened": 0.0, 
 
 async def shutdown_watcher():
     """Beendet Nova, wenn 20 s lang keine Nova-Seite mehr verbunden war (Fenster geschlossen)."""
-    if os.getenv("OPEN_WINDOW", "1") != "1":
+    if os.getenv("OPEN_WINDOW", "1") != "1" or SELFTEST:
         return
     started = time.time()
     while True:
         await asyncio.sleep(5)
+        if WINDOW["win"] or LIFE.get("app_mode"):   # eigenes Fenster: Nova endet, wenn das Fenster zu ist
+            started = LIFE["last_client"] = time.time()
+            continue
         # Nach einem Update verbindet sich normalerweise das alte Fenster neu. Passiert das nicht,
         # öffnet Nova selbst ein Fenster, statt unsichtbar im Hintergrund zu laufen.
         if not LIFE["seen_client"] and not LIFE["window_opened"] and time.time() - started > 45:
@@ -966,6 +1041,8 @@ def public_config():
         "GEMINI_MODEL": cfg("GEMINI_MODEL"), "CLAUDE_MODEL": cfg("CLAUDE_MODEL"),
         "TTS_VOICE": cfg("TTS_VOICE"), "CONFIRM_COMMANDS": cfg("CONFIRM_COMMANDS") == "1",
         "MIC_DEVICE": cfg("MIC_DEVICE"), "CAM_DEVICE": cfg("CAM_DEVICE"),
+        "STT_ENGINE": cfg("STT_ENGINE"), "STT_MODEL": cfg("STT_MODEL"), "WINDOW_MODE": cfg("WINDOW_MODE"),
+        "appWindow": bool(WINDOW["win"]),
         "hasGeminiKey": bool(os.getenv("GEMINI_API_KEY")), "hasClaudeKey": bool(os.getenv("ANTHROPIC_API_KEY")),
         "ollamaInstalled": bool(ollama_installed()), "version": _bundled_text("version.txt", "dev"),
     }
@@ -974,7 +1051,7 @@ def public_config():
 @app.get("/ping")
 async def ping():
     """Für einen zweiten Start: Läuft hier Nova, und ist schon ein Fenster offen?"""
-    return JSONResponse({"nova": True, "clients": len(CLIENTS),
+    return JSONResponse({"nova": True, "clients": len(CLIENTS), "mode": "app" if WINDOW["win"] else "edge",
                          "opening": time.time() - LIFE["window_opened"] < 30})
 
 
@@ -987,7 +1064,7 @@ async def config():
 async def settings(req: Request):
     data = await req.json()
     allowed = {"PROVIDER", "OLLAMA_MODEL", "GEMINI_MODEL", "CLAUDE_MODEL", "TTS_VOICE", "ASSISTANT_NAME",
-               "GEMINI_API_KEY", "ANTHROPIC_API_KEY"}
+               "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "STT_ENGINE", "STT_MODEL", "WINDOW_MODE"}
     values = {k: str(v).strip() for k, v in data.items() if k in allowed and str(v).strip()}
     for k in ("MIC_DEVICE", "CAM_DEVICE"):          # leer = Windows-Standardgerät
         if k in data:
@@ -998,8 +1075,13 @@ async def settings(req: Request):
         values["CONFIRM_COMMANDS"] = "1" if data["CONFIRM_COMMANDS"] else "0"
     if values.get("PROVIDER") and values["PROVIDER"] not in PROVIDERS:
         return JSONResponse({"error": "unbekanntes Gehirn"}, status_code=400)
+    if values.get("STT_ENGINE", "whisper") not in ("whisper", "browser") or \
+            values.get("STT_MODEL", "small") not in STT_SIZES or values.get("WINDOW_MODE", "app") not in ("app", "edge"):
+        return JSONResponse({"error": "ungültiger Wert"}, status_code=400)
     save_settings(values)
     _gemini_model_cache.clear()
+    if cfg("STT_ENGINE") == "whisper" and STT["name"] != cfg("STT_MODEL"):
+        threading.Thread(target=stt_preload, daemon=True).start()
     return JSONResponse(public_config())
 
 
@@ -1010,6 +1092,42 @@ async def open_sound_settings():
     except Exception as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
     return JSONResponse({"ok": True})
+
+
+async def stt_job(msg, send):
+    try:
+        if STT["state"] != "ready":
+            await send({"type": "stt_status", "text": f"lade Spracherkennung (einmalig {STT_SIZES.get(cfg('STT_MODEL'), '')})…"})
+        pcm = base64.b64decode(msg.get("data") or "")
+        text = await asyncio.to_thread(transcribe, pcm)
+        await send({"type": "transcript", "text": text, "id": msg.get("id")})
+    except Exception as e:
+        await send({"type": "transcript", "text": "", "id": msg.get("id"),
+                    "error": f"Spracherkennung fehlgeschlagen: {type(e).__name__}: {e}"})
+
+
+WINDOW = {"win": None}
+
+
+@app.post("/focus")
+async def focus():
+    """Zweiter Start der Nova.exe: vorhandenes Fenster nach vorne holen."""
+    w = WINDOW["win"]
+    if w:
+        try:
+            w.restore()
+            w.show()
+            w.on_top = True
+            await asyncio.sleep(0.3)
+            w.on_top = False
+        except Exception as e:
+            print("Fokus:", e)
+    return JSONResponse({"ok": bool(w)})
+
+
+@app.get("/stt/status")
+async def stt_status():
+    return JSONResponse({k: STT[k] for k in ("name", "state", "error")})
 
 
 @app.websocket("/ws")
@@ -1079,6 +1197,8 @@ async def ws_endpoint(ws: WebSocket):
                 fut = pending.get(msg.get("id"))
                 if fut and not fut.done():
                     fut.set_result(bool(msg.get("ok")))
+            elif kind == "audio_in":
+                asyncio.create_task(stt_job(msg, send))
             elif kind == "stop":
                 stop_current()
             elif kind == "reset":
@@ -1294,11 +1414,124 @@ def open_window(port, wait=True):
     launch_window(port)   # Nova beendet sich über shutdown_watcher, sobald das Fenster zu ist
 
 
+def make_server(port):
+    import uvicorn
+    ucfg = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", log_config=None,
+                          ws=("websockets-sansio" if "websockets-sansio" in uvicorn.config.WS_PROTOCOLS
+                              else "websockets") if FROZEN else "auto", http="h11" if FROZEN else "auto",
+                          loop="asyncio")
+    return uvicorn.Server(ucfg)
+
+
+def run_app_window(port):
+    """Nova als eigenes Programmfenster (WebView2, ohne Edge-Browser). False = nicht möglich."""
+    try:
+        import webview
+    except Exception as e:
+        print("Programmfenster nicht verfügbar (pywebview):", repr(e))
+        return False
+    os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
+        "--disable-features=ElasticOverscroll --autoplay-policy=no-user-gesture-required "
+        "--use-fake-ui-for-media-stream")
+    if not wait_for_server(port):
+        show_error("Nova", "Der Nova-Server ist nicht gestartet.\n\nDetails stehen in:\n" + str(DATA_DIR / "nova.log"))
+        os._exit(1)
+    try:
+        win = webview.create_window(cfg("ASSISTANT_NAME"), f"http://127.0.0.1:{port}/?app=1", width=1280, height=800,
+                                    min_size=(760, 520), background_color="#02030a")
+        WINDOW["win"] = win
+        LIFE["app_mode"] = True
+        webview.start(gui="edgechromium" if IS_WIN else None, private_mode=False,
+                      storage_path=str(DATA_DIR / "webview"))
+    except Exception as e:
+        print("Programmfenster fehlgeschlagen – nehme Edge:", repr(e))
+        WINDOW["win"] = None
+        LIFE["app_mode"] = False
+        return False
+    return True
+
+
+def selftest():
+    """Wird vom GitHub-Build aufgerufen (Nova.exe --selftest): prüft, ob alles in der exe steckt."""
+    results, ok = [], True
+
+    def check(name, fn):
+        nonlocal ok
+        t0 = time.time()
+        try:
+            info = fn()
+            results.append(f"OK    {name} ({time.time() - t0:.1f}s) {info or ''}")
+        except Exception as e:
+            ok = False
+            results.append(f"FEHLER {name}: {type(e).__name__}: {e}")
+
+    def static_files():
+        for f in ("index.html", "three.module.min.js"):
+            if not (BASE / "static" / f).exists():
+                raise FileNotFoundError(f)
+
+    def server():
+        port = next(p for p in range(PORT + 100, PORT + 150) if port_free(p))
+        srv = make_server(port)
+        threading.Thread(target=srv.run, daemon=True).start()
+        if not wait_for_server(port, 20):
+            raise RuntimeError("Server antwortet nicht")
+        r = httpx.get(f"http://127.0.0.1:{port}/static/three.module.min.js", timeout=5)
+        r.raise_for_status()
+        srv.should_exit = True
+        return f"Port {port}"
+
+    def window_libs():
+        import webview  # noqa: F401
+        if IS_WIN:
+            import clr  # noqa: F401  (pythonnet für WebView2)
+            from webview.platforms import winforms  # noqa: F401
+        return "pywebview " + getattr(webview, "__version__", "?")
+
+    def whisper():
+        import asyncio as aio
+        import io as _io
+        from faster_whisper import WhisperModel, decode_audio
+        os.environ["STT_MODEL"] = "base"
+        sample = "Nova, öffne bitte Spotify und mach die Musik leiser."
+        try:
+            import edge_tts
+
+            async def tts():
+                buf = bytearray()
+                async for ch in edge_tts.Communicate(sample, "de-DE-KatjaNeural").stream():
+                    if ch["type"] == "audio":
+                        buf.extend(ch["data"])
+                return bytes(buf)
+            audio = decode_audio(_io.BytesIO(aio.run(tts())), sampling_rate=16000)
+        except Exception as e:
+            return f"(keine Testsprache: {e}) Modul geladen: {WhisperModel.__name__}"
+        import numpy as np
+        pcm = (np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes()
+        text = transcribe(pcm)
+        if "spotify" not in text.lower():
+            raise RuntimeError(f"falsch erkannt: {text!r}")
+        silence = transcribe(np.zeros(16000 * 2, dtype=np.int16).tobytes())
+        if silence:
+            raise RuntimeError(f"Stille erkannt als {silence!r}")
+        return f"erkannt: {text!r}"
+
+    check("Statische Dateien", static_files)
+    check("Web-Server", server)
+    check("Programmfenster-Bibliotheken", window_libs)
+    check("Spracherkennung Whisper", whisper)
+    report = f"Nova-Selbsttest {VERSION}\n" + "\n".join(results) + f"\nERGEBNIS: {'OK' if ok else 'FEHLER'}\n"
+    print(report)
+    (DATA_DIR / "selftest.txt").write_text(report, encoding="utf-8")
+    os._exit(0 if ok else 1)
+
+
 if __name__ == "__main__":
-    import threading
     import traceback
 
     print(f"\n===== Start {datetime.now():%d.%m.%Y %H:%M:%S} – Version {VERSION} =====")
+    if SELFTEST:
+        selftest()
     port = PORT
     if "--after-update" in sys.argv:
         for _ in range(40):              # warten, bis die alte Version den Port freigibt
@@ -1310,22 +1543,41 @@ if __name__ == "__main__":
         if nova_running_on(port):
             # Nova läuft schon (z. B. noch im Hintergrund) -> nur Fenster öffnen
             print("Nova läuft bereits – öffne nur das Fenster.")
-            open_window(port, wait=False)
+            show_existing_window()
             sys.exit(0)
         port = next((p for p in range(PORT + 1, PORT + 50) if port_free(p)), PORT)
         print(f"Port {PORT} ist belegt – nutze {port}.")
 
     LIFE["port"] = port
     print(f"{cfg('ASSISTANT_NAME')} startet auf http://127.0.0.1:{port} – Gehirn: {PROVIDERS.get(cfg('PROVIDER'), '?')}")
-    if os.getenv("OPEN_WINDOW", "1") == "1" and "--after-update" not in sys.argv:
-        threading.Thread(target=open_window, args=(port,), daemon=True).start()
+    threading.Thread(target=stt_preload, daemon=True).start()
+    want_window = os.getenv("OPEN_WINDOW", "1") == "1"
     try:
-        import uvicorn
-        ucfg = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", log_config=None,
-                                ws=("websockets-sansio" if "websockets-sansio" in uvicorn.config.WS_PROTOCOLS
-                                    else "websockets") if FROZEN else "auto", http="h11" if FROZEN else "auto",
-                                loop="asyncio")
-        uvicorn.Server(ucfg).run()
+        srv = make_server(port)
+        if want_window and cfg("WINDOW_MODE") == "app":
+            # Server im Hintergrund, Fenster im Hauptthread (muss bei WebView2 so sein)
+            errors = []
+
+            def serve():
+                try:
+                    srv.run()
+                except BaseException as e:
+                    errors.append(e)
+                    print(traceback.format_exc())
+            t = threading.Thread(target=serve, daemon=True)
+            t.start()
+            if run_app_window(port):
+                print(f"{datetime.now():%H:%M:%S} Fenster geschlossen – Nova beendet sich.")
+                os._exit(0)
+            if errors:
+                raise errors[0]
+            # Programmfenster ging nicht -> wie früher mit Edge weitermachen
+            open_window(port, wait=True)
+            t.join()
+            os._exit(0)
+        if want_window and "--after-update" not in sys.argv:
+            threading.Thread(target=open_window, args=(port,), daemon=True).start()
+        srv.run()
     except BaseException as e:
         if isinstance(e, KeyboardInterrupt):
             os._exit(0)
