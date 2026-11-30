@@ -1,0 +1,32 @@
+"""Baut Nova.exe mit PyInstaller. Wird von build_exe.bat und von GitHub Actions benutzt."""
+import os
+from pathlib import Path
+
+import PyInstaller.__main__
+
+ROOT = Path(__file__).parent
+os.chdir(ROOT)
+for name, default in (("version.txt", "dev"), ("update_repo.txt", "")):
+    if not Path(name).exists():
+        Path(name).write_text(default, encoding="utf-8")
+
+sep = os.pathsep
+PyInstaller.__main__.run([
+    "--noconfirm", "--clean", "--onefile", "--noconsole",
+    "--name", "Nova", "--icon", "nova.ico",
+    "--add-data", f"static{sep}static",
+    "--add-data", f"version.txt{sep}.",
+    "--add-data", f"update_repo.txt{sep}.",
+    "--collect-submodules", "uvicorn",
+    "--collect-submodules", "websockets",
+    "--collect-submodules", "openai",
+    "--collect-all", "edge_tts",
+    "--collect-all", "certifi",
+    "--hidden-import", "anthropic",
+    "--hidden-import", "tkinter",
+    "--hidden-import", "pyautogui",
+    "--hidden-import", "pyperclip",
+    "--hidden-import", "pygetwindow",
+    "server.py",
+])
+print("\nFertig: dist/Nova.exe  (Version", Path("version.txt").read_text(encoding="utf-8-sig").strip() + ")")
