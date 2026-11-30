@@ -75,6 +75,24 @@ jobs:
           Write-Host "Exit-Code: $($p.ExitCode)  Groesse: $([math]::Round((Get-Item dist\Nova.exe).Length / 1MB)) MB"
           if ($p.ExitCode -ne 0) { exit 1 }
 
+      - name: Fenstertest (öffnet sich das Programmfenster?)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $d = "$env:APPDATA\Nova"; New-Item -ItemType Directory -Force $d | Out-Null
+          Set-Content "$d\.env" "PROVIDER=ollama`nWINDOW_MODE=app`nSTT_MODEL=base"
+          $p = Start-Process -FilePath dist\Nova.exe -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 40; $i++) {
+            Start-Sleep 2
+            try { $r = Invoke-RestMethod http://127.0.0.1:8765/ping -TimeoutSec 2; Write-Host "ping: $($r | ConvertTo-Json -Compress)"
+                  if ($r.mode -eq "app" -and $r.clients -ge 1) { $ok = $true; break } } catch {}
+          }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Get-Content "$d\nova.log" -Tail 25 -ErrorAction SilentlyContinue
+          if (-not $ok) { Write-Host "Fenster hat sich nicht verbunden"; exit 1 }
+          Write-Host "Programmfenster offen und mit Nova verbunden."
+
       - name: Nova.exe als Test-Build speichern (andere Branches)
         if: github.event_name == 'push' && github.ref != 'refs/heads/main'
         uses: actions/upload-artifact@v4
