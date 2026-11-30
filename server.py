@@ -1491,8 +1491,14 @@ def selftest():
     def whisper():
         import asyncio as aio
         import io as _io
-        from faster_whisper import WhisperModel, decode_audio
+
+        import numpy as np
         os.environ["STT_MODEL"] = "base"
+        # 1) Modell laden + Stille (prüft Download, ctranslate2 und den VAD über onnxruntime)
+        silence = transcribe(np.zeros(16000 * 2, dtype=np.int16).tobytes())
+        if silence:
+            raise RuntimeError(f"Stille erkannt als {silence!r}")
+        # 2) echte deutsche Testsprache
         sample = "Nova, öffne bitte Spotify und mach die Musik leiser."
         try:
             import edge_tts
@@ -1503,17 +1509,21 @@ def selftest():
                     if ch["type"] == "audio":
                         buf.extend(ch["data"])
                 return bytes(buf)
-            audio = decode_audio(_io.BytesIO(aio.run(tts())), sampling_rate=16000)
+            mp3 = aio.run(tts())
         except Exception as e:
-            return f"(keine Testsprache: {e}) Modul geladen: {WhisperModel.__name__}"
-        import numpy as np
-        pcm = (np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes()
-        text = transcribe(pcm)
+            return f"Modell läuft; keine Testsprache verfügbar ({e})"
+        import av
+        pcm = bytearray()
+        with av.open(_io.BytesIO(mp3)) as cont:
+            res = av.AudioResampler(format="s16", layout="mono", rate=16000)
+            for frame in cont.decode(audio=0):
+                for f in res.resample(frame):
+                    pcm += f.to_ndarray().tobytes()
+            for f in res.resample(None):
+                pcm += f.to_ndarray().tobytes()
+        text = transcribe(bytes(pcm))
         if "spotify" not in text.lower():
             raise RuntimeError(f"falsch erkannt: {text!r}")
-        silence = transcribe(np.zeros(16000 * 2, dtype=np.int16).tobytes())
-        if silence:
-            raise RuntimeError(f"Stille erkannt als {silence!r}")
         return f"erkannt: {text!r}"
 
     check("Statische Dateien", static_files)
