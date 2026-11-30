@@ -38,6 +38,7 @@ BEDIENUNG
 Sprechen:     Leertaste oder "Sprechen" drücken, reden, kurz Pause machen -> Nova antwortet
 Codewort:     "Codewort" an -> Nova hört dauerhaft zu und reagiert nur auf  "Nova, ..."
 Schreiben:    Unten ins Textfeld tippen + Enter
+Stopp:        Esc oder "■ Stopp" bricht die laufende Aufgabe bzw. das Vorlesen ab
 Kamera:       "Kamera" an -> Handsteuerung der Partikel:
                 ✊ Faust ~1 Sekunde halten   = Zuhören an/aus
                 🤏 Daumen + Zeigefinger      = Kugel greifen und herumziehen
@@ -68,6 +69,8 @@ PROBLEME
   (Die Spracherkennung läuft über Edge/Microsoft – auch bei der lokalen KI.)
 - "Ollama antwortet nicht": Ollama-App starten (Lama-Symbol unten rechts in der Taskleiste).
 - Lokale KI zu langsam: über ⚙ das Modell qwen3:4b eintragen (kleiner, schneller, etwas dümmer).
+- Nova.exe nochmal gestartet, aber kein Fenster? Nova läuft schon – ein erneuter Start öffnet
+  das Fenster wieder, falls es geschlossen war.
 - Kamera geht nicht: In einer anderen App belegt (Discord, OBS, VRChat)? Dort schließen.
 - Antivirus meckert über Nova.exe: Das passiert bei selbstgebauten PyInstaller-Dateien öfter.
   Du hast sie selbst gebaut, also kannst du sie in die Ausnahmen aufnehmen.

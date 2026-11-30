@@ -62,6 +62,14 @@ DEFAULTS = {
 }
 
 
+WOCHENTAGE = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
+
+
+def now_de():
+    n = datetime.now()
+    return f"{WOCHENTAGE[n.weekday()]}, {n:%d.%m.%Y %H:%M}"
+
+
 def cfg(key):
     return os.getenv(key) or DEFAULTS.get(key, "")
 
@@ -203,8 +211,42 @@ def ensure_single_instance():
         k32.CloseHandle(ctypes.c_void_p(handle))
         if time.time() - t0 >= wait:
             print(f"{datetime.now():%H:%M:%S} Nova läuft bereits – zweiter Start wird beendet.")
+            show_existing_window()
             os._exit(0)
         time.sleep(0.25)
+
+
+def launch_window(port):
+    """Startet das Nova-Fenster (Edge im App-Modus, sonst Standardbrowser)."""
+    url = f"http://127.0.0.1:{port}"
+    if IS_WIN:
+        for exe in (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"):
+            if Path(exe).exists():
+                subprocess.Popen([exe, f"--app={url}", "--window-size=1280,800",
+                                  "--no-first-run", "--no-default-browser-check",
+                                  "--autoplay-policy=no-user-gesture-required",
+                                  f"--user-data-dir={DATA_DIR / 'edge-profile'}"],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return
+    import webbrowser
+    webbrowser.open(url)
+
+
+def show_existing_window():
+    """Zweiter Start: Hat die laufende Nova kein Fenster offen, eins dafür öffnen."""
+    t0 = time.time()
+    while time.time() - t0 < 20:                    # die erste Nova startet evtl. gerade noch
+        for port in range(PORT, PORT + 50):
+            try:
+                info = httpx.get(f"http://127.0.0.1:{port}/ping", timeout=0.5).json()
+            except Exception:
+                continue
+            if info.get("nova"):
+                if not info.get("clients") and not info.get("opening"):
+                    launch_window(port)
+                return
+        time.sleep(1)
 
 
 if __name__ == "__main__":
@@ -303,7 +345,8 @@ def t_open(target: str):
         webbrowser.open(target if "://" in target else "https://" + target)
         return f"URL geöffnet: {target}"
     if not IS_WIN:
-        subprocess.Popen(["xdg-open", target])
+        subprocess.Popen(["xdg-open", target], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return f"Geöffnet: {target}"
     try:
         os.startfile(target)  # type: ignore[attr-defined]
@@ -326,7 +369,7 @@ def t_run_command(command: str):
     else:
         args, flags = ["bash", "-lc", command], 0
     try:
-        p = subprocess.run(args, capture_output=True, timeout=60, creationflags=flags)
+        p = subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, timeout=60, creationflags=flags)
     except subprocess.TimeoutExpired:
         return "Timeout nach 60 Sekunden."
     out = p.stdout.decode("utf-8", "replace").strip()
@@ -407,7 +450,7 @@ def t_press_keys(keys, repeat: int = 1):
 
 def t_system_info():
     import psutil
-    lines = [f"Zeit: {datetime.now():%A, %d.%m.%Y %H:%M}",
+    lines = [f"Zeit: {now_de()}",
              f"CPU: {psutil.cpu_percent(interval=0.5)} %",
              f"RAM: {psutil.virtual_memory().percent} % von {psutil.virtual_memory().total / 2**30:.1f} GB"]
     bat = psutil.sensors_battery()
@@ -455,7 +498,13 @@ async def exec_tool(name, inp, ask):
     fn = IMPL.get(name)
     if not fn:
         return f"Unbekanntes Werkzeug {name}"
-    return await asyncio.to_thread(fn, **inp)
+    import inspect
+    params = inspect.signature(fn).parameters
+    args = {k: v for k, v in (inp or {}).items() if k in params and v is not None}
+    missing = [k for k, p in params.items() if p.default is inspect.Parameter.empty and k not in args]
+    if missing:
+        return f"Fehlende Angabe(n) für {name}: {', '.join(missing)}"
+    return await asyncio.to_thread(fn, **args)
 
 
 def clean_for_speech(text: str) -> str:
@@ -507,7 +556,7 @@ Wenn der Nutzer etwas am PC erledigt haben will, tu es mit den Werkzeugen, statt
 Vor allem, was sich nicht rückgängig machen lässt (Dateien löschen, herunterfahren/neu starten, Nachrichten oder E-Mails senden, Käufe, Sicherheitseinstellungen ändern), fragst du zuerst nach und wartest auf ein Ja.
 Sag nach einer Aktion kurz, was du gemacht hast.
 
-Aktuelle Zeit: {datetime.now():%d.%m.%Y, %H:%M} Uhr. Benutzerordner: {Path.home()}"""
+Aktuelle Zeit: {now_de()} Uhr. Benutzerordner: {Path.home()}"""
     if provider == "ollama" and cfg("OLLAMA_MODEL").startswith("qwen3"):
         p += "\n/no_think"
     return p
@@ -643,7 +692,7 @@ async def ollama_ready(send):
                                    "und starte Nova danach neu – oder wähle über ⚙ ein anderes Gehirn.")
             await send({"type": "status", "text": "starte Ollama"})
             subprocess.Popen([exe, "serve"], creationflags=0x08000000 if IS_WIN else 0,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             for _ in range(30):
                 await asyncio.sleep(1)
                 try:
@@ -710,7 +759,7 @@ async def run_openai_style(provider, text, history, send, ask):
         resp = await client.chat.completions.create(model=model, messages=msgs, tools=tools)
         m = resp.choices[0].message
         reply = clean_reply(m.content)
-        entry = {"role": "assistant", "content": reply}
+        entry = {"role": "assistant", "content": reply or (None if m.tool_calls else "")}
         if m.tool_calls:
             # model_dump behält Zusatzfelder (z. B. Geminis thought_signature), die zurückgeschickt werden müssen
             entry["tool_calls"] = [tc.model_dump(exclude_none=True) for tc in m.tool_calls]
@@ -775,7 +824,7 @@ async def handle(text, conv, send, ask):
             reply = await run_claude(text, history, send, ask)
         else:
             reply = await run_openai_style(provider, text, history, send, ask)
-    except Exception:
+    except BaseException:              # auch bei Abbruch (Stopp) den halben Verlauf verwerfen
         del history[snap:]
         raise
     finally:
@@ -791,29 +840,41 @@ async def handle(text, conv, send, ask):
 # --------------------------------------------------------------------------
 # Web-Server
 # --------------------------------------------------------------------------
-app = FastAPI()
+from contextlib import asynccontextmanager
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    tasks = [asyncio.create_task(shutdown_watcher())]
+    yield
+    for t in tasks:
+        t.cancel()
+
+
+app = FastAPI(lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 CLIENTS = set()
-LIFE = {"seen_client": False, "last_client": time.time()}
+LIFE = {"seen_client": False, "last_client": time.time(), "window_opened": 0.0, "port": PORT}
 
 
 async def shutdown_watcher():
     """Beendet Nova, wenn 20 s lang keine Nova-Seite mehr verbunden war (Fenster geschlossen)."""
     if os.getenv("OPEN_WINDOW", "1") != "1":
         return
+    started = time.time()
     while True:
         await asyncio.sleep(5)
+        # Nach einem Update verbindet sich normalerweise das alte Fenster neu. Passiert das nicht,
+        # öffnet Nova selbst ein Fenster, statt unsichtbar im Hintergrund zu laufen.
+        if not LIFE["seen_client"] and not LIFE["window_opened"] and time.time() - started > 45:
+            import threading
+            threading.Thread(target=open_window, args=(LIFE["port"], False), daemon=True).start()
         if CLIENTS:
             LIFE["last_client"] = time.time()
         elif LIFE["seen_client"] and UPDATE.get("state") != "restarting" \
                 and time.time() - LIFE["last_client"] > 20:
             print(f"{datetime.now():%H:%M:%S} Kein Fenster mehr offen – Nova beendet sich.")
             os._exit(0)
-
-
-@app.on_event("startup")
-async def _start_watcher():
-    asyncio.create_task(shutdown_watcher())
 
 
 @app.get("/")
@@ -832,6 +893,13 @@ def public_config():
         "hasGeminiKey": bool(os.getenv("GEMINI_API_KEY")), "hasClaudeKey": bool(os.getenv("ANTHROPIC_API_KEY")),
         "ollamaInstalled": bool(ollama_installed()), "version": _bundled_text("version.txt", "dev"),
     }
+
+
+@app.get("/ping")
+async def ping():
+    """Für einen zweiten Start: Läuft hier Nova, und ist schon ein Fenster offen?"""
+    return JSONResponse({"nova": True, "clients": len(CLIENTS),
+                         "opening": time.time() - LIFE["window_opened"] < 30})
 
 
 @app.get("/config")
@@ -881,34 +949,61 @@ async def ws_endpoint(ws: WebSocket):
         finally:
             pending.pop(cid, None)
 
+    current = {"job": None}
+
     async def worker():
         while True:
-            text = await queue.get()
+            item = await queue.get()
+            if item is None:                       # "neues Gespräch" – erst nach laufender Anfrage leeren
+                conv.msgs.clear()
+                continue
+            job = asyncio.create_task(handle(item, conv, send, ask))
+            current["job"] = job
             try:
-                await handle(text, conv, send, ask)
+                await job
+            except asyncio.CancelledError:
+                if not job.cancelled():            # der Worker selbst wurde beendet (Fenster zu)
+                    raise
+                await send({"type": "stopped"})
             except Exception as e:
                 print("Fehler:", repr(e))
                 await send({"type": "error", "text": friendly_error(e)})
+            finally:
+                current["job"] = None
+
+    def stop_current():
+        for fut in pending.values():               # offene Rückfragen als "Nein" beantworten
+            if not fut.done():
+                fut.set_result(False)
+        while not queue.empty():
+            queue.get_nowait()
+        if current["job"] and not current["job"].done():
+            current["job"].cancel()
 
     task = asyncio.create_task(worker())
     try:
         while True:
             msg = await ws.receive_json()
             kind = msg.get("type")
-            if kind == "user" and msg.get("text", "").strip():
-                await queue.put(msg["text"].strip())
+            if kind == "user" and str(msg.get("text", "")).strip():
+                await queue.put(str(msg["text"]).strip())
             elif kind == "confirm_reply":
                 fut = pending.get(msg.get("id"))
                 if fut and not fut.done():
                     fut.set_result(bool(msg.get("ok")))
+            elif kind == "stop":
+                stop_current()
             elif kind == "reset":
-                conv.msgs.clear()
+                stop_current()
+                await queue.put(None)
                 await send({"type": "status", "text": "neues Gespräch"})
-    except WebSocketDisconnect:
+    except (WebSocketDisconnect, RuntimeError):
         pass
     finally:
         CLIENTS.discard(ws)
         LIFE["last_client"] = time.time()
+        if current["job"]:
+            current["job"].cancel()
         task.cancel()
 
 
@@ -1084,21 +1179,12 @@ def wait_for_server(port, timeout=40):
 
 def open_window(port, wait=True):
     """Öffnet Nova als eigenes App-Fenster in Edge – erst, wenn der Server wirklich antwortet."""
+    LIFE["window_opened"] = time.time()
     if wait and not wait_for_server(port):
         show_error("Nova", "Der Nova-Server ist nicht gestartet.\n\nDetails stehen in:\n" + str(DATA_DIR / "nova.log"))
         os._exit(1)
-    url = f"http://127.0.0.1:{port}"
-    if IS_WIN:
-        for exe in (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-                    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"):
-            if Path(exe).exists():
-                subprocess.Popen([exe, f"--app={url}", "--window-size=1280,800",
-                                  "--no-first-run", "--no-default-browser-check",
-                                  "--autoplay-policy=no-user-gesture-required",
-                                  f"--user-data-dir={DATA_DIR / 'edge-profile'}"])
-                return  # Nova beendet sich über shutdown_watcher, sobald das Fenster zu ist
-    import webbrowser
-    webbrowser.open(url)
+    LIFE["window_opened"] = time.time()
+    launch_window(port)   # Nova beendet sich über shutdown_watcher, sobald das Fenster zu ist
 
 
 if __name__ == "__main__":
@@ -1122,15 +1208,16 @@ if __name__ == "__main__":
         port = next((p for p in range(PORT + 1, PORT + 50) if port_free(p)), PORT)
         print(f"Port {PORT} ist belegt – nutze {port}.")
 
+    LIFE["port"] = port
     print(f"{cfg('ASSISTANT_NAME')} startet auf http://127.0.0.1:{port} – Gehirn: {PROVIDERS.get(cfg('PROVIDER'), '?')}")
     if os.getenv("OPEN_WINDOW", "1") == "1" and "--after-update" not in sys.argv:
         threading.Thread(target=open_window, args=(port,), daemon=True).start()
     try:
         import uvicorn
-        config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", log_config=None,
+        ucfg = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", log_config=None,
                                 ws="websockets" if FROZEN else "auto", http="h11" if FROZEN else "auto",
                                 loop="asyncio")
-        uvicorn.Server(config).run()
+        uvicorn.Server(ucfg).run()
     except BaseException as e:
         if isinstance(e, KeyboardInterrupt):
             os._exit(0)
