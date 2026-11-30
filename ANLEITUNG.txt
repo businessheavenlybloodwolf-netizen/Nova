@@ -45,7 +45,7 @@ Kamera:       "Kamera" an -> Handsteuerung der Partikel:
                 🤏🤏 mit zwei Händen          = Kugel größer/kleiner ziehen
                 ✋ offene Hand               = Partikel wegdrücken und verwirbeln
 Farben:       blau = bereit, grün = hört zu, lila = denkt, orange = spricht
-⚙:            Gehirn, Modell, Keys, Stimme, Name/Codewort ändern
+⚙:            Gehirn, Modell, Keys, Stimme, Name/Codewort, Mikrofon und Kamera ändern
 
 Beispiele:  "Öffne Spotify"   "Mach leiser"   "Nächstes Lied"   "Wie voll ist mein RAM?"
             "Such auf YouTube nach Lofi"   "Öffne den Editor und schreib einen Einkaufszettel"
@@ -71,6 +71,9 @@ PROBLEME
 - Lokale KI zu langsam: über ⚙ das Modell qwen3:4b eintragen (kleiner, schneller, etwas dümmer).
 - Nova.exe nochmal gestartet, aber kein Fenster? Nova läuft schon – ein erneuter Start öffnet
   das Fenster wieder, falls es geschlossen war.
+- Falsches Mikrofon / falsche Kamera: über ⚙ auswählen. Der Pegelbalken zeigt, ob das Mikrofon
+  dich hört. Hört die Spracherkennung trotzdem das falsche, in den Windows-Soundeinstellungen das
+  Standardmikrofon umstellen (Link im ⚙-Menü).
 - Kamera geht nicht: In einer anderen App belegt (Discord, OBS, VRChat)? Dort schließen.
 - Antivirus meckert über Nova.exe: Das passiert bei selbstgebauten PyInstaller-Dateien öfter.
   Du hast sie selbst gebaut, also kannst du sie in die Ausnahmen aufnehmen.

@@ -112,6 +112,13 @@
     <option value="de-DE-KatjaNeural">Katja (weiblich)</option><option value="de-DE-AmalaNeural">Amala (weiblich)</option>
     <option value="de-DE-SeraphinaMultilingualNeural">Seraphina (weiblich, sehr natürlich)</option>
   </select>
+  <span class="field">Mikrofon</span>
+  <select id="sMic"></select>
+  <div id="micMeter" style="height:4px;background:#ffffff14;border-radius:4px;margin-top:5px;overflow:hidden"><div id="micLevel" style="height:100%;width:0;background:var(--accent);transition:width .08s"></div></div>
+  <div style="font-size:11px;opacity:.6;margin-top:4px">Der Balken zeigt, ob das gewählte Mikrofon dich hört. Ältere Edge-Versionen nutzen für die Spracherkennung trotzdem das
+    Windows-Standardmikrofon – dann dort umstellen: <a href="#" id="soundSettings">Windows-Soundeinstellungen ↗</a></div>
+  <span class="field">Kamera (für die Handsteuerung)</span>
+  <select id="sCam"></select>
   <div class="row"><input type="checkbox" id="sConfirm"> Vor PowerShell-Befehlen nachfragen (empfohlen)</div>
   <span class="field">Updates</span>
   <div class="row" style="margin-top:0"><span id="verText"></span><button id="checkUpd" style="background:#ffffff14;color:inherit;border:1px solid #ffffff22;border-radius:8px;padding:5px 10px;cursor:pointer">Nach Updates suchen</button></div>
@@ -205,14 +212,28 @@ function ensureAudio() {
   }
   if (actx.state === 'suspended') actx.resume();
 }
+/* Gewählte Geräte werden über ihren Namen gespeichert (Browser-IDs ändern sich je nach Port). */
+async function findDevice(kind, label) {
+  if (!label) return '';
+  const list = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+  return list.find(d => d.kind === kind && d.label === label)?.deviceId || '';
+}
+let micStream = null, micStreamLabel = null, micSrc = null, micMissingWarned = false;
 async function ensureMic() {
   ensureAudio();
-  if (micAnalyser) return;
+  const want = cfg.MIC_DEVICE || '';
+  const live = micStream?.getAudioTracks()[0]?.readyState === 'live';
+  if (live && micStreamLabel === want) return micStream;
+  micStream?.getTracks().forEach(tr => tr.stop()); micSrc?.disconnect(); micStream = null;
   try {
-    const s = await navigator.mediaDevices.getUserMedia({ audio: true });
-    micAnalyser = actx.createAnalyser(); micAnalyser.fftSize = 256;
-    actx.createMediaStreamSource(s).connect(micAnalyser);
+    const id = await findDevice('audioinput', want);
+    if (want && !id && !micMissingWarned) { micMissingWarned = true; addMsg('error', `Mikrofon „${want}“ nicht gefunden – nutze das Windows-Standardmikrofon.`); }
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: id ? { deviceId: { exact: id } } : true });
+    micStreamLabel = want;
+    if (!micAnalyser) { micAnalyser = actx.createAnalyser(); micAnalyser.fftSize = 256; }
+    micSrc = actx.createMediaStreamSource(micStream); micSrc.connect(micAnalyser);
   } catch (e) { console.warn('Mikrofon', e); }
+  return micStream;
 }
 function readLevel() {
   const an = speaking ? outAnalyser : listening ? micAnalyser : null;
@@ -253,11 +274,18 @@ function speakFallback(text) {
 /* ================= Spracherkennung ================= */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null;
-function startListening() {
+let starting = false;
+async function startListening() {
   if (!SR) { addMsg('error', 'Spracherkennung wird von diesem Browser nicht unterstützt – bitte Edge oder Chrome nutzen.'); return; }
-  if (listening) return;
+  if (listening || starting) return;
   if (speaking) stopSpeaking();
-  ensureMic();
+  starting = true;
+  const stream = await ensureMic();
+  starting = false;
+  if (listening) return;
+  // Neuere Edge-/Chrome-Versionen können die Spracherkennung an ein bestimmtes Mikrofon hängen;
+  // ältere ignorieren das und nehmen das Windows-Standardmikrofon.
+  const track = cfg.MIC_DEVICE ? stream?.getAudioTracks()[0] : null;
   rec = new SR(); rec.lang = 'de-DE'; rec.interimResults = true; rec.continuous = false;
   rec.onresult = e => {
     let fin = '', interim = '';
@@ -273,7 +301,7 @@ function startListening() {
     if (state === 'listening') setState('idle');
     resumeIfAlways();
   };
-  try { rec.start(); listening = true; setState('listening', alwaysOn ? `sag „${NAME}“…` : 'hört zu'); } catch {}
+  try { track ? rec.start(track) : rec.start(); listening = true; setState('listening', alwaysOn ? `sag „${NAME}“…` : 'hört zu'); } catch {}
 }
 function stopListening() { if (rec && listening) { try { rec.abort(); } catch {} } listening = false; }
 function toggleListening() { listening ? stopListening() : startListening(); }
@@ -356,7 +384,7 @@ $('resetBtn').onclick = () => { stopSpeaking(); if (wsSend({ type: 'reset' })) {
 $('stopBtn').onclick = () => stopAll();
 $('text').addEventListener('keydown', e => { if (e.key === 'Enter') { sendUser(e.target.value); e.target.value = ''; } });
 addEventListener('keydown', e => {
-  if ($('settings').style.display === 'flex') { if (e.key === 'Escape') $('settings').style.display = 'none'; return; }
+  if ($('settings').style.display === 'flex') { if (e.key === 'Escape') { stopMeter(); $('settings').style.display = 'none'; } return; }
   if (pendingConfirm) { if (e.key === 'Enter') answerConfirm(true); if (e.key === 'Escape') answerConfirm(false); return; }
   if (e.key === 'Escape' && (busy || speaking)) { stopAll(); return; }
   if (e.code === 'Space' && document.activeElement !== $('text')) { e.preventDefault(); ensureAudio(); toggleListening(); }
@@ -383,7 +411,10 @@ $('camBtn').onclick = async () => {
         baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task', delegate: 'GPU' },
         runningMode: 'VIDEO', numHands: 2 });
     }
-    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+    const camId = await findDevice('videoinput', cfg.CAM_DEVICE);
+    if (cfg.CAM_DEVICE && !camId) addMsg('error', `Kamera „${cfg.CAM_DEVICE}“ nicht gefunden – nutze die Standardkamera.`);
+    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: camId
+      ? { deviceId: { exact: camId }, width: 640, height: 480 } : { width: 640, height: 480 } });
     await video.play();
     camOn = true; $('cam').style.display = 'block'; $('camBtn').classList.add('on');
   } catch (e) { addMsg('error', 'Kamera/Handtracking konnte nicht starten: ' + e.message); }
@@ -496,7 +527,58 @@ function openSettings() {
   $('olNote').innerHTML = cfg.ollamaInstalled ? '✓ installiert' : '<a href="https://ollama.com/download" target="_blank">Ollama installieren ↗</a>';
   $('settings').style.display = 'flex';
 }
-$('setBtn').onclick = () => { openSettings(); refreshUpdateInfo(false); };
+$('setBtn').onclick = () => { openSettings(); refreshUpdateInfo(false); fillDevices(); };
+
+/* ================= Geräteauswahl ================= */
+async function fillDevices() {
+  let list = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+  // Gerätenamen gibt es erst nach einer Freigabe – einmal kurz anfragen
+  const needs = k => list.some(d => d.kind === k && !d.label);
+  if (needs('audioinput') || needs('videoinput')) {
+    for (const [k, c] of [['audioinput', { audio: true }], ['videoinput', { video: true }]]) {
+      if (!needs(k)) continue;
+      if (k === 'videoinput' && camOn) continue;
+      try { (await navigator.mediaDevices.getUserMedia(c)).getTracks().forEach(tr => tr.stop()); } catch {}
+    }
+    list = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+  }
+  const fill = (sel, kind, current, std) => {
+    const devs = list.filter(d => d.kind === kind && d.label && !['default', 'communications'].includes(d.deviceId));
+    sel.innerHTML = '';
+    sel.add(new Option(std, ''));
+    devs.forEach(d => sel.add(new Option(d.label, d.label)));
+    if (current && !devs.some(d => d.label === current)) sel.add(new Option(current + ' (nicht angeschlossen)', current));
+    sel.value = current || '';
+  };
+  fill($('sMic'), 'audioinput', cfg.MIC_DEVICE || '', 'Windows-Standardmikrofon');
+  fill($('sCam'), 'videoinput', cfg.CAM_DEVICE || '', 'Standardkamera');
+  startMeter();
+}
+navigator.mediaDevices?.addEventListener?.('devicechange', () => { if ($('settings').style.display === 'flex') fillDevices(); });
+
+// Pegelanzeige für das im Menü gewählte Mikrofon
+let meter = null;
+async function startMeter() {
+  stopMeter();
+  ensureAudio();
+  const label = $('sMic').value, id = await findDevice('audioinput', label);
+  try {
+    const st = await navigator.mediaDevices.getUserMedia({ audio: id ? { deviceId: { exact: id } } : true });
+    const an = actx.createAnalyser(); an.fftSize = 256; const src = actx.createMediaStreamSource(st); src.connect(an);
+    const buf = new Uint8Array(128);
+    meter = { st, src, timer: setInterval(() => {
+      an.getByteFrequencyData(buf); let sum = 0; for (let i = 2; i < 60; i++) sum += buf[i];
+      $('micLevel').style.width = Math.min(100, sum / 58 / 255 * 300) + '%';
+    }, 80) };
+  } catch { $('micLevel').style.width = '0'; }
+}
+function stopMeter() {
+  if (!meter) return;
+  clearInterval(meter.timer); meter.src.disconnect(); meter.st.getTracks().forEach(tr => tr.stop()); meter = null;
+  $('micLevel').style.width = '0';
+}
+$('sMic').onchange = () => startMeter();
+$('soundSettings').onclick = e => { e.preventDefault(); fetch('/open-sound-settings', { method: 'POST' }); };
 
 /* ================= Auto-Update ================= */
 let upd = null;
@@ -536,7 +618,7 @@ $('updBtn').onclick = async () => {
 };
 setTimeout(() => refreshUpdateInfo(false), 2500);
 setInterval(() => refreshUpdateInfo(true), 6 * 3600 * 1000);
-$('sCancel').onclick = () => $('settings').style.display = 'none';
+$('sCancel').onclick = () => { stopMeter(); $('settings').style.display = 'none'; };
 $('sSave').onclick = async () => {
   const provider = document.querySelector('input[name=prov]:checked')?.value || 'ollama';
   if (provider === 'gemini' && !cfg.hasGeminiKey && !$('sGeminiKey').value.trim()) return alert('Bitte Gemini-API-Key eintragen.');
@@ -544,12 +626,17 @@ $('sSave').onclick = async () => {
   const body = { PROVIDER: provider, OLLAMA_MODEL: $('sOllamaModel').value, OLLAMA_VISION: $('sOllamaVision').checked,
     GEMINI_MODEL: $('sGeminiModel').value || 'auto', CLAUDE_MODEL: $('sClaudeModel').value,
     GEMINI_API_KEY: $('sGeminiKey').value, ANTHROPIC_API_KEY: $('sClaudeKey').value,
-    ASSISTANT_NAME: $('sName').value, TTS_VOICE: $('sVoice').value, CONFIRM_COMMANDS: $('sConfirm').checked };
+    ASSISTANT_NAME: $('sName').value, TTS_VOICE: $('sVoice').value, CONFIRM_COMMANDS: $('sConfirm').checked,
+    MIC_DEVICE: $('sMic').value, CAM_DEVICE: $('sCam').value };
+  const oldCam = cfg.CAM_DEVICE || '';
   const r = await fetch('/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (!r.ok) return alert('Speichern fehlgeschlagen');
   const changed = cfg.provider !== provider;
   cfg = await r.json(); NAME = cfg.name; document.title = NAME;
-  $('settings').style.display = 'none';
+  stopMeter(); $('settings').style.display = 'none';
+  micMissingWarned = false;
+  if (listening) { stopListening(); }                       // nächstes Zuhören nimmt das neue Mikrofon
+  if (camOn && (cfg.CAM_DEVICE || '') !== oldCam) { await $('camBtn').onclick(); await $('camBtn').onclick(); }  // Kamera neu starten
   addMsg('tool', changed ? `Gehirn gewechselt: ${cfg.providerLabel} – neues Gespräch` : 'Einstellungen gespeichert');
   if (!busy && !speaking) setState('idle');
 };

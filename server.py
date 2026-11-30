@@ -89,6 +89,14 @@ def cfg(key):
     return os.getenv(key) or DEFAULTS.get(key, "")
 
 
+def env_quote(v):
+    """Werte mit Leerzeichen/Sonderzeichen (z. B. Gerätenamen) in Anführungszeichen für die .env."""
+    v = str(v)
+    if v and not re.search(r'[\s#"\'\\]', v):
+        return v
+    return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def save_settings(values: dict):
     """Schreibt Einstellungen in die .env (bestehende Zeilen werden ersetzt) und lädt sie neu."""
     lines = ENV_FILE.read_text(encoding="utf-8").splitlines() if ENV_FILE.exists() else []
@@ -97,11 +105,11 @@ def save_settings(values: dict):
     for line in lines:
         k = line.split("=", 1)[0].strip()
         if k in values:
-            out.append(f"{k}={values[k]}")
+            out.append(f"{k}={env_quote(values[k])}")
             done.add(k)
         else:
             out.append(line)
-    out += [f"{k}={v}" for k, v in values.items() if k not in done]
+    out += [f"{k}={env_quote(v)}" for k, v in values.items() if k not in done]
     ENV_FILE.write_text("\n".join(out) + "\n", encoding="utf-8")
     for k, v in values.items():
         os.environ[k] = str(v)
@@ -957,6 +965,7 @@ def public_config():
         "OLLAMA_MODEL": cfg("OLLAMA_MODEL"), "OLLAMA_VISION": cfg("OLLAMA_VISION") == "1",
         "GEMINI_MODEL": cfg("GEMINI_MODEL"), "CLAUDE_MODEL": cfg("CLAUDE_MODEL"),
         "TTS_VOICE": cfg("TTS_VOICE"), "CONFIRM_COMMANDS": cfg("CONFIRM_COMMANDS") == "1",
+        "MIC_DEVICE": cfg("MIC_DEVICE"), "CAM_DEVICE": cfg("CAM_DEVICE"),
         "hasGeminiKey": bool(os.getenv("GEMINI_API_KEY")), "hasClaudeKey": bool(os.getenv("ANTHROPIC_API_KEY")),
         "ollamaInstalled": bool(ollama_installed()), "version": _bundled_text("version.txt", "dev"),
     }
@@ -980,6 +989,9 @@ async def settings(req: Request):
     allowed = {"PROVIDER", "OLLAMA_MODEL", "GEMINI_MODEL", "CLAUDE_MODEL", "TTS_VOICE", "ASSISTANT_NAME",
                "GEMINI_API_KEY", "ANTHROPIC_API_KEY"}
     values = {k: str(v).strip() for k, v in data.items() if k in allowed and str(v).strip()}
+    for k in ("MIC_DEVICE", "CAM_DEVICE"):          # leer = Windows-Standardgerät
+        if k in data:
+            values[k] = re.sub(r"[\r\n]", " ", str(data[k] or "")).strip()
     if "OLLAMA_VISION" in data:
         values["OLLAMA_VISION"] = "1" if data["OLLAMA_VISION"] else "0"
     if "CONFIRM_COMMANDS" in data:
@@ -989,6 +1001,15 @@ async def settings(req: Request):
     save_settings(values)
     _gemini_model_cache.clear()
     return JSONResponse(public_config())
+
+
+@app.post("/open-sound-settings")
+async def open_sound_settings():
+    try:
+        t_open("ms-settings:sound" if IS_WIN else "about:blank")
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+    return JSONResponse({"ok": True})
 
 
 @app.websocket("/ws")
