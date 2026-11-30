@@ -35,7 +35,9 @@ Wechseln kannst du jederzeit über das ⚙-Symbol unten in Nova.
 
 BEDIENUNG
 ---------
+Fenster:      Nova ist ein eigenes Programmfenster. Fenster schließen = Nova beenden.
 Sprechen:     Leertaste oder "Sprechen" drücken, reden, kurz Pause machen -> Nova antwortet
+              (Leertaste nochmal = "fertig gesprochen", sofort auswerten)
 Codewort:     "Codewort" an -> Nova hört dauerhaft zu und reagiert nur auf  "Nova, ..."
 Schreiben:    Unten ins Textfeld tippen + Enter
 Stopp:        Esc oder "■ Stopp" bricht die laufende Aufgabe bzw. das Vorlesen ab
@@ -65,8 +67,12 @@ Logdatei:           %APPDATA%\Nova\nova.log
 
 PROBLEME
 --------
-- Keine Spracherkennung: Nova braucht Microsoft Edge (ist bei Windows dabei) und Internet.
-  (Die Spracherkennung läuft über Edge/Microsoft – auch bei der lokalen KI.)
+- Spracherkennung: läuft lokal mit Whisper (offline, nichts geht ins Internet). Beim ersten Start
+  lädt Nova das Sprachmodell einmalig herunter (Small: ca. 500 MB) – das dauert etwas.
+  Zu langsam? Über ⚙ "Whisper Base" wählen. Zu ungenau? "Whisper Medium".
+- Kein eigenes Fenster / leeres Fenster: Nova braucht die "Microsoft Edge WebView2 Runtime"
+  (bei Windows 10/11 normalerweise dabei). Klappt es nicht, nimmt Nova automatisch das Edge-Fenster.
+  Umstellen geht auch über ⚙ -> Fenster.
 - "Ollama antwortet nicht": Ollama-App starten (Lama-Symbol unten rechts in der Taskleiste).
 - Lokale KI zu langsam: über ⚙ das Modell qwen3:4b eintragen (kleiner, schneller, etwas dümmer).
 - Nova.exe nochmal gestartet, aber kein Fenster? Nova läuft schon – ein erneuter Start öffnet
