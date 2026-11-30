@@ -58,6 +58,7 @@
 <div id="interim"></div>
 <div id="hint">
   Leertaste / Mikro = sprechen<br>
+  Esc = Stopp<br>
   ✊ Faust halten = zuhören<br>
   🤏 Pinch = Kugel greifen &amp; ziehen<br>
   🤏🤏 Zwei Hände = Größe ändern<br>
@@ -69,6 +70,7 @@
   <button id="alwaysBtn" title="Dauerhaft zuhören – reagiert auf das Codewort">👂 Codewort</button>
   <button id="camBtn" title="Handsteuerung">📷 Kamera</button>
   <input id="text" placeholder="…oder hier schreiben + Enter">
+  <button id="stopBtn" title="Stopp (Esc)" style="display:none">■ Stopp</button>
   <button id="resetBtn" title="Neues Gespräch">↺</button>
   <button id="setBtn" title="Einstellungen">⚙</button>
 </div>
@@ -117,7 +119,7 @@
   <div style="margin-top:18px;display:flex;gap:8px"><button id="sSave">Speichern</button><button id="sCancel">Abbrechen</button></div>
 </div></div>
 
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="importmap">{"imports":{"three":"/static/three.module.min.js"}}</script>
 <script type="module">
 import * as THREE from 'three';
 
@@ -133,6 +135,7 @@ let state = 'idle', busy = false, speaking = false, listening = false, alwaysOn 
 const targetColor = new THREE.Color(COLORS.idle);
 function setState(s, label) {
   state = s; targetColor.set(COLORS[s]);
+  $('stopBtn').style.display = (busy || speaking) ? '' : 'none';
   const hex = '#' + targetColor.getHexString();
   document.documentElement.style.setProperty('--accent', hex);
   $('status').textContent = label || (s === 'idle' ? `${NAME} · ${cfg.providerLabel || 'bereit'}` : LABELS[s]);
@@ -307,13 +310,24 @@ function connect() {
       case 'noaudio': speakFallback(m.text); break;
       case 'done': busy = false; if (!speaking) { setState('idle'); resumeIfAlways(); } break;
       case 'confirm': showConfirm(m); break;
+      case 'stopped': busy = false; addMsg('tool', 'gestoppt'); if (!speaking) setState('idle'); break;
       case 'error': busy = false; addMsg('error', m.text); setState('error'); setTimeout(() => { setState('idle'); resumeIfAlways(); }, 2000); break;
     }
   };
 }
 connect();
+function wsSend(obj) {
+  if (ws && ws.readyState === 1) { ws.send(JSON.stringify(obj)); return true; }
+  addMsg('error', 'Keine Verbindung zu Nova – einen Moment, ich verbinde neu…'); return false;
+}
+function stopAll() {
+  stopSpeaking();
+  if (busy) wsSend({ type: 'stop' });
+  if (pendingConfirm) { pendingConfirm = null; $('confirm').style.display = 'none'; }
+}
 function sendUser(text) {
-  if (!text.trim() || ws.readyState !== 1) return;
+  if (!text.trim()) return;
+  if (!ws || ws.readyState !== 1) { addMsg('error', 'Keine Verbindung zu Nova – einen Moment, ich verbinde neu…'); return; }
   ensureAudio(); stopListening();
   addMsg('user', text); busy = true; setState('thinking');
   ws.send(JSON.stringify({ type: 'user', text }));
@@ -325,7 +339,7 @@ function showConfirm(m) {
 }
 function answerConfirm(ok) {
   if (!pendingConfirm) return;
-  ws.send(JSON.stringify({ type: 'confirm_reply', id: pendingConfirm, ok }));
+  wsSend({ type: 'confirm_reply', id: pendingConfirm, ok });
   pendingConfirm = null; $('confirm').style.display = 'none';
 }
 $('yes').onclick = () => answerConfirm(true);
@@ -338,11 +352,13 @@ $('alwaysBtn').onclick = () => {
   addMsg('tool', alwaysOn ? `Codewort aktiv – sag „${NAME}, …“` : 'Codewort aus');
   alwaysOn ? startListening() : stopListening();
 };
-$('resetBtn').onclick = () => { ws.send(JSON.stringify({ type: 'reset' })); $('log').innerHTML = ''; };
+$('resetBtn').onclick = () => { stopSpeaking(); if (wsSend({ type: 'reset' })) { busy = false; $('log').innerHTML = ''; setState('idle'); } };
+$('stopBtn').onclick = () => stopAll();
 $('text').addEventListener('keydown', e => { if (e.key === 'Enter') { sendUser(e.target.value); e.target.value = ''; } });
 addEventListener('keydown', e => {
   if ($('settings').style.display === 'flex') { if (e.key === 'Escape') $('settings').style.display = 'none'; return; }
   if (pendingConfirm) { if (e.key === 'Enter') answerConfirm(true); if (e.key === 'Escape') answerConfirm(false); return; }
+  if (e.key === 'Escape' && (busy || speaking)) { stopAll(); return; }
   if (e.code === 'Space' && document.activeElement !== $('text')) { e.preventDefault(); ensureAudio(); toggleListening(); }
 });
 
