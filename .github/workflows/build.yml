@@ -1,0 +1,48 @@
+name: Nova.exe bauen
+
+# Startet automatisch, wenn du auf GitHub ein Release veröffentlichst (z. B. v1.0.1).
+# Baut Nova.exe auf einem Windows-Rechner von GitHub und hängt sie ans Release an.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Version und Update-Repo eintragen
+        shell: pwsh
+        run: |
+          $tag = "${{ github.event.release.tag_name }}"
+          if (-not $tag) { $tag = "dev-${{ github.run_number }}" }
+          Set-Content -Path version.txt -Value $tag -NoNewline
+          Set-Content -Path update_repo.txt -Value "${{ github.repository }}" -NoNewline
+          Write-Host "Baue Version $tag fuer ${{ github.repository }}"
+
+      - name: Pakete installieren
+        run: pip install -r requirements.txt pyinstaller
+
+      - name: Nova.exe bauen
+        run: python build.py
+
+      - name: Nova.exe ans Release anhängen
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" dist/Nova.exe --clobber
+
+      - name: Als Download speichern (bei manuellem Start)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nova
+          path: dist/Nova.exe

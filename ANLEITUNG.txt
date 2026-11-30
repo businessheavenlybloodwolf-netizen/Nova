@@ -1,0 +1,108 @@
+NOVA – dein Sprach-PC-Assistent
+===============================
+
+NOVA.EXE BEKOMMEN – zwei Wege
+-----------------------------
+WEG A (empfohlen): GitHub baut die exe für dich + automatische Updates
+  Siehe Abschnitt "GITHUB & AUTO-UPDATES" weiter unten. Kein Python nötig.
+
+WEG B: Selbst bauen auf deinem PC (dann ohne Auto-Updates, außer du trägst
+       dein Repo in update_repo.txt ein)
+  1. Python 3.12 installieren: https://www.python.org/downloads/
+     WICHTIG: Haken bei "Add python.exe to PATH" setzen.
+  2. Doppelklick auf  build_exe.bat  -> nach 2 bis 5 Minuten liegt  Nova.exe  im Ordner.
+
+ERSTER START: GEHIRN WÄHLEN
+---------------------------
+Beim ersten Start fragt Nova, welche KI sie benutzen soll:
+
+ [1] Lokal mit Ollama  – KOSTENLOS, KEIN KEY, offline
+     - Ollama installieren: https://ollama.com/download
+     - Nova lädt das KI-Modell (qwen3:8b, ca. 5 GB) beim ersten Befehl automatisch herunter.
+     - Braucht ca. 8 GB Grafikspeicher. Läuft VRChat/Unity gleichzeitig, wird es langsamer.
+     - Kann den Bildschirm standardmäßig nicht sehen (keine Mausklicks), alles andere geht:
+       Programme öffnen, Musik/Lautstärke, tippen, Tastenkürzel, Systeminfos, Befehle.
+
+ [2] Google Gemini  – kostenloser Key, sehr gut
+     - Key holen: https://aistudio.google.com/apikey (mit Google-Konto anmelden, "Create API key")
+     - Das Gratis-Kontingent reicht für den normalen Alltag. Bei zu vielen Anfragen kurz warten.
+     - Kann Screenshots verstehen und mit der Maus klicken.
+
+ [3] Claude  – am stärksten, kostet API-Guthaben (nicht im Claude-Abo enthalten)
+     - Key holen: https://console.anthropic.com -> API Keys
+
+Wechseln kannst du jederzeit über das ⚙-Symbol unten in Nova.
+
+BEDIENUNG
+---------
+Sprechen:     Leertaste oder "Sprechen" drücken, reden, kurz Pause machen -> Nova antwortet
+Codewort:     "Codewort" an -> Nova hört dauerhaft zu und reagiert nur auf  "Nova, ..."
+Schreiben:    Unten ins Textfeld tippen + Enter
+Kamera:       "Kamera" an -> Handsteuerung der Partikel:
+                ✊ Faust ~1 Sekunde halten   = Zuhören an/aus
+                🤏 Daumen + Zeigefinger      = Kugel greifen und herumziehen
+                🤏🤏 mit zwei Händen          = Kugel größer/kleiner ziehen
+                ✋ offene Hand               = Partikel wegdrücken und verwirbeln
+Farben:       blau = bereit, grün = hört zu, lila = denkt, orange = spricht
+⚙:            Gehirn, Modell, Keys, Stimme, Name/Codewort ändern
+
+Beispiele:  "Öffne Spotify"   "Mach leiser"   "Nächstes Lied"   "Wie voll ist mein RAM?"
+            "Such auf YouTube nach Lofi"   "Öffne den Editor und schreib einen Einkaufszettel"
+            "Was ist gerade auf meinem Bildschirm?" (nur Gemini/Claude)
+
+SICHERHEIT
+----------
+- Vor jedem PowerShell-Befehl erscheint "Befehl ausführen?" mit dem genauen Befehl.
+  Enter = ausführen, Esc = abbrechen. Gerade bei der lokalen KI solltest du das anlassen.
+- Nova fragt vor Löschen, Herunterfahren, Nachrichten senden usw. nach.
+- Notbremse für Maus/Tastatur: Maus ganz in eine Bildschirmecke schieben.
+
+EINSTELLUNGEN & LOG
+-------------------
+Einstellungsdatei:  %APPDATA%\Nova\.env   (in die Explorer-Adressleiste eingeben)
+Logdatei:           %APPDATA%\Nova\nova.log
+
+PROBLEME
+--------
+- Keine Spracherkennung: Nova braucht Microsoft Edge (ist bei Windows dabei) und Internet.
+  (Die Spracherkennung läuft über Edge/Microsoft – auch bei der lokalen KI.)
+- "Ollama antwortet nicht": Ollama-App starten (Lama-Symbol unten rechts in der Taskleiste).
+- Lokale KI zu langsam: über ⚙ das Modell qwen3:4b eintragen (kleiner, schneller, etwas dümmer).
+- Kamera geht nicht: In einer anderen App belegt (Discord, OBS, VRChat)? Dort schließen.
+- Antivirus meckert über Nova.exe: Das passiert bei selbstgebauten PyInstaller-Dateien öfter.
+  Du hast sie selbst gebaut, also kannst du sie in die Ausnahmen aufnehmen.
+
+OHNE EXE TESTEN
+---------------
+start_ohne_exe.bat startet Nova direkt mit Python.
+
+GITHUB & AUTO-UPDATES
+---------------------
+Einmal einrichten (ca. 5 Minuten):
+ 1. Auf https://github.com anmelden -> oben rechts "+" -> "New repository".
+    Name: nova   |   Sichtbarkeit: PUBLIC (sonst kann Nova keine Updates abrufen)
+    -> "Create repository".
+ 2. Auf der neuen Repo-Seite auf "uploading an existing file" klicken und den
+    GESAMTEN Inhalt dieses Ordners hineinziehen – auch den Ordner ".github"!
+    NICHT hochladen: eine Datei namens ".env" (falls vorhanden, da steht dein Key drin),
+    Nova.exe, die Ordner .buildenv / build / dist.
+    -> unten "Commit changes".
+ 3. Rechts auf "Releases" -> "Create a new release" (bzw. "Draft a new release").
+    Bei "Choose a tag" eintippen:  v1.0.0   -> "Create new tag".
+    Titel z. B. "Nova 1.0.0" -> "Publish release".
+ 4. Jetzt baut GitHub die Nova.exe (Reiter "Actions", dauert ca. 5 Minuten).
+    Danach hängt sie unten im Release unter "Assets" -> dort herunterladen.
+ 5. Diese Nova.exe benutzen. Ab jetzt prüft sie bei jedem Start (und alle 6 Stunden)
+    auf GitHub, ob es eine neuere Version gibt.
+
+Neue Version veröffentlichen:
+ 1. Geänderte Dateien ins Repo hochladen (gleich wie oben, "Add file" -> "Upload files").
+ 2. Neues Release mit höherer Nummer veröffentlichen, z. B. v1.0.1.
+ 3. Nach ca. 5 Minuten zeigt jede laufende Nova oben "Update v1.0.1 verfügbar".
+    Klick auf "Jetzt aktualisieren" -> Nova lädt die neue exe, tauscht sich selbst aus
+    und startet neu. Deine Einstellungen und Keys bleiben erhalten.
+
+Sicherheit: Nova lädt Updates nur aus deinem eigenen Repo und prüft die Prüfsumme
+(SHA-256), die GitHub mitliefert. Wer Schreibrechte auf dein Repo hat, kann Nova-Updates
+veröffentlichen – also niemandem sonst Schreibzugriff geben.
+Im ⚙-Menü siehst du die installierte Version und kannst manuell nach Updates suchen.

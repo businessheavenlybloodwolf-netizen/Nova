@@ -1,0 +1,542 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Nova</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  :root { --accent:#3aa8ff; }
+  html,body{margin:0;height:100%;background:#02030a;overflow:hidden;font-family:"Segoe UI",system-ui,sans-serif;color:#d6e6ff}
+  #scene{position:fixed;inset:0}
+  #status{position:fixed;top:18px;left:50%;transform:translateX(-50%);font-size:12px;letter-spacing:.35em;text-transform:uppercase;color:var(--accent);opacity:.9;transition:color .4s}
+  #interim{position:fixed;bottom:96px;left:50%;transform:translateX(-50%);font-size:22px;max-width:70vw;text-align:center;opacity:.85;text-shadow:0 0 18px #000}
+  #log{position:fixed;left:16px;top:16px;width:min(400px,36vw);max-height:calc(100vh - 140px);overflow-y:auto;display:flex;flex-direction:column;gap:6px;mask-image:linear-gradient(to bottom,transparent,#000 40px)}
+  #log::-webkit-scrollbar{width:0}
+  .msg{padding:8px 12px;border-radius:12px;font-size:14px;line-height:1.4;backdrop-filter:blur(6px);max-width:92%}
+  .msg.user{align-self:flex-end;background:#ffffff14}
+  .msg.bot{background:#3aa8ff1f;border:1px solid #3aa8ff33}
+  .msg.tool{font-size:12px;opacity:.55;padding:2px 12px;font-family:Consolas,monospace}
+  .msg.error{background:#ff3d5a26;border:1px solid #ff3d5a55}
+  #bar{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);display:flex;gap:8px;align-items:center;background:#0b1020cc;border:1px solid #ffffff14;padding:8px;border-radius:999px;backdrop-filter:blur(10px)}
+  #bar button{background:#ffffff0d;border:1px solid #ffffff1a;color:inherit;border-radius:999px;padding:9px 14px;font-size:14px;cursor:pointer;transition:.2s}
+  #bar button:hover{background:#ffffff22}
+  #bar button.on{background:var(--accent);color:#02030a;border-color:transparent}
+  #text{background:transparent;border:none;outline:none;color:inherit;font-size:14px;width:260px;padding:0 10px}
+  #cam{position:fixed;right:16px;bottom:16px;width:240px;height:180px;border-radius:14px;overflow:hidden;border:1px solid #ffffff1f;background:#000;display:none}
+  #cam video,#cam canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+  #hint{position:fixed;right:16px;top:16px;font-size:12px;opacity:.5;text-align:right;line-height:1.6}
+  #confirm{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;z-index:10}
+  #confirm .box{background:#0d1324;border:1px solid #ffffff22;border-radius:16px;padding:22px;max-width:640px;width:90vw}
+  #confirm pre{background:#000;padding:12px;border-radius:8px;white-space:pre-wrap;word-break:break-all;max-height:40vh;overflow:auto;font-size:13px}
+  #confirm button{padding:10px 20px;border-radius:10px;border:none;font-size:15px;cursor:pointer;margin-right:8px}
+  #yes{background:#3dffa8}#no{background:#ff3d5a;color:#fff}
+  #settings{position:fixed;inset:0;background:#000b;display:none;align-items:center;justify-content:center;z-index:9}
+  #settings .box{background:#0d1324;border:1px solid #ffffff22;border-radius:16px;padding:22px 24px;width:min(560px,92vw);max-height:90vh;overflow-y:auto}
+  #settings h3{margin:0 0 12px}
+  .prov{display:block;border:1px solid #ffffff1a;border-radius:12px;padding:10px 12px;margin-bottom:8px;cursor:pointer;background:#ffffff08}
+  .prov:has(input:checked){border-color:var(--accent);background:#3aa8ff14}
+  .prov b{font-size:15px}.prov small{display:block;opacity:.65;margin:3px 0 0 24px;line-height:1.4}
+  .pfields{margin:8px 0 0 24px;display:none}
+  .prov:has(input:checked) .pfields{display:block}
+  .field{display:block;font-size:12px;opacity:.85;margin:8px 0 3px}
+  #settings input[type=text],#settings input[type=password],#settings select{width:100%;box-sizing:border-box;background:#000;border:1px solid #ffffff22;color:inherit;border-radius:8px;padding:8px;font-size:13px}
+  #settings a{color:var(--accent)}
+  .row{display:flex;gap:10px;align-items:center;margin-top:10px;font-size:13px}
+  #sSave{background:var(--accent);color:#02030a;border:none;border-radius:10px;padding:10px 22px;font-size:15px;cursor:pointer;font-weight:600}
+  #upd{position:fixed;top:44px;left:50%;transform:translateX(-50%);display:none;align-items:center;gap:10px;background:#0d1324ee;border:1px solid var(--accent);border-radius:999px;padding:6px 8px 6px 16px;font-size:13px;z-index:5;backdrop-filter:blur(8px)}
+  #upd button{background:var(--accent);color:#02030a;border:none;border-radius:999px;padding:6px 14px;cursor:pointer;font-weight:600}
+  #upd .x{background:transparent;color:inherit;padding:6px 8px}
+  #updInfo{font-size:12px;opacity:.75;margin-top:6px}
+  #sCancel{background:#ffffff14;color:inherit;border:none;border-radius:10px;padding:10px 18px;font-size:15px;cursor:pointer}
+</style>
+</head>
+<body>
+<div id="scene"></div>
+<div id="status">verbinde…</div>
+<div id="log"></div>
+<div id="upd"><span id="updText"></span><button id="updBtn">Jetzt aktualisieren</button><button class="x" id="updX" title="Später">✕</button></div>
+<div id="interim"></div>
+<div id="hint">
+  Leertaste / Mikro = sprechen<br>
+  ✊ Faust halten = zuhören<br>
+  🤏 Pinch = Kugel greifen &amp; ziehen<br>
+  🤏🤏 Zwei Hände = Größe ändern<br>
+  ✋ Offene Hand = Partikel wegdrücken
+</div>
+<div id="cam"><video id="video" autoplay playsinline muted></video><canvas id="overlay"></canvas></div>
+<div id="bar">
+  <button id="micBtn" title="Sprechen (Leertaste)">🎤 Sprechen</button>
+  <button id="alwaysBtn" title="Dauerhaft zuhören – reagiert auf das Codewort">👂 Codewort</button>
+  <button id="camBtn" title="Handsteuerung">📷 Kamera</button>
+  <input id="text" placeholder="…oder hier schreiben + Enter">
+  <button id="resetBtn" title="Neues Gespräch">↺</button>
+  <button id="setBtn" title="Einstellungen">⚙</button>
+</div>
+<div id="confirm"><div class="box">
+  <h3 id="cTitle" style="margin-top:0">Befehl ausführen?</h3>
+  <pre id="cDetail"></pre>
+  <div style="margin-top:14px"><button id="yes">Ausführen (Enter)</button><button id="no">Abbrechen (Esc)</button></div>
+</div></div>
+
+<div id="settings"><div class="box">
+  <h3>Einstellungen</h3>
+  <div style="font-size:13px;opacity:.7;margin-bottom:10px">Gehirn von Nova:</div>
+  <label class="prov"><input type="radio" name="prov" value="ollama"> <b>Lokal mit Ollama</b>
+    <small>Kostenlos, kein Key, offline. Etwa 8 GB Grafikspeicher. <span id="olNote"></span></small>
+    <div class="pfields">
+      <span class="field">Modell</span>
+      <input type="text" id="sOllamaModel" list="olModels">
+      <datalist id="olModels"><option value="qwen3:8b"><option value="qwen3:4b"><option value="qwen3:14b"><option value="llama3.1:8b"><option value="qwen2.5vl:7b"></datalist>
+      <div class="row"><input type="checkbox" id="sOllamaVision"> Modell kann Bilder sehen (Screenshots + Mausklicks erlauben)</div>
+    </div></label>
+  <label class="prov"><input type="radio" name="prov" value="gemini"> <b>Google Gemini</b>
+    <small>Kostenloser Key, sehr gut, versteht Screenshots. <a href="https://aistudio.google.com/apikey" target="_blank">Key holen ↗</a></small>
+    <div class="pfields">
+      <span class="field">API-Key</span><input type="password" id="sGeminiKey">
+      <span class="field">Modell („auto“ = neuestes Flash-Modell)</span><input type="text" id="sGeminiModel">
+    </div></label>
+  <label class="prov"><input type="radio" name="prov" value="claude"> <b>Claude</b>
+    <small>Am stärksten bei PC-Aufgaben, kostet API-Guthaben. <a href="https://console.anthropic.com/settings/keys" target="_blank">Key holen ↗</a></small>
+    <div class="pfields">
+      <span class="field">API-Key</span><input type="password" id="sClaudeKey">
+      <span class="field">Modell</span>
+      <select id="sClaudeModel"><option value="claude-haiku-5-5">Haiku 5.5 – schnell &amp; günstig</option><option value="claude-sonnet-5-5">Sonnet 5.5 – empfohlen</option><option value="claude-opus-5-5">Opus 5.5 – am stärksten</option></select>
+    </div></label>
+  <span class="field">Name / Codewort</span><input type="text" id="sName">
+  <span class="field">Stimme</span>
+  <select id="sVoice">
+    <option value="de-DE-ConradNeural">Conrad (männlich)</option><option value="de-DE-KillianNeural">Killian (männlich)</option>
+    <option value="de-DE-FlorianMultilingualNeural">Florian (männlich, sehr natürlich)</option>
+    <option value="de-DE-KatjaNeural">Katja (weiblich)</option><option value="de-DE-AmalaNeural">Amala (weiblich)</option>
+    <option value="de-DE-SeraphinaMultilingualNeural">Seraphina (weiblich, sehr natürlich)</option>
+  </select>
+  <div class="row"><input type="checkbox" id="sConfirm"> Vor PowerShell-Befehlen nachfragen (empfohlen)</div>
+  <span class="field">Updates</span>
+  <div class="row" style="margin-top:0"><span id="verText"></span><button id="checkUpd" style="background:#ffffff14;color:inherit;border:1px solid #ffffff22;border-radius:8px;padding:5px 10px;cursor:pointer">Nach Updates suchen</button></div>
+  <div id="updInfo"></div>
+  <div style="margin-top:18px;display:flex;gap:8px"><button id="sSave">Speichern</button><button id="sCancel">Abbrechen</button></div>
+</div></div>
+
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+
+const $ = id => document.getElementById(id);
+let cfg = await fetch('/config').then(r => r.json()).catch(() => ({ name: 'Nova' }));
+let NAME = cfg.name || 'Nova';
+document.title = NAME;
+
+/* ================= Zustand ================= */
+const COLORS = { idle:0x3aa8ff, listening:0x3dffa8, thinking:0xb36bff, speaking:0xff9a3d, error:0xff3d5a };
+const LABELS = { idle:'', listening:'hört zu', thinking:'denkt nach', speaking:'spricht', error:'fehler' };
+let state = 'idle', busy = false, speaking = false, listening = false, alwaysOn = false;
+const targetColor = new THREE.Color(COLORS.idle);
+function setState(s, label) {
+  state = s; targetColor.set(COLORS[s]);
+  const hex = '#' + targetColor.getHexString();
+  document.documentElement.style.setProperty('--accent', hex);
+  $('status').textContent = label || (s === 'idle' ? `${NAME} · ${cfg.providerLabel || 'bereit'}` : LABELS[s]);
+  $('micBtn').classList.toggle('on', s === 'listening');
+}
+function addMsg(kind, text) {
+  const d = document.createElement('div'); d.className = 'msg ' + kind; d.textContent = text;
+  $('log').appendChild(d); $('log').scrollTop = 1e9;
+}
+
+/* ================= Three.js Partikel ================= */
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+$('scene').appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 100);
+camera.position.z = 6;
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+const viewHalf = () => { const h = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.position.z; return { h, w: h * camera.aspect }; };
+
+const N = 14000, BASE_R = 1.5;
+const pos = new Float32Array(N * 3), vel = new Float32Array(N * 3), dir = new Float32Array(N * 3);
+const col = new Float32Array(N * 3), shell = new Float32Array(N);
+for (let i = 0; i < N; i++) {
+  const y = 1 - (i + 0.5) / N * 2, r = Math.sqrt(1 - y * y), th = i * 2.399963229728653;
+  dir[i*3] = Math.cos(th) * r; dir[i*3+1] = y; dir[i*3+2] = Math.sin(th) * r;
+  shell[i] = 0.82 + Math.pow(Math.random(), 2) * 0.45;
+  const s = (Math.random() - 0.5) * 8;
+  pos[i*3] = dir[i*3] * s; pos[i*3+1] = dir[i*3+1] * s; pos[i*3+2] = dir[i*3+2] * s;
+  const b = 0.3 + Math.random() * 0.7; col[i*3] = col[i*3+1] = col[i*3+2] = b;
+}
+const geo = new THREE.BufferGeometry();
+geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+const sprite = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, '#fff'); gr.addColorStop(0.25, 'rgba(255,255,255,.8)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c);
+})();
+const mat = new THREE.PointsMaterial({ size: 0.05, map: sprite, vertexColors: true, transparent: true,
+  depthWrite: false, blending: THREE.AdditiveBlending, color: new THREE.Color(COLORS.idle) });
+scene.add(new THREE.Points(geo, mat));
+
+// Hand-Cursor
+const cursors = [0, 1].map(() => {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(0.07, 16, 16),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending }));
+  scene.add(m); return m;
+});
+
+const orb = { cx: 0, cy: 0, r: BASE_R, tcx: 0, tcy: 0, tr: BASE_R };
+let level = 0, t = 0, last = performance.now(), lastHandAction = 0;
+
+/* ================= Audio ================= */
+let actx, outAnalyser, micAnalyser, currentAudio = null;
+const fbuf = new Uint8Array(128);
+function ensureAudio() {
+  if (!actx) {
+    actx = new AudioContext();
+    outAnalyser = actx.createAnalyser(); outAnalyser.fftSize = 256;
+    outAnalyser.connect(actx.destination);
+  }
+  if (actx.state === 'suspended') actx.resume();
+}
+async function ensureMic() {
+  ensureAudio();
+  if (micAnalyser) return;
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+    micAnalyser = actx.createAnalyser(); micAnalyser.fftSize = 256;
+    actx.createMediaStreamSource(s).connect(micAnalyser);
+  } catch (e) { console.warn('Mikrofon', e); }
+}
+function readLevel() {
+  const an = speaking ? outAnalyser : listening ? micAnalyser : null;
+  if (speaking && !currentAudio) return 0.35 + 0.25 * Math.sin(t * 14);   // Browser-Stimme (kein Analyser)
+  if (!an) return 0;
+  an.getByteFrequencyData(fbuf);
+  let sum = 0; for (let i = 2; i < 60; i++) sum += fbuf[i];
+  return Math.min(1, sum / 58 / 255 * 2.2);
+}
+function stopSpeaking() {
+  if (currentAudio) { currentAudio.pause(); currentAudio.onended?.(); }
+  speechSynthesis.cancel();
+}
+function playAudio(b64) {
+  ensureAudio();
+  const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }));
+  const a = new Audio(url);
+  actx.createMediaElementSource(a).connect(outAnalyser);
+  currentAudio = a; speaking = true; setState('speaking'); stopListening();
+  a.onended = () => {
+    if (currentAudio !== a) return;
+    currentAudio = null; speaking = false; URL.revokeObjectURL(url);
+    if (!busy) { setState('idle'); resumeIfAlways(); }
+  };
+  a.play().catch(() => a.onended());
+}
+function speakFallback(text) {
+  const u = new SpeechSynthesisUtterance(text); u.lang = 'de-DE';
+  const v = speechSynthesis.getVoices().find(v => v.lang.startsWith('de') && /natural|online/i.test(v.name))
+         || speechSynthesis.getVoices().find(v => v.lang.startsWith('de'));
+  if (v) u.voice = v;
+  speaking = true; setState('speaking'); stopListening();
+  u.onend = u.onerror = () => { speaking = false; if (!busy) { setState('idle'); resumeIfAlways(); } };
+  speechSynthesis.speak(u);
+}
+
+/* ================= Spracherkennung ================= */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null;
+function startListening() {
+  if (!SR) { addMsg('error', 'Spracherkennung wird von diesem Browser nicht unterstützt – bitte Edge oder Chrome nutzen.'); return; }
+  if (listening) return;
+  if (speaking) stopSpeaking();
+  ensureMic();
+  rec = new SR(); rec.lang = 'de-DE'; rec.interimResults = true; rec.continuous = false;
+  rec.onresult = e => {
+    let fin = '', interim = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const r = e.results[i]; if (r.isFinal) fin += r[0].transcript; else interim += r[0].transcript;
+    }
+    $('interim').textContent = interim || fin;
+    if (fin) handleFinal(fin);
+  };
+  rec.onerror = e => { if (e.error === 'not-allowed') addMsg('error', 'Mikrofon-Zugriff verweigert.'); };
+  rec.onend = () => {
+    listening = false; $('interim').textContent = '';
+    if (state === 'listening') setState('idle');
+    resumeIfAlways();
+  };
+  try { rec.start(); listening = true; setState('listening', alwaysOn ? `sag „${NAME}“…` : 'hört zu'); } catch {}
+}
+function stopListening() { if (rec && listening) { try { rec.abort(); } catch {} } listening = false; }
+function toggleListening() { listening ? stopListening() : startListening(); }
+function resumeIfAlways() { if (alwaysOn && !busy && !speaking && !listening) setTimeout(() => { if (!listening && !busy && !speaking) startListening(); }, 350); }
+function handleFinal(text) {
+  text = text.trim(); if (!text) return;
+  if (alwaysOn) {
+    const low = text.toLowerCase(), key = NAME.toLowerCase(), idx = low.indexOf(key);
+    if (idx < 0) return;                       // Codewort fehlt -> ignorieren
+    text = text.slice(idx + key.length).replace(/^[\s,.!?]+/, '');
+    if (!text) { ding(); return; }             // nur Name gesagt -> kurz bestätigen
+  }
+  sendUser(text);
+}
+function ding() {
+  ensureAudio(); const o = actx.createOscillator(), g = actx.createGain();
+  o.frequency.value = 880; g.gain.setValueAtTime(0.12, actx.currentTime); g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + 0.25);
+  o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime + 0.25);
+}
+
+/* ================= WebSocket ================= */
+let ws;
+function connect() {
+  ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onopen = () => setState('idle');
+  ws.onclose = () => { setState('error', 'verbindung getrennt'); setTimeout(connect, 2000); };
+  ws.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    switch (m.type) {
+      case 'status': if (busy) setState('thinking', m.text); break;
+      case 'tool': addMsg('tool', '⚙ ' + m.text); setState('thinking', 'arbeitet'); break;
+      case 'reply': addMsg('bot', m.text); break;
+      case 'audio': playAudio(m.data); break;
+      case 'noaudio': speakFallback(m.text); break;
+      case 'done': busy = false; if (!speaking) { setState('idle'); resumeIfAlways(); } break;
+      case 'confirm': showConfirm(m); break;
+      case 'error': busy = false; addMsg('error', m.text); setState('error'); setTimeout(() => { setState('idle'); resumeIfAlways(); }, 2000); break;
+    }
+  };
+}
+connect();
+function sendUser(text) {
+  if (!text.trim() || ws.readyState !== 1) return;
+  ensureAudio(); stopListening();
+  addMsg('user', text); busy = true; setState('thinking');
+  ws.send(JSON.stringify({ type: 'user', text }));
+}
+let pendingConfirm = null;
+function showConfirm(m) {
+  pendingConfirm = m.id; $('cTitle').textContent = m.title; $('cDetail').textContent = m.detail;
+  $('confirm').style.display = 'flex'; ding();
+}
+function answerConfirm(ok) {
+  if (!pendingConfirm) return;
+  ws.send(JSON.stringify({ type: 'confirm_reply', id: pendingConfirm, ok }));
+  pendingConfirm = null; $('confirm').style.display = 'none';
+}
+$('yes').onclick = () => answerConfirm(true);
+$('no').onclick = () => answerConfirm(false);
+
+/* ================= Bedienung ================= */
+$('micBtn').onclick = () => { ensureAudio(); toggleListening(); };
+$('alwaysBtn').onclick = () => {
+  alwaysOn = !alwaysOn; $('alwaysBtn').classList.toggle('on', alwaysOn);
+  addMsg('tool', alwaysOn ? `Codewort aktiv – sag „${NAME}, …“` : 'Codewort aus');
+  alwaysOn ? startListening() : stopListening();
+};
+$('resetBtn').onclick = () => { ws.send(JSON.stringify({ type: 'reset' })); $('log').innerHTML = ''; };
+$('text').addEventListener('keydown', e => { if (e.key === 'Enter') { sendUser(e.target.value); e.target.value = ''; } });
+addEventListener('keydown', e => {
+  if ($('settings').style.display === 'flex') { if (e.key === 'Escape') $('settings').style.display = 'none'; return; }
+  if (pendingConfirm) { if (e.key === 'Enter') answerConfirm(true); if (e.key === 'Escape') answerConfirm(false); return; }
+  if (e.code === 'Space' && document.activeElement !== $('text')) { e.preventDefault(); ensureAudio(); toggleListening(); }
+});
+
+/* ================= Kamera + Handtracking ================= */
+let landmarker = null, camOn = false, lastVideoTime = -1;
+const hands = [];                 // aktuelle Hände
+const pinchState = {};            // Hysterese pro Hand
+let fistStart = 0, fistFired = false;
+const video = $('video'), overlay = $('overlay'), octx = overlay.getContext('2d');
+
+$('camBtn').onclick = async () => {
+  if (camOn) {
+    video.srcObject?.getTracks().forEach(tr => tr.stop()); camOn = false; hands.length = 0;
+    $('cam').style.display = 'none'; $('camBtn').classList.remove('on'); return;
+  }
+  $('camBtn').textContent = '📷 lädt…';
+  try {
+    if (!landmarker) {
+      const { FilesetResolver, HandLandmarker } = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+      const files = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+      landmarker = await HandLandmarker.createFromOptions(files, {
+        baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task', delegate: 'GPU' },
+        runningMode: 'VIDEO', numHands: 2 });
+    }
+    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+    await video.play();
+    camOn = true; $('cam').style.display = 'block'; $('camBtn').classList.add('on');
+  } catch (e) { addMsg('error', 'Kamera/Handtracking konnte nicht starten: ' + e.message); }
+  $('camBtn').textContent = '📷 Kamera';
+};
+
+const d2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+function toWorld(p) { const { w, h } = viewHalf(); return { x: (0.5 - p.x) * 2 * w, y: (0.5 - p.y) * 2 * h }; }
+const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+
+function updateHands(now) {
+  if (!camOn || !landmarker || video.readyState < 2) return;
+  if (video.currentTime === lastVideoTime) return;
+  lastVideoTime = video.currentTime;
+  const res = landmarker.detectForVideo(video, now);
+  hands.length = 0;
+  overlay.width = video.videoWidth; overlay.height = video.videoHeight;
+  octx.clearRect(0, 0, overlay.width, overlay.height);
+  (res.landmarks || []).forEach((lm, i) => {
+    const key = res.handednesses?.[i]?.[0]?.categoryName || i;
+    const size = d2(lm[0], lm[9]) || 0.1;
+    const ratio = d2(lm[4], lm[8]) / size;
+    const was = pinchState[key] || false;
+    const pinch = was ? ratio < 0.5 : ratio < 0.3;
+    pinchState[key] = pinch;
+    const fist = [8, 12, 16, 20].reduce((s, k) => s + d2(lm[k], lm[0]), 0) / 4 / size < 1.05 && !pinch;
+    const mid = { x: (lm[4].x + lm[8].x) / 2, y: (lm[4].y + lm[8].y) / 2 };
+    hands.push({ pinch, fist, pinchW: toWorld(mid), palmW: toWorld(lm[9]), tipW: toWorld(lm[8]) });
+    // Zeichnen
+    octx.strokeStyle = pinch ? '#3dffa8' : fist ? '#ff9a3d' : '#3aa8ff'; octx.lineWidth = 3;
+    for (const [a, b] of BONES) { octx.beginPath(); octx.moveTo(lm[a].x * overlay.width, lm[a].y * overlay.height); octx.lineTo(lm[b].x * overlay.width, lm[b].y * overlay.height); octx.stroke(); }
+  });
+
+  // Faust halten -> Zuhören an/aus
+  if (hands.some(h => h.fist)) {
+    if (!fistStart) fistStart = now;
+    else if (!fistFired && now - fistStart > 700) { fistFired = true; ensureAudio(); toggleListening(); }
+  } else { fistStart = 0; fistFired = false; }
+}
+
+/* ================= Animationsschleife ================= */
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, 0.033); last = now; t += dt;
+  updateHands(now);
+  level += (readLevel() - level) * 0.3;
+
+  // Gesten -> Kugel
+  const pinching = hands.filter(h => h.pinch);
+  if (pinching.length >= 2) {
+    const a = pinching[0].pinchW, b = pinching[1].pinchW;
+    orb.tcx = (a.x + b.x) / 2; orb.tcy = (a.y + b.y) / 2;
+    orb.tr = Math.min(4, Math.max(0.35, d2(a, b) / 2)); lastHandAction = now;
+  } else if (pinching.length === 1) {
+    orb.tcx = pinching[0].pinchW.x; orb.tcy = pinching[0].pinchW.y; lastHandAction = now;
+  } else if (now - lastHandAction > 4000) {
+    orb.tcx = 0; orb.tcy = 0; orb.tr = BASE_R;
+  }
+  const k = Math.min(1, dt * 6);
+  orb.cx += (orb.tcx - orb.cx) * k; orb.cy += (orb.tcy - orb.cy) * k; orb.r += (orb.tr - orb.r) * k;
+
+  const forces = [];
+  hands.forEach((h, i) => {
+    const c = cursors[i];
+    if (c) { const p = h.pinch ? h.pinchW : h.tipW; c.position.set(p.x, p.y, 0.5); c.material.opacity = 0.8; }
+    if (!h.pinch && !h.fist) forces.push({ ...h.palmW, s: 38, r2: 1.4 }, { ...h.tipW, s: 22, r2: 0.6 });
+  });
+  for (let i = hands.length; i < cursors.length; i++) cursors[i].material.opacity *= 0.85;
+
+  const spin = 0.15 + (state === 'thinking' ? 1.2 : 0) + level * 0.6;
+  const ang = t * spin, cs = Math.cos(ang), sn = Math.sin(ang);
+  const pulse = state === 'thinking' ? 0.06 * Math.sin(t * 7) : state === 'listening' ? 0.03 * Math.sin(t * 3) : 0;
+  const amp = level * (state === 'speaking' ? 0.55 : 0.4);
+  const K = 26, damp = 0.86;
+
+  for (let i = 0; i < N; i++) {
+    const i3 = i * 3, dx = dir[i3], dy = dir[i3 + 1], dz = dir[i3 + 2];
+    const rx = dx * cs - dz * sn, rz = dx * sn + dz * cs;
+    const wob = 1 + pulse + amp * Math.sin(dx * 5 + t * 5) * Math.cos(dy * 4 - t * 4) + 0.03 * Math.sin(dz * 9 + t * 2);
+    const rr = orb.r * shell[i] * wob;
+    let ax = (orb.cx + rx * rr - pos[i3]) * K;
+    let ay = (orb.cy + dy * rr - pos[i3 + 1]) * K;
+    let az = (rz * rr - pos[i3 + 2]) * K;
+    for (let f = 0; f < forces.length; f++) {
+      const F = forces[f], ddx = pos[i3] - F.x, ddy = pos[i3 + 1] - F.y, dd = ddx * ddx + ddy * ddy;
+      if (dd < F.r2) { const inv = F.s / (dd + 0.04); ax += (ddx - ddy * 0.7) * inv; ay += (ddy + ddx * 0.7) * inv; az += inv * 0.3; }
+    }
+    vel[i3] = (vel[i3] + ax * dt) * damp; vel[i3 + 1] = (vel[i3 + 1] + ay * dt) * damp; vel[i3 + 2] = (vel[i3 + 2] + az * dt) * damp;
+    pos[i3] += vel[i3] * dt * 3; pos[i3 + 1] += vel[i3 + 1] * dt * 3; pos[i3 + 2] += vel[i3 + 2] * dt * 3;
+  }
+  geo.attributes.position.needsUpdate = true;
+  mat.color.lerp(targetColor, Math.min(1, dt * 4));
+  mat.size = 0.045 + level * 0.035;
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+setState('idle');
+
+/* ================= Einstellungen ================= */
+function openSettings() {
+  document.querySelectorAll('input[name=prov]').forEach(r => r.checked = r.value === cfg.provider);
+  $('sOllamaModel').value = cfg.OLLAMA_MODEL || 'qwen3:8b';
+  $('sOllamaVision').checked = !!cfg.OLLAMA_VISION;
+  $('sGeminiModel').value = cfg.GEMINI_MODEL || 'auto';
+  $('sClaudeModel').value = cfg.CLAUDE_MODEL || 'claude-sonnet-5-5';
+  $('sGeminiKey').value = ''; $('sClaudeKey').value = '';
+  $('sGeminiKey').placeholder = cfg.hasGeminiKey ? 'gespeichert ✓ (leer lassen = behalten)' : 'AIza…';
+  $('sClaudeKey').placeholder = cfg.hasClaudeKey ? 'gespeichert ✓ (leer lassen = behalten)' : 'sk-ant-…';
+  $('sName').value = NAME; $('sVoice').value = cfg.TTS_VOICE; $('sConfirm').checked = !!cfg.CONFIRM_COMMANDS;
+  $('olNote').innerHTML = cfg.ollamaInstalled ? '✓ installiert' : '<a href="https://ollama.com/download" target="_blank">Ollama installieren ↗</a>';
+  $('settings').style.display = 'flex';
+}
+$('setBtn').onclick = () => { openSettings(); refreshUpdateInfo(false); };
+
+/* ================= Auto-Update ================= */
+let upd = null;
+function refreshUpdateInfo(check) {
+  return fetch('/update/status' + (check ? '?check=1' : '')).then(r => r.json()).then(u => {
+    upd = u;
+    $('verText').textContent = `Installiert: ${u.version}` + (u.latest ? ` · Neueste: ${u.latest}` : '');
+    $('updInfo').textContent = u.available ? (u.canInstall ? 'Update verfügbar!' : 'Update verfügbar – nur die Nova.exe kann sich selbst aktualisieren.')
+                              : (u.error || (u.repo ? 'Du hast die neueste Version.' : ''));
+    if (u.available && u.state === 'idle' && sessionStorageSafe('updDismissed') !== u.latest) {
+      $('updText').textContent = `Update ${u.latest} verfügbar`;
+      $('updBtn').textContent = u.canInstall ? 'Jetzt aktualisieren' : 'Auf GitHub ansehen';
+      $('upd').style.display = 'flex';
+    }
+    return u;
+  }).catch(() => null);
+}
+function sessionStorageSafe(k, v) {
+  try { if (v === undefined) return sessionStorage.getItem(k); sessionStorage.setItem(k, v); } catch { return null; }
+}
+$('checkUpd').onclick = async () => { $('updInfo').textContent = 'suche…'; await refreshUpdateInfo(true); };
+$('updX').onclick = () => { sessionStorageSafe('updDismissed', upd?.latest || ''); $('upd').style.display = 'none'; };
+$('updBtn').onclick = async () => {
+  if (!upd) return;
+  if (!upd.canInstall) { window.open(upd.page, '_blank'); return; }
+  if (busy || speaking) { addMsg('tool', 'Update startet, sobald Nova fertig ist – bitte nochmal klicken.'); return; }
+  $('updBtn').disabled = true; $('updX').style.display = 'none';
+  const poll = setInterval(async () => {
+    const u = await fetch('/update/status').then(r => r.json()).catch(() => null);
+    if (u && u.state === 'downloading') $('updText').textContent = `Lade Update… ${u.progress} %`;
+  }, 500);
+  $('updText').textContent = 'Lade Update…'; $('updBtn').style.display = 'none';
+  const r = await fetch('/update/install', { method: 'POST' }).then(r => r.json()).catch(e => ({ ok: false, error: String(e) }));
+  clearInterval(poll);
+  if (r.ok) { $('updText').textContent = 'Update installiert – Nova startet neu…'; setState('thinking', 'startet neu'); }
+  else { $('updText').textContent = 'Update fehlgeschlagen: ' + r.error; $('updX').style.display = ''; $('updBtn').style.display = ''; $('updBtn').disabled = false; }
+};
+setTimeout(() => refreshUpdateInfo(false), 2500);
+setInterval(() => refreshUpdateInfo(true), 6 * 3600 * 1000);
+$('sCancel').onclick = () => $('settings').style.display = 'none';
+$('sSave').onclick = async () => {
+  const provider = document.querySelector('input[name=prov]:checked')?.value || 'ollama';
+  if (provider === 'gemini' && !cfg.hasGeminiKey && !$('sGeminiKey').value.trim()) return alert('Bitte Gemini-API-Key eintragen.');
+  if (provider === 'claude' && !cfg.hasClaudeKey && !$('sClaudeKey').value.trim()) return alert('Bitte Claude-API-Key eintragen.');
+  const body = { PROVIDER: provider, OLLAMA_MODEL: $('sOllamaModel').value, OLLAMA_VISION: $('sOllamaVision').checked,
+    GEMINI_MODEL: $('sGeminiModel').value || 'auto', CLAUDE_MODEL: $('sClaudeModel').value,
+    GEMINI_API_KEY: $('sGeminiKey').value, ANTHROPIC_API_KEY: $('sClaudeKey').value,
+    ASSISTANT_NAME: $('sName').value, TTS_VOICE: $('sVoice').value, CONFIRM_COMMANDS: $('sConfirm').checked };
+  const r = await fetch('/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) return alert('Speichern fehlgeschlagen');
+  const changed = cfg.provider !== provider;
+  cfg = await r.json(); NAME = cfg.name; document.title = NAME;
+  $('settings').style.display = 'none';
+  addMsg('tool', changed ? `Gehirn gewechselt: ${cfg.providerLabel} – neues Gespräch` : 'Einstellungen gespeichert');
+  if (!busy && !speaking) setState('idle');
+};
+</script>
+</body>
+</html>

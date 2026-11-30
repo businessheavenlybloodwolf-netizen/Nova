@@ -1,0 +1,1096 @@
+"""
+NOVA – Sprach-PC-Assistent
+--------------------------
+Backend: nimmt Text (aus der Spracherkennung im Browser) entgegen, fragt das gewählte
+"Gehirn" (Ollama lokal, Google Gemini oder Claude), führt die gewählten PC-Aktionen aus
+und schickt die Antwort als Sprache (Edge-TTS) an die Partikel-Oberfläche zurück.
+
+Start:  python server.py   ->   öffnet sich als App-Fenster
+"""
+import asyncio
+import base64
+import io
+import json
+import os
+import platform
+import re
+import subprocess
+import sys
+import time
+import uuid
+from datetime import datetime
+from pathlib import Path
+
+import httpx
+from dotenv import load_dotenv
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+FROZEN = getattr(sys, "frozen", False)                         # True, wenn als Nova.exe gestartet
+BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))   # gebündelte Dateien
+if FROZEN:
+    DATA_DIR = Path(os.environ.get("APPDATA", Path.home())) / "Nova"
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    sys.stdout = sys.stderr = open(DATA_DIR / "nova.log", "a", encoding="utf-8", buffering=1)
+else:
+    DATA_DIR = Path(__file__).parent
+ENV_FILE = DATA_DIR / ".env"
+load_dotenv(ENV_FILE)
+
+IS_WIN = platform.system() == "Windows"
+PORT = int(os.getenv("PORT", "8765"))
+MAX_STEPS = 25
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+
+PROVIDERS = {
+    "ollama": "Lokal (Ollama)",
+    "gemini": "Google Gemini",
+    "claude": "Claude",
+}
+DEFAULTS = {
+    "ASSISTANT_NAME": "Nova",
+    "PROVIDER": "",
+    "OLLAMA_MODEL": "qwen3:8b",
+    "OLLAMA_VISION": "0",
+    "GEMINI_MODEL": "auto",
+    "CLAUDE_MODEL": "claude-sonnet-5-5",
+    "TTS_VOICE": "de-DE-ConradNeural",
+    "TTS_RATE": "+8%",
+    "CONFIRM_COMMANDS": "1",
+}
+
+
+def cfg(key):
+    return os.getenv(key) or DEFAULTS.get(key, "")
+
+
+def save_settings(values: dict):
+    """Schreibt Einstellungen in die .env (bestehende Zeilen werden ersetzt) und lädt sie neu."""
+    lines = ENV_FILE.read_text(encoding="utf-8").splitlines() if ENV_FILE.exists() else []
+    done = set()
+    out = []
+    for line in lines:
+        k = line.split("=", 1)[0].strip()
+        if k in values:
+            out.append(f"{k}={values[k]}")
+            done.add(k)
+        else:
+            out.append(line)
+    out += [f"{k}={v}" for k, v in values.items() if k not in done]
+    ENV_FILE.write_text("\n".join(out) + "\n", encoding="utf-8")
+    for k, v in values.items():
+        os.environ[k] = str(v)
+
+
+# --------------------------------------------------------------------------
+# Ersteinrichtung: Gehirn auswählen
+# --------------------------------------------------------------------------
+def ollama_installed():
+    if IS_WIN:
+        p = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama.exe"
+        if p.exists():
+            return str(p)
+    from shutil import which
+    return which("ollama")
+
+
+def first_run_setup():
+    if cfg("PROVIDER"):
+        return
+    if os.getenv("ANTHROPIC_API_KEY"):           # alte Installation -> weiter mit Claude
+        save_settings({"PROVIDER": "claude"})
+        return
+    try:
+        import tkinter as tk
+        import webbrowser
+        from tkinter import messagebox
+    except ImportError:
+        save_settings({"PROVIDER": "ollama"})
+        return
+
+    root = tk.Tk()
+    root.title("Nova – Einrichtung")
+    root.configure(bg="#0b1020")
+    root.resizable(False, False)
+    fg, bg2, acc = "#d6e6ff", "#141b30", "#3aa8ff"
+    choice = tk.StringVar(value="ollama")
+    keyvar = tk.StringVar()
+    result = {}
+
+    tk.Label(root, text="Welches Gehirn soll Nova benutzen?", font=("Segoe UI", 14, "bold"),
+             fg=fg, bg="#0b1020").pack(padx=24, pady=(20, 4), anchor="w")
+    tk.Label(root, text="Kannst du später jederzeit über ⚙ in Nova ändern.", font=("Segoe UI", 9),
+             fg="#8899bb", bg="#0b1020").pack(padx=24, anchor="w")
+
+    options = [
+        ("ollama", "Lokal mit Ollama", "Kostenlos, kein Key, läuft offline auf deinem PC.\n"
+                                       "Braucht ca. 8 GB Grafikspeicher, etwas schwächer bei komplexen Aufgaben."),
+        ("gemini", "Google Gemini", "Kostenloser Key von Google, sehr gut, kann Screenshots verstehen.\n"
+                                    "Anfragen laufen über Google."),
+        ("claude", "Claude (Anthropic)", "Am stärksten bei PC-Aufgaben, kostet aber API-Guthaben\n"
+                                         "(nicht im Claude-Abo enthalten)."),
+    ]
+    for val, title, desc in options:
+        f = tk.Frame(root, bg=bg2, padx=12, pady=8)
+        f.pack(fill="x", padx=24, pady=5)
+        tk.Radiobutton(f, text=title, variable=choice, value=val, font=("Segoe UI", 11, "bold"),
+                       fg=fg, bg=bg2, selectcolor="#0b1020", activebackground=bg2, activeforeground=acc,
+                       command=lambda: refresh()).pack(anchor="w")
+        tk.Label(f, text=desc, font=("Segoe UI", 9), fg="#9fb0d0", bg=bg2, justify="left").pack(anchor="w", padx=22)
+
+    keyframe = tk.Frame(root, bg="#0b1020")
+    keylabel = tk.Label(keyframe, text="", font=("Segoe UI", 9), fg=fg, bg="#0b1020")
+    keylabel.pack(anchor="w")
+    row = tk.Frame(keyframe, bg="#0b1020")
+    row.pack(fill="x")
+    entry = tk.Entry(row, textvariable=keyvar, show="•", width=48, font=("Consolas", 10),
+                     bg=bg2, fg=fg, insertbackground=fg, relief="flat")
+    entry.pack(side="left", ipady=5)
+    links = {"gemini": "https://aistudio.google.com/apikey", "claude": "https://console.anthropic.com/settings/keys"}
+    tk.Button(row, text="Key holen ↗", command=lambda: webbrowser.open(links[choice.get()]),
+              bg=bg2, fg=acc, relief="flat", cursor="hand2").pack(side="left", padx=6)
+
+    def refresh():
+        if choice.get() == "ollama":
+            keyframe.pack_forget()
+        else:
+            keylabel.config(text="Gemini API-Key:" if choice.get() == "gemini" else "Anthropic API-Key:")
+            keyframe.pack(fill="x", padx=24, pady=(8, 0), before=startbtn)
+
+    def start():
+        c, key = choice.get(), keyvar.get().strip()
+        if c == "ollama":
+            if not ollama_installed():
+                if messagebox.askyesno("Ollama fehlt",
+                                       "Ollama ist noch nicht installiert.\n\nDownload-Seite jetzt öffnen?\n"
+                                       "(Nach der Installation einfach Nova neu starten – das Modell "
+                                       "lädt Nova dann automatisch herunter.)"):
+                    webbrowser.open("https://ollama.com/download")
+            result["values"] = {"PROVIDER": "ollama"}
+        else:
+            if not key:
+                messagebox.showwarning("Nova", "Bitte gib den API-Key ein.")
+                return
+            result["values"] = {"PROVIDER": c, "GEMINI_API_KEY" if c == "gemini" else "ANTHROPIC_API_KEY": key}
+        root.destroy()
+
+    startbtn = tk.Button(root, text="Nova starten", command=start, font=("Segoe UI", 11, "bold"),
+                         bg=acc, fg="#02030a", relief="flat", padx=20, pady=6, cursor="hand2")
+    startbtn.pack(pady=18)
+    refresh()
+    root.mainloop()
+    if "values" not in result:
+        sys.exit(0)
+    save_settings(result["values"])
+
+
+first_run_setup()
+
+
+# --------------------------------------------------------------------------
+# Werkzeuge, die die KI benutzen darf
+# --------------------------------------------------------------------------
+TOOLS = [
+    {
+        "name": "open",
+        "description": "Öffnet ein Programm (per Name, z. B. 'Spotify', 'Discord', 'Rechner', 'notepad'), "
+                       "eine Datei, einen Ordner oder eine URL.",
+        "input_schema": {"type": "object", "properties": {
+            "target": {"type": "string", "description": "Programmname, Pfad oder URL"}},
+            "required": ["target"]},
+    },
+    {
+        "name": "run_command",
+        "description": "Führt einen PowerShell-Befehl (Windows) bzw. bash-Befehl aus und gibt die Ausgabe zurück. "
+                       "Für Systemabfragen, Dateien suchen/verschieben, Prozesse, Einstellungen usw. Timeout 60 s.",
+        "input_schema": {"type": "object", "properties": {
+            "command": {"type": "string"}}, "required": ["command"]},
+    },
+    {
+        "name": "screenshot",
+        "description": "Macht ein Bildschirmfoto, damit du siehst, was gerade auf dem PC passiert. "
+                       "Koordinaten für 'mouse' beziehen sich auf dieses Bild.",
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "mouse",
+        "description": "Maus-Aktion an Koordinaten aus dem letzten Screenshot.",
+        "input_schema": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["click", "double_click", "right_click", "move", "scroll_up", "scroll_down"]},
+            "x": {"type": "number"}, "y": {"type": "number"},
+            "amount": {"type": "integer", "description": "Scroll-Schritte (nur scroll)"}},
+            "required": ["action", "x", "y"]},
+    },
+    {
+        "name": "type_text",
+        "description": "Tippt Text in das aktuell aktive Fenster (Umlaute funktionieren). Optional danach Enter.",
+        "input_schema": {"type": "object", "properties": {
+            "text": {"type": "string"}, "enter": {"type": "boolean"}}, "required": ["text"]},
+    },
+    {
+        "name": "press_keys",
+        "description": "Drückt eine Tastenkombination, z. B. ['ctrl','c'], ['win','d'], ['alt','tab'], ['enter']. "
+                       "Medien/Lautstärke: volumeup, volumedown, volumemute, playpause, nexttrack, prevtrack.",
+        "input_schema": {"type": "object", "properties": {
+            "keys": {"type": "array", "items": {"type": "string"}},
+            "repeat": {"type": "integer", "description": "Wie oft (Standard 1)"}},
+            "required": ["keys"]},
+    },
+    {
+        "name": "system_info",
+        "description": "CPU-, RAM-, Akku- und Laufwerksauslastung, aktive Fenster und Uhrzeit.",
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "wait",
+        "description": "Wartet ein paar Sekunden (z. B. bis ein Programm geladen ist). Max 15.",
+        "input_schema": {"type": "object", "properties": {"seconds": {"type": "number"}}, "required": ["seconds"]},
+    },
+]
+
+_shot_scale = 1.0  # Bildschirm-Pixel pro Screenshot-Pixel
+
+
+def _find_shortcut(name: str):
+    """Sucht Startmenü-/Desktop-Verknüpfungen, deren Name den Suchbegriff enthält."""
+    dirs = [
+        Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "Microsoft/Windows/Start Menu/Programs",
+        Path(os.environ.get("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs",
+        Path.home() / "Desktop",
+        Path(os.environ.get("PUBLIC", r"C:\Users\Public")) / "Desktop",
+    ]
+    n = name.lower().strip()
+    best = None
+    for d in dirs:
+        if not d.exists():
+            continue
+        for f in d.rglob("*"):
+            if f.suffix.lower() in (".lnk", ".url", ".exe") and n in f.stem.lower():
+                score = (0 if f.stem.lower() == n else 1, len(f.stem))
+                if best is None or score < best[0]:
+                    best = (score, f)
+    return best[1] if best else None
+
+
+def t_open(target: str):
+    if re.match(r"^[a-z]+://", target) or target.startswith("www."):
+        import webbrowser
+        webbrowser.open(target if "://" in target else "https://" + target)
+        return f"URL geöffnet: {target}"
+    if not IS_WIN:
+        subprocess.Popen(["xdg-open", target])
+        return f"Geöffnet: {target}"
+    try:
+        os.startfile(target)  # type: ignore[attr-defined]
+        return f"Geöffnet: {target}"
+    except OSError:
+        sc = _find_shortcut(target)
+        if sc:
+            os.startfile(str(sc))  # type: ignore[attr-defined]
+            return f"Geöffnet über Verknüpfung: {sc.name}"
+        return (f"'{target}' nicht gefunden. Tipp: run_command mit "
+                f"Get-StartApps | Where-Object Name -like '*{target}*' und dann "
+                f"Start-Process 'shell:AppsFolder\\<AppID>'")
+
+
+def t_run_command(command: str):
+    if IS_WIN:
+        args = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + command]
+        flags = 0x08000000  # CREATE_NO_WINDOW
+    else:
+        args, flags = ["bash", "-lc", command], 0
+    try:
+        p = subprocess.run(args, capture_output=True, timeout=60, creationflags=flags)
+    except subprocess.TimeoutExpired:
+        return "Timeout nach 60 Sekunden."
+    out = p.stdout.decode("utf-8", "replace").strip()
+    err = p.stderr.decode("utf-8", "replace").strip()
+    res = f"Exit-Code {p.returncode}\n{out}"
+    if err:
+        res += f"\nFehlerausgabe:\n{err}"
+    return res if len(res) < 8000 else res[:4000] + "\n…[gekürzt]…\n" + res[-3500:]
+
+
+def t_screenshot():
+    global _shot_scale
+    import pyautogui
+    img = pyautogui.screenshot()
+    w, h = img.size
+    max_w = 1366
+    _shot_scale = w / max_w if w > max_w else 1.0
+    if _shot_scale != 1.0:
+        img = img.resize((max_w, round(h / _shot_scale)))
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, "JPEG", quality=70)
+    return [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                     "data": base64.b64encode(buf.getvalue()).decode()}},
+        {"type": "text", "text": f"Screenshot {img.size[0]}x{img.size[1]} (Bildschirm {w}x{h})."},
+    ]
+
+
+def t_mouse(action: str, x: float, y: float, amount: int = 5):
+    import pyautogui
+    X, Y = int(x * _shot_scale), int(y * _shot_scale)
+    if action == "move":
+        pyautogui.moveTo(X, Y, duration=0.15)
+    elif action == "click":
+        pyautogui.click(X, Y)
+    elif action == "double_click":
+        pyautogui.doubleClick(X, Y)
+    elif action == "right_click":
+        pyautogui.rightClick(X, Y)
+    elif action in ("scroll_up", "scroll_down"):
+        pyautogui.moveTo(X, Y)
+        pyautogui.scroll((1 if action == "scroll_up" else -1) * 120 * max(1, amount))
+    return f"{action} bei ({X},{Y})"
+
+
+def t_type_text(text: str, enter: bool = False):
+    import pyautogui
+    import pyperclip
+    try:
+        old = pyperclip.paste()
+    except Exception:
+        old = None
+    pyperclip.copy(text)
+    pyautogui.hotkey("ctrl", "v")
+    time.sleep(0.25)
+    if enter:
+        pyautogui.press("enter")
+    if old is not None:
+        try:
+            pyperclip.copy(old)
+        except Exception:
+            pass
+    return "Text eingegeben."
+
+
+def t_press_keys(keys, repeat: int = 1):
+    import pyautogui
+    keys = [k.lower() for k in keys]
+    keys = ["winleft" if k in ("win", "windows") else k for k in keys]
+    for _ in range(max(1, min(int(repeat or 1), 50))):
+        if len(keys) == 1:
+            pyautogui.press(keys[0])
+        else:
+            pyautogui.hotkey(*keys)
+        time.sleep(0.05)
+    return f"Gedrückt: {'+'.join(keys)} x{repeat or 1}"
+
+
+def t_system_info():
+    import psutil
+    lines = [f"Zeit: {datetime.now():%A, %d.%m.%Y %H:%M}",
+             f"CPU: {psutil.cpu_percent(interval=0.5)} %",
+             f"RAM: {psutil.virtual_memory().percent} % von {psutil.virtual_memory().total / 2**30:.1f} GB"]
+    bat = psutil.sensors_battery()
+    if bat:
+        lines.append(f"Akku: {bat.percent:.0f} % {'(lädt)' if bat.power_plugged else ''}")
+    for part in psutil.disk_partitions():
+        try:
+            u = psutil.disk_usage(part.mountpoint)
+            lines.append(f"Laufwerk {part.mountpoint}: {u.free / 2**30:.0f} GB frei von {u.total / 2**30:.0f} GB")
+        except Exception:
+            pass
+    try:
+        import pygetwindow as gw
+        titles = [t for t in gw.getAllTitles() if t.strip()][:25]
+        lines.append("Fenster: " + " | ".join(titles))
+    except Exception:
+        pass
+    return "\n".join(lines)
+
+
+IMPL = {"open": t_open, "run_command": t_run_command, "screenshot": t_screenshot, "mouse": t_mouse,
+        "type_text": t_type_text, "press_keys": t_press_keys, "system_info": t_system_info}
+
+
+def describe(name, inp):
+    return {
+        "open": lambda: f"öffne {inp.get('target')}",
+        "run_command": lambda: f"Befehl: {inp.get('command')}",
+        "screenshot": lambda: "schaue auf den Bildschirm",
+        "mouse": lambda: f"Maus {inp.get('action')} ({inp.get('x')}, {inp.get('y')})",
+        "type_text": lambda: f"tippe: {inp.get('text', '')[:60]}",
+        "press_keys": lambda: f"Tasten: {'+'.join(inp.get('keys', []))}",
+        "system_info": lambda: "lese Systeminfos",
+        "wait": lambda: f"warte {inp.get('seconds')} s",
+    }.get(name, lambda: name)()
+
+
+async def exec_tool(name, inp, ask):
+    if name == "run_command" and cfg("CONFIRM_COMMANDS") == "1":
+        if not await ask("Befehl ausführen?", inp.get("command", "")):
+            return "Der Nutzer hat die Ausführung abgelehnt."
+    if name == "wait":
+        await asyncio.sleep(max(0.0, min(float(inp.get("seconds", 1)), 15)))
+        return "Gewartet."
+    fn = IMPL.get(name)
+    if not fn:
+        return f"Unbekanntes Werkzeug {name}"
+    return await asyncio.to_thread(fn, **inp)
+
+
+def clean_for_speech(text: str) -> str:
+    text = re.sub(r"```.*?```", " ", text, flags=re.S)
+    text = re.sub(r"https?://\S+", "den Link", text)
+    text = re.sub(r"[*_#`>|]", "", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+async def speak(text, send):
+    clean = clean_for_speech(text)
+    try:
+        import edge_tts
+        comm = edge_tts.Communicate(clean, cfg("TTS_VOICE"), rate=cfg("TTS_RATE"))
+        buf = bytearray()
+        async for chunk in comm.stream():
+            if chunk["type"] == "audio":
+                buf.extend(chunk["data"])
+        if not buf:
+            raise RuntimeError("keine Audiodaten")
+        await send({"type": "audio", "data": base64.b64encode(bytes(buf)).decode()})
+    except Exception as e:
+        print("TTS-Fallback:", e)
+        await send({"type": "noaudio", "text": clean})
+    await send({"type": "done"})
+
+
+
+
+# --------------------------------------------------------------------------
+# Gehirn: gemeinsame Hilfen
+# --------------------------------------------------------------------------
+def system_prompt(provider):
+    os_name = "Windows" if IS_WIN else platform.system()
+    vision = provider != "ollama" or cfg("OLLAMA_VISION") == "1"
+    ui_hint = ("- Aufgaben in Fenstern: erst 'screenshot', dann 'mouse'/'type_text'/'press_keys', zum Prüfen noch einmal 'screenshot'.\n"
+               if vision else
+               "- Du kannst den Bildschirm nicht sehen. Nutze Tastenkürzel (press_keys) und type_text statt Mausklicks.\n")
+    p = f"""Du bist {cfg('ASSISTANT_NAME')}, ein Sprachassistent, der direkt auf dem {os_name}-PC des Nutzers läuft und ihn mit Werkzeugen steuern kann.
+Deine Antworten werden laut vorgelesen. Antworte deshalb auf Deutsch, locker und kurz (meist 1-3 Sätze), wie in einem echten Gespräch.
+Keine Markdown-Formatierung, keine Listen, keine Emojis, keine Code-Blöcke, und lies keine langen Pfade, Befehle oder URLs vor.
+Die Eingaben kommen aus einer Spracherkennung und können Hörfehler enthalten; interpretiere sie sinnvoll.
+
+Wenn der Nutzer etwas am PC erledigt haben will, tu es mit den Werkzeugen, statt zu erklären, wie es geht:
+- Programme, Dateien, Ordner, Webseiten: 'open'. Für eine Suche öffne direkt die Such-URL (z. B. https://www.youtube.com/results?search_query=...).
+- Klappt 'open' nicht, finde die App mit run_command (Get-StartApps).
+{ui_hint}- Lautstärke und Musik: press_keys mit volumeup/volumedown (je Druck ca. 2 %, repeat nutzen), volumemute, playpause, nexttrack, prevtrack.
+- Systemfragen: system_info oder run_command.
+Vor allem, was sich nicht rückgängig machen lässt (Dateien löschen, herunterfahren/neu starten, Nachrichten oder E-Mails senden, Käufe, Sicherheitseinstellungen ändern), fragst du zuerst nach und wartest auf ein Ja.
+Sag nach einer Aktion kurz, was du gemacht hast.
+
+Aktuelle Zeit: {datetime.now():%d.%m.%Y, %H:%M} Uhr. Benutzerordner: {Path.home()}"""
+    if provider == "ollama" and cfg("OLLAMA_MODEL").startswith("qwen3"):
+        p += "\n/no_think"
+    return p
+
+
+def active_tools(provider):
+    if provider == "ollama" and cfg("OLLAMA_VISION") != "1":
+        return [t for t in TOOLS if t["name"] not in ("screenshot", "mouse")]
+    return TOOLS
+
+
+def clean_reply(text):
+    return re.sub(r"<think>.*?</think>", "", text or "", flags=re.S).strip()
+
+
+class Conversation:
+    """Verlauf pro Fenster. Wird beim Wechsel des Gehirns geleert, weil die Formate verschieden sind."""
+    def __init__(self):
+        self.provider = None
+        self.msgs = []
+
+    def for_provider(self, provider):
+        if provider != self.provider:
+            self.provider, self.msgs = provider, []
+        return self.msgs
+
+
+def trim_history(h, is_start, max_len=40):
+    while h and (len(h) > max_len or not is_start(h[0])):
+        h.pop(0)
+
+
+# --------------------------------------------------------------------------
+# Gehirn 1: Claude (Anthropic-API)
+# --------------------------------------------------------------------------
+_anthropic_clients = {}
+
+
+def anthropic_client():
+    import anthropic
+    key = os.getenv("ANTHROPIC_API_KEY", "")
+    if not key:
+        raise RuntimeError("Kein Claude-API-Key eingetragen – über ⚙ eintragen oder anderes Gehirn wählen.")
+    if key not in _anthropic_clients:
+        _anthropic_clients[key] = anthropic.AsyncAnthropic(api_key=key)
+    return _anthropic_clients[key]
+
+
+def claude_strip_old_images(history):
+    seen = False
+    for msg in reversed(history):
+        if msg["role"] != "user" or isinstance(msg["content"], str):
+            continue
+        for block in msg["content"]:
+            if block.get("type") == "tool_result" and isinstance(block.get("content"), list):
+                if any(c.get("type") == "image" for c in block["content"]):
+                    if seen:
+                        block["content"] = [c for c in block["content"] if c.get("type") != "image"] + \
+                                           [{"type": "text", "text": "[älterer Screenshot entfernt]"}]
+                    seen = True
+
+
+async def run_claude(text, history, send, ask):
+    client = anthropic_client()
+    history.append({"role": "user", "content": text})
+    for _ in range(MAX_STEPS):
+        resp = await client.messages.create(model=cfg("CLAUDE_MODEL"), max_tokens=1500,
+                                            system=system_prompt("claude"), tools=TOOLS, messages=history)
+        blocks, texts, uses = [], [], []
+        for b in resp.content:
+            if b.type == "text" and b.text.strip():
+                blocks.append({"type": "text", "text": b.text})
+                texts.append(b.text)
+            elif b.type == "tool_use":
+                blocks.append({"type": "tool_use", "id": b.id, "name": b.name, "input": b.input})
+                uses.append(b)
+        reply = " ".join(texts).strip() or "Erledigt."
+        history.append({"role": "assistant", "content": blocks or [{"type": "text", "text": reply}]})
+        if not uses:
+            return reply
+        results = []
+        for u in uses:
+            out = await run_tool(u.name, u.input, send, ask)
+            results.append({"type": "tool_result", "tool_use_id": u.id, "content": out})
+        history.append({"role": "user", "content": results})
+        claude_strip_old_images(history)
+        await send({"type": "status", "text": "denkt nach"})
+    history.append({"role": "assistant", "content": [{"type": "text", "text": "Abgebrochen."}]})
+    return "Das hat zu viele Schritte gebraucht, ich habe abgebrochen."
+
+
+# --------------------------------------------------------------------------
+# Gehirn 2 + 3: Gemini und Ollama (beide über die OpenAI-kompatible Schnittstelle)
+# --------------------------------------------------------------------------
+_gemini_model_cache = {}
+
+
+async def gemini_model(client):
+    m = cfg("GEMINI_MODEL")
+    if m and m != "auto":
+        return m
+    if "auto" in _gemini_model_cache:
+        return _gemini_model_cache["auto"]
+    chosen = "gemini-flash-latest"
+    try:
+        models = await client.models.list()
+        ids = [x.id.replace("models/", "") for x in models.data]
+        bad = ("lite", "image", "tts", "audio", "live", "embedding", "exp", "thinking", "8b")
+        cands = []
+        for i in ids:
+            mm = re.match(r"gemini-(\d+(?:\.\d+)?)-flash", i)
+            if mm and not any(b in i for b in bad):
+                cands.append((float(mm.group(1)), "preview" not in i, -len(i), i))
+        if cands:
+            chosen = max(cands)[3]
+    except Exception as e:
+        print("Gemini-Modellliste:", e)
+    print("Gemini-Modell:", chosen)
+    _gemini_model_cache["auto"] = chosen
+    return chosen
+
+
+async def ollama_ready(send):
+    """Prüft, ob Ollama läuft und das Modell da ist – startet/lädt es sonst."""
+    model = cfg("OLLAMA_MODEL")
+    async with httpx.AsyncClient(timeout=5) as h:
+        try:
+            tags = (await h.get(f"{OLLAMA_URL}/api/tags")).json()
+        except Exception:
+            exe = ollama_installed()
+            if not exe:
+                raise RuntimeError("Ollama ist nicht installiert. Hol es dir auf ollama.com/download "
+                                   "und starte Nova danach neu – oder wähle über ⚙ ein anderes Gehirn.")
+            await send({"type": "status", "text": "starte Ollama"})
+            subprocess.Popen([exe, "serve"], creationflags=0x08000000 if IS_WIN else 0,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            for _ in range(30):
+                await asyncio.sleep(1)
+                try:
+                    tags = (await h.get(f"{OLLAMA_URL}/api/tags")).json()
+                    break
+                except Exception:
+                    pass
+            else:
+                raise RuntimeError("Ollama startet nicht. Starte die Ollama-App einmal von Hand.")
+    names = {m["name"] for m in tags.get("models", [])}
+    if model in names or f"{model}:latest" in names:
+        return
+    await send({"type": "tool", "text": f"lade KI-Modell {model} herunter (einmalig, ein paar GB)…"})
+    async with httpx.AsyncClient(timeout=None) as h:
+        async with h.stream("POST", f"{OLLAMA_URL}/api/pull", json={"name": model}) as r:
+            last = -1
+            async for line in r.aiter_lines():
+                if not line.strip():
+                    continue
+                d = json.loads(line)
+                if d.get("error"):
+                    raise RuntimeError(f"Modell konnte nicht geladen werden: {d['error']}")
+                if d.get("total") and d.get("completed"):
+                    pct = int(d["completed"] * 100 / d["total"])
+                    if pct != last and pct % 5 == 0:
+                        last = pct
+                        await send({"type": "status", "text": f"lädt modell {pct} %"})
+    await send({"type": "tool", "text": "Modell fertig geladen."})
+
+
+def openai_client(provider):
+    from openai import AsyncOpenAI
+    if provider == "gemini":
+        key = os.getenv("GEMINI_API_KEY", "")
+        if not key:
+            raise RuntimeError("Kein Gemini-API-Key eingetragen – über ⚙ eintragen.")
+        return AsyncOpenAI(api_key=key, base_url=GEMINI_URL)
+    return AsyncOpenAI(api_key="ollama", base_url=f"{OLLAMA_URL}/v1", timeout=300)
+
+
+def oa_strip_old_images(history):
+    seen = False
+    for msg in reversed(history):
+        if msg["role"] == "user" and isinstance(msg["content"], list):
+            if seen:
+                msg["content"] = "[älterer Screenshot entfernt]"
+            seen = True
+
+
+async def run_openai_style(provider, text, history, send, ask):
+    client = openai_client(provider)
+    if provider == "ollama":
+        await ollama_ready(send)
+        model = cfg("OLLAMA_MODEL")
+    else:
+        model = await gemini_model(client)
+    tools = [{"type": "function", "function": {"name": t["name"], "description": t["description"],
+                                               "parameters": t["input_schema"]}} for t in active_tools(provider)]
+    limit = 4000 if provider == "ollama" else 8000
+    history.append({"role": "user", "content": text})
+
+    for _ in range(MAX_STEPS):
+        msgs = [{"role": "system", "content": system_prompt(provider)}] + history
+        resp = await client.chat.completions.create(model=model, messages=msgs, tools=tools)
+        m = resp.choices[0].message
+        reply = clean_reply(m.content)
+        entry = {"role": "assistant", "content": reply}
+        if m.tool_calls:
+            # model_dump behält Zusatzfelder (z. B. Geminis thought_signature), die zurückgeschickt werden müssen
+            entry["tool_calls"] = [tc.model_dump(exclude_none=True) for tc in m.tool_calls]
+        history.append(entry)
+        if not m.tool_calls:
+            return reply or "Erledigt."
+
+        images = []
+        for tc in m.tool_calls:
+            try:
+                args = json.loads(tc.function.arguments or "{}")
+            except json.JSONDecodeError:
+                args = {}
+            out = await run_tool(tc.function.name, args, send, ask)
+            if isinstance(out, list):
+                images += [c["source"]["data"] for c in out if c.get("type") == "image"]
+                out = " ".join(c.get("text", "") for c in out if c.get("type") == "text") or "ok"
+            history.append({"role": "tool", "tool_call_id": tc.id, "name": tc.function.name,
+                            "content": str(out)[:limit]})
+        if images:
+            history.append({"role": "user", "content": [
+                {"type": "text", "text": "Hier ist der angeforderte Screenshot."},
+                *({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{d}"}} for d in images)]})
+            oa_strip_old_images(history)
+        await send({"type": "status", "text": "denkt nach"})
+    history.append({"role": "assistant", "content": "Abgebrochen."})
+    return "Das hat zu viele Schritte gebraucht, ich habe abgebrochen."
+
+
+# --------------------------------------------------------------------------
+# Ablauf pro Nachricht
+# --------------------------------------------------------------------------
+async def run_tool(name, inp, send, ask):
+    await send({"type": "tool", "text": describe(name, inp)})
+    try:
+        return await exec_tool(name, inp, ask)
+    except Exception as e:
+        return f"Fehler: {type(e).__name__}: {e}"
+
+
+def friendly_error(e):
+    s = f"{type(e).__name__}: {e}"
+    low = s.lower()
+    if "401" in s or "authentication" in low or "api key not valid" in low or "api_key_invalid" in low:
+        return "Der API-Key wurde abgelehnt – bitte über ⚙ prüfen."
+    if "429" in s or "rate" in low and "limit" in low or "quota" in low:
+        return "Limit erreicht (zu viele Anfragen). Kurz warten und nochmal versuchen."
+    if "connect" in low and "11434" in low:
+        return "Ollama antwortet nicht. Läuft die Ollama-App?"
+    if "does not support tools" in low:
+        return f"Das Modell {cfg('OLLAMA_MODEL')} kann keine Werkzeuge benutzen – wähle über ⚙ z. B. qwen3:8b."
+    return s
+
+
+async def handle(text, conv, send, ask):
+    provider = cfg("PROVIDER") or "ollama"
+    history = conv.for_provider(provider)
+    snap = len(history)
+    await send({"type": "status", "text": "denkt nach"})
+    try:
+        if provider == "claude":
+            reply = await run_claude(text, history, send, ask)
+        else:
+            reply = await run_openai_style(provider, text, history, send, ask)
+    except Exception:
+        del history[snap:]
+        raise
+    finally:
+        if provider == "claude":
+            trim_history(history, lambda m: m["role"] == "user" and isinstance(m["content"], str))
+        else:
+            trim_history(history, lambda m: m["role"] == "user" and isinstance(m["content"], str)
+                         and not m["content"].startswith("["))
+    await send({"type": "reply", "text": reply})
+    await speak(reply, send)
+
+
+# --------------------------------------------------------------------------
+# Web-Server
+# --------------------------------------------------------------------------
+app = FastAPI()
+app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
+CLIENTS = set()
+
+
+@app.get("/")
+async def index():
+    return FileResponse(BASE / "static" / "index.html")
+
+
+def public_config():
+    p = cfg("PROVIDER") or "ollama"
+    model = {"ollama": cfg("OLLAMA_MODEL"), "gemini": cfg("GEMINI_MODEL"), "claude": cfg("CLAUDE_MODEL")}[p]
+    return {
+        "name": cfg("ASSISTANT_NAME"), "provider": p, "providerLabel": PROVIDERS.get(p, p), "model": model,
+        "OLLAMA_MODEL": cfg("OLLAMA_MODEL"), "OLLAMA_VISION": cfg("OLLAMA_VISION") == "1",
+        "GEMINI_MODEL": cfg("GEMINI_MODEL"), "CLAUDE_MODEL": cfg("CLAUDE_MODEL"),
+        "TTS_VOICE": cfg("TTS_VOICE"), "CONFIRM_COMMANDS": cfg("CONFIRM_COMMANDS") == "1",
+        "hasGeminiKey": bool(os.getenv("GEMINI_API_KEY")), "hasClaudeKey": bool(os.getenv("ANTHROPIC_API_KEY")),
+        "ollamaInstalled": bool(ollama_installed()), "version": _bundled_text("version.txt", "dev"),
+    }
+
+
+@app.get("/config")
+async def config():
+    return JSONResponse(public_config())
+
+
+@app.post("/settings")
+async def settings(req: Request):
+    data = await req.json()
+    allowed = {"PROVIDER", "OLLAMA_MODEL", "GEMINI_MODEL", "CLAUDE_MODEL", "TTS_VOICE", "ASSISTANT_NAME",
+               "GEMINI_API_KEY", "ANTHROPIC_API_KEY"}
+    values = {k: str(v).strip() for k, v in data.items() if k in allowed and str(v).strip()}
+    if "OLLAMA_VISION" in data:
+        values["OLLAMA_VISION"] = "1" if data["OLLAMA_VISION"] else "0"
+    if "CONFIRM_COMMANDS" in data:
+        values["CONFIRM_COMMANDS"] = "1" if data["CONFIRM_COMMANDS"] else "0"
+    if values.get("PROVIDER") and values["PROVIDER"] not in PROVIDERS:
+        return JSONResponse({"error": "unbekanntes Gehirn"}, status_code=400)
+    save_settings(values)
+    _gemini_model_cache.clear()
+    return JSONResponse(public_config())
+
+
+@app.websocket("/ws")
+async def ws_endpoint(ws: WebSocket):
+    await ws.accept()
+    conv, pending = Conversation(), {}
+    queue: asyncio.Queue = asyncio.Queue()
+    lock = asyncio.Lock()
+
+    async def send(obj):
+        async with lock:
+            await ws.send_json(obj)
+
+    async def ask(title, detail):
+        cid = uuid.uuid4().hex
+        fut = asyncio.get_running_loop().create_future()
+        pending[cid] = fut
+        await send({"type": "confirm", "id": cid, "title": title, "detail": detail})
+        try:
+            return await asyncio.wait_for(fut, 120)
+        except asyncio.TimeoutError:
+            return False
+        finally:
+            pending.pop(cid, None)
+
+    async def worker():
+        while True:
+            text = await queue.get()
+            try:
+                await handle(text, conv, send, ask)
+            except Exception as e:
+                print("Fehler:", repr(e))
+                await send({"type": "error", "text": friendly_error(e)})
+
+    task = asyncio.create_task(worker())
+    try:
+        while True:
+            msg = await ws.receive_json()
+            kind = msg.get("type")
+            if kind == "user" and msg.get("text", "").strip():
+                await queue.put(msg["text"].strip())
+            elif kind == "confirm_reply":
+                fut = pending.get(msg.get("id"))
+                if fut and not fut.done():
+                    fut.set_result(bool(msg.get("ok")))
+            elif kind == "reset":
+                conv.msgs.clear()
+                await send({"type": "status", "text": "neues Gespräch"})
+    except WebSocketDisconnect:
+        pass
+    finally:
+        task.cancel()
+
+
+# --------------------------------------------------------------------------
+# Auto-Updater über GitHub-Releases
+# --------------------------------------------------------------------------
+def _bundled_text(name, default=""):
+    try:
+        return (BASE / name).read_text(encoding="utf-8-sig").strip() or default
+    except Exception:
+        return default
+
+
+VERSION = _bundled_text("version.txt", "dev")
+UPDATE_REPO = os.getenv("UPDATE_REPO") or _bundled_text("update_repo.txt")   # z. B. "deinname/nova"
+EXE_PATH = Path(sys.executable) if FROZEN else None
+EDGE_PROC = None
+UPDATE = {"available": False, "latest": None, "notes": "", "url": None, "digest": None,
+          "page": None, "state": "idle", "progress": 0, "error": None, "checked": None}
+
+
+def _vtuple(v):
+    nums = re.findall(r"\d+", v or "")
+    return tuple(int(n) for n in nums[:4]) if nums else (0,)
+
+
+def _valid_repo(repo):
+    return bool(re.fullmatch(r"[\w.-]+/[\w.-]+", repo or "")) and "DEIN" not in repo.upper()
+
+
+async def check_update():
+    if not _valid_repo(UPDATE_REPO):
+        UPDATE.update(error="Kein GitHub-Repo eingetragen (update_repo.txt).")
+        return UPDATE
+    try:
+        async with httpx.AsyncClient(timeout=10, follow_redirects=True) as h:
+            r = await h.get(f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest",
+                            headers={"Accept": "application/vnd.github+json", "User-Agent": "Nova-Updater"})
+        if r.status_code == 404:
+            UPDATE.update(error="Noch kein Release auf GitHub gefunden.", checked=time.time())
+            return UPDATE
+        r.raise_for_status()
+        rel = r.json()
+        tag = rel.get("tag_name", "")
+        asset = next((a for a in rel.get("assets", []) if a.get("name", "").lower() == "nova.exe"), None)
+        newer = VERSION == "dev" or _vtuple(tag) > _vtuple(VERSION)
+        UPDATE.update(latest=tag, notes=(rel.get("body") or "")[:1500], page=rel.get("html_url"),
+                      url=asset and asset.get("browser_download_url"), digest=asset and asset.get("digest"),
+                      available=bool(newer and asset), error=None if asset else "Release hat noch keine Nova.exe "
+                      "(GitHub baut sie evtl. gerade – ein paar Minuten warten).", checked=time.time())
+        print(f"Update-Check: installiert {VERSION}, neueste {tag}, Update: {UPDATE['available']}")
+    except Exception as e:
+        UPDATE.update(error=f"Update-Prüfung fehlgeschlagen: {e}", checked=time.time())
+    return UPDATE
+
+
+async def install_update():
+    """Lädt die neue Nova.exe, tauscht sie gegen die laufende aus und startet neu."""
+    import hashlib
+    if not FROZEN:
+        raise RuntimeError("Automatisches Installieren geht nur in der Nova.exe.")
+    if not UPDATE.get("url"):
+        raise RuntimeError("Kein Update zum Installieren gefunden.")
+    UPDATE.update(state="downloading", progress=0, error=None)
+    new_path = EXE_PATH.with_name("Nova.new.exe")
+    old_path = EXE_PATH.with_name("Nova.old.exe")
+    sha = hashlib.sha256()
+    async with httpx.AsyncClient(timeout=None, follow_redirects=True) as h:
+        async with h.stream("GET", UPDATE["url"], headers={"User-Agent": "Nova-Updater"}) as r:
+            r.raise_for_status()
+            total = int(r.headers.get("content-length") or 0)
+            done = 0
+            with open(new_path, "wb") as f:
+                async for chunk in r.aiter_bytes(1 << 16):
+                    f.write(chunk)
+                    sha.update(chunk)
+                    done += len(chunk)
+                    if total:
+                        UPDATE["progress"] = int(done * 100 / total)
+    digest = UPDATE.get("digest") or ""
+    if digest.startswith("sha256:") and digest[7:].lower() != sha.hexdigest():
+        new_path.unlink(missing_ok=True)
+        UPDATE.update(state="idle", error="Download beschädigt (Prüfsumme falsch) – Update abgebrochen.")
+        raise RuntimeError(UPDATE["error"])
+    if new_path.stat().st_size < 5_000_000:
+        new_path.unlink(missing_ok=True)
+        raise RuntimeError("Download unvollständig – Update abgebrochen.")
+
+    UPDATE["state"] = "restarting"
+    old_path.unlink(missing_ok=True)
+    os.replace(EXE_PATH, old_path)       # laufende .exe darf umbenannt werden
+    os.replace(new_path, EXE_PATH)
+    print(f"Update installiert ({UPDATE['latest']}) – starte neu.")
+
+    def restart():
+        time.sleep(1.0)                  # Antwort an das Fenster noch rausschicken
+        subprocess.Popen([str(EXE_PATH), "--after-update"], cwd=str(EXE_PATH.parent))
+        if EDGE_PROC and EDGE_PROC.poll() is None:
+            EDGE_PROC.terminate()
+        os._exit(0)
+    import threading
+    threading.Thread(target=restart, daemon=True).start()
+
+
+def cleanup_old_exe():
+    if FROZEN:
+        for _ in range(10):
+            try:
+                EXE_PATH.with_name("Nova.old.exe").unlink(missing_ok=True)
+                EXE_PATH.with_name("Nova.new.exe").unlink(missing_ok=True)
+                return
+            except PermissionError:
+                time.sleep(0.5)
+
+
+@app.get("/update/status")
+async def update_status(check: int = 0):
+    if check or UPDATE["checked"] is None:
+        await check_update()
+    return JSONResponse({**UPDATE, "version": VERSION, "repo": UPDATE_REPO if _valid_repo(UPDATE_REPO) else "",
+                         "canInstall": FROZEN})
+
+
+@app.post("/update/install")
+async def update_install():
+    try:
+        await install_update()
+        return JSONResponse({"ok": True})
+    except Exception as e:
+        UPDATE.update(state="idle", error=str(e))
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+
+def show_error(title, text):
+    """Zeigt einen Fehler als Fenster (wichtig, weil die .exe keine Konsole hat)."""
+    print(f"[{title}] {text}")
+    try:
+        import tkinter as tk
+        from tkinter import messagebox
+        r = tk.Tk(); r.withdraw()
+        messagebox.showerror(title, text)
+        r.destroy()
+    except Exception:
+        pass
+
+
+def port_free(port):
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+
+
+def nova_running_on(port):
+    try:
+        return "provider" in httpx.get(f"http://127.0.0.1:{port}/config", timeout=1.5).json()
+    except Exception:
+        return False
+
+
+def wait_for_server(port, timeout=40):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        try:
+            if httpx.get(f"http://127.0.0.1:{port}/config", timeout=1).status_code == 200:
+                return True
+        except Exception:
+            pass
+        time.sleep(0.3)
+    return False
+
+
+def open_window(port, wait=True):
+    """Öffnet Nova als eigenes App-Fenster in Edge – erst, wenn der Server wirklich antwortet."""
+    if wait and not wait_for_server(port):
+        show_error("Nova", "Der Nova-Server ist nicht gestartet.\n\nDetails stehen in:\n" + str(DATA_DIR / "nova.log"))
+        os._exit(1)
+    url = f"http://127.0.0.1:{port}"
+    if IS_WIN:
+        for exe in (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"):
+            if Path(exe).exists():
+                global EDGE_PROC
+                EDGE_PROC = proc = subprocess.Popen([exe, f"--app={url}", "--window-size=1280,800",
+                                         "--autoplay-policy=no-user-gesture-required",
+                                         f"--user-data-dir={DATA_DIR / 'edge-profile'}"])
+                proc.wait()          # Fenster zu -> Nova beendet sich komplett
+                os._exit(0)
+    import webbrowser
+    webbrowser.open(url)
+
+
+if __name__ == "__main__":
+    import threading
+    import traceback
+
+    print(f"\n===== Start {datetime.now():%d.%m.%Y %H:%M:%S} – Version {VERSION} =====")
+    port = PORT
+    if "--after-update" in sys.argv:
+        for _ in range(40):              # warten, bis die alte Version den Port freigibt
+            if port_free(port):
+                break
+            time.sleep(0.25)
+    threading.Thread(target=cleanup_old_exe, daemon=True).start()
+    if not port_free(port):
+        if nova_running_on(port):
+            # Nova läuft schon (z. B. noch im Hintergrund) -> nur Fenster öffnen
+            print("Nova läuft bereits – öffne nur das Fenster.")
+            open_window(port, wait=False)
+            sys.exit(0)
+        port = next((p for p in range(PORT + 1, PORT + 50) if port_free(p)), PORT)
+        print(f"Port {PORT} ist belegt – nutze {port}.")
+
+    print(f"{cfg('ASSISTANT_NAME')} startet auf http://127.0.0.1:{port} – Gehirn: {PROVIDERS.get(cfg('PROVIDER'), '?')}")
+    if os.getenv("OPEN_WINDOW", "1") == "1":
+        threading.Thread(target=open_window, args=(port,), daemon=True).start()
+    try:
+        import uvicorn
+        config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", log_config=None,
+                                ws="websockets" if FROZEN else "auto", http="h11" if FROZEN else "auto",
+                                loop="asyncio")
+        uvicorn.Server(config).run()
+    except BaseException as e:
+        if isinstance(e, KeyboardInterrupt):
+            os._exit(0)
+        tb = traceback.format_exc()
+        print(tb)
+        show_error("Nova – Startfehler", f"{type(e).__name__}: {e}\n\nDetails in {DATA_DIR / 'nova.log'}")
+    os._exit(1)
