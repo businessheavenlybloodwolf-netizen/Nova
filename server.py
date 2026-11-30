@@ -623,8 +623,16 @@ async def run_claude(text, history, send, ask):
     client = anthropic_client()
     history.append({"role": "user", "content": text})
     for _ in range(MAX_STEPS):
-        resp = await client.messages.create(model=cfg("CLAUDE_MODEL"), max_tokens=1500,
-                                            system=system_prompt("claude"), tools=TOOLS, messages=history)
+        for attempt in range(3):
+            try:
+                resp = await client.messages.create(model=cfg("CLAUDE_MODEL"), max_tokens=1500,
+                                                    system=system_prompt("claude"), tools=TOOLS, messages=history)
+                break
+            except Exception as e:
+                if attempt == 2 or not is_overloaded(e):
+                    raise
+                await send({"type": "status", "text": "server überlastet – versuche erneut"})
+                await asyncio.sleep(2 * (attempt + 1))
         blocks, texts, uses = [], [], []
         for b in resp.content:
             if b.type == "text" and b.text.strip():
@@ -671,12 +679,53 @@ async def gemini_model(client):
             if mm and not any(b in i for b in bad):
                 cands.append((float(mm.group(1)), "preview" not in i, -len(i), i))
         if cands:
-            chosen = max(cands)[3]
+            ranked = [c[3] for c in sorted(cands, reverse=True)]
+            chosen = ranked[0]
+            _gemini_model_cache["fallbacks"] = ranked[1:4] + ["gemini-flash-latest"]
     except Exception as e:
         print("Gemini-Modellliste:", e)
     print("Gemini-Modell:", chosen)
     _gemini_model_cache["auto"] = chosen
     return chosen
+
+
+def gemini_fallbacks(current):
+    """Ausweichmodelle, wenn das gewählte Gemini-Modell gerade überlastet ist."""
+    out = [m for m in _gemini_model_cache.get("fallbacks", ["gemini-flash-latest"]) if m != current]
+    return list(dict.fromkeys(out))
+
+
+def is_overloaded(e):
+    """Vorübergehende Serverprobleme (überlastet / nicht erreichbar) – lohnt sich nochmal zu versuchen."""
+    code = getattr(e, "status_code", None)
+    low = str(e).lower()
+    return code in (500, 502, 503, 504, 529) or any(
+        w in low for w in ("overloaded", "unavailable", "503", "high demand", "try again later"))
+
+
+async def create_with_retry(provider, client, model, send, **kw):
+    """Fragt das Modell; bei Überlastung bis zu 3x mit Pause neu, danach (Gemini) ein Ausweichmodell."""
+    models = [model] + (gemini_fallbacks(model) if provider == "gemini" and cfg("GEMINI_MODEL") in ("", "auto") else [])
+    last_err = None
+    for mi, m in enumerate(models):
+        for attempt in range(3):
+            try:
+                resp = await client.chat.completions.create(model=m, **kw)
+                if m != model:
+                    print(f"Gemini: weiche dauerhaft auf {m} aus ({model} überlastet)")
+                    _gemini_model_cache["auto"] = m
+                return resp, m
+            except Exception as e:
+                if not is_overloaded(e):
+                    raise
+                last_err = e
+                print(f"Überlastet ({m}, Versuch {attempt + 1}):", repr(e)[:200])
+                if attempt < 2:
+                    await send({"type": "status", "text": "server überlastet – versuche erneut"})
+                    await asyncio.sleep(2 * (attempt + 1))
+        if mi + 1 < len(models):
+            await send({"type": "tool", "text": f"{m} ist überlastet – nehme {models[mi + 1]}"})
+    raise last_err
 
 
 async def ollama_ready(send):
@@ -756,7 +805,7 @@ async def run_openai_style(provider, text, history, send, ask):
 
     for _ in range(MAX_STEPS):
         msgs = [{"role": "system", "content": system_prompt(provider)}] + history
-        resp = await client.chat.completions.create(model=model, messages=msgs, tools=tools)
+        resp, model = await create_with_retry(provider, client, model, send, messages=msgs, tools=tools)
         m = resp.choices[0].message
         reply = clean_reply(m.content)
         entry = {"role": "assistant", "content": reply or (None if m.tool_calls else "")}
@@ -807,6 +856,9 @@ def friendly_error(e):
         return "Der API-Key wurde abgelehnt – bitte über ⚙ prüfen."
     if "429" in s or "rate" in low and "limit" in low or "quota" in low:
         return "Limit erreicht (zu viele Anfragen). Kurz warten und nochmal versuchen."
+    if is_overloaded(e):
+        return ("Die Server der KI sind gerade überlastet (Fehler 503). Das liegt nicht an dir – "
+                "versuch es in ein, zwei Minuten nochmal oder wechsle über ⚙ das Gehirn.")
     if "connect" in low and "11434" in low:
         return "Ollama antwortet nicht. Läuft die Ollama-App?"
     if "does not support tools" in low:
@@ -1215,7 +1267,8 @@ if __name__ == "__main__":
     try:
         import uvicorn
         ucfg = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", log_config=None,
-                                ws="websockets" if FROZEN else "auto", http="h11" if FROZEN else "auto",
+                                ws=("websockets-sansio" if "websockets-sansio" in uvicorn.config.WS_PROTOCOLS
+                                    else "websockets") if FROZEN else "auto", http="h11" if FROZEN else "auto",
                                 loop="asyncio")
         uvicorn.Server(ucfg).run()
     except BaseException as e:
