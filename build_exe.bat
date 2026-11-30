@@ -21,7 +21,7 @@ if not exist .buildenv (
 )
 echo  [2/3] Installiere Pakete...
 .buildenv\Scripts\python -m pip install --upgrade pip >nul
-.buildenv\Scripts\pip install -r requirements.txt pyinstaller || (pause & exit /b 1)
+.buildenv\Scripts\pip install -r requirements.txt "pyinstaller>=6.10" || (pause & exit /b 1)
 echo  [3/3] Baue Nova.exe...
 .buildenv\Scripts\python build.py || (pause & exit /b 1)
 copy /y dist\Nova.exe Nova.exe >nul

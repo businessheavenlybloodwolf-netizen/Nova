@@ -58,7 +58,7 @@ jobs:
           Write-Host "Baue $tag fuer ${{ github.repository }}"
 
       - name: Pakete installieren
-        run: pip install -r requirements.txt pyinstaller
+        run: pip install -r requirements.txt "pyinstaller>=6.10"
 
       - name: Nova.exe bauen
         run: python build.py
