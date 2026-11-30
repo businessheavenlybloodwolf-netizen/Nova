@@ -1,8 +1,18 @@
-name: Nova.exe bauen
+name: Nova.exe bauen + Release
 
-# Startet automatisch, wenn du auf GitHub ein Release veröffentlichst (z. B. v1.0.1).
-# Baut Nova.exe auf einem Windows-Rechner von GitHub und hängt sie ans Release an.
+# Jeder Push auf main erzeugt automatisch eine neue Version (v1.0.0 -> v1.0.1 -> ...),
+# baut Nova.exe auf einem Windows-Rechner von GitHub und veröffentlicht sie als Release.
+# Alle laufenden Novas bieten das Update danach automatisch an.
+#
+# Push OHNE neues Release: "[skip release]" in die Commit-Nachricht schreiben.
+# Manuell angelegte Releases werden ebenfalls gebaut (Nova.exe wird angehängt).
 on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "README.md"
+      - "ANLEITUNG.txt"
+      - ".gitignore"
   release:
     types: [published]
   workflow_dispatch:
@@ -10,9 +20,16 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: nova-release
+  cancel-in-progress: false
+
 jobs:
   build:
+    if: "!contains(github.event.head_commit.message, '[skip release]')"
     runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
 
@@ -20,14 +37,25 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Version und Update-Repo eintragen
+      - name: Versionsnummer bestimmen
+        id: ver
         shell: pwsh
         run: |
-          $tag = "${{ github.event.release.tag_name }}"
-          if (-not $tag) { $tag = "dev-${{ github.run_number }}" }
+          if ("${{ github.event_name }}" -eq "release") {
+            $tag = "${{ github.event.release.tag_name }}"
+          } else {
+            $latest = gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name 2>$null
+            if (-not $latest) { $latest = "v1.0.0"; $tag = "v1.0.0" }
+            else {
+              $n = [regex]::Matches($latest, '\d+') | ForEach-Object { [int]$_.Value }
+              while ($n.Count -lt 3) { $n += 0 }
+              $tag = "v$($n[0]).$($n[1]).$($n[2] + 1)"
+            }
+          }
           Set-Content -Path version.txt -Value $tag -NoNewline
           Set-Content -Path update_repo.txt -Value "${{ github.repository }}" -NoNewline
-          Write-Host "Baue Version $tag fuer ${{ github.repository }}"
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          Write-Host "Baue $tag fuer ${{ github.repository }}"
 
       - name: Pakete installieren
         run: pip install -r requirements.txt pyinstaller
@@ -35,14 +63,17 @@ jobs:
       - name: Nova.exe bauen
         run: python build.py
 
-      - name: Nova.exe ans Release anhängen
-        if: github.event_name == 'release'
+      - name: Release veröffentlichen (bei Push)
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" dist/Nova.exe --clobber
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          $msg = "$env:COMMIT_MSG"
+          if (-not $msg.Trim()) { $msg = "Neue Version" }
+          Set-Content -Path notes.txt -Value $msg
+          gh release create "${{ steps.ver.outputs.tag }}" dist/Nova.exe --target "${{ github.sha }}" --title "Nova ${{ steps.ver.outputs.tag }}" --notes-file notes.txt
 
-      - name: Als Download speichern (bei manuellem Start)
-        uses: actions/upload-artifact@v4
-        with:
-          name: Nova
-          path: dist/Nova.exe
+      - name: Nova.exe an manuelles Release anhängen
+        if: github.event_name == 'release'
+        run: gh release upload "${{ steps.ver.outputs.tag }}" dist/Nova.exe --clobber

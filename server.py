@@ -794,6 +794,26 @@ async def handle(text, conv, send, ask):
 app = FastAPI()
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 CLIENTS = set()
+LIFE = {"seen_client": False, "last_client": time.time()}
+
+
+async def shutdown_watcher():
+    """Beendet Nova, wenn 20 s lang keine Nova-Seite mehr verbunden war (Fenster geschlossen)."""
+    if os.getenv("OPEN_WINDOW", "1") != "1":
+        return
+    while True:
+        await asyncio.sleep(5)
+        if CLIENTS:
+            LIFE["last_client"] = time.time()
+        elif LIFE["seen_client"] and UPDATE.get("state") != "restarting" \
+                and time.time() - LIFE["last_client"] > 20:
+            print(f"{datetime.now():%H:%M:%S} Kein Fenster mehr offen – Nova beendet sich.")
+            os._exit(0)
+
+
+@app.on_event("startup")
+async def _start_watcher():
+    asyncio.create_task(shutdown_watcher())
 
 
 @app.get("/")
@@ -839,6 +859,8 @@ async def settings(req: Request):
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
     await ws.accept()
+    CLIENTS.add(ws)
+    LIFE["seen_client"] = True
     conv, pending = Conversation(), {}
     queue: asyncio.Queue = asyncio.Queue()
     lock = asyncio.Lock()
@@ -885,6 +907,8 @@ async def ws_endpoint(ws: WebSocket):
     except WebSocketDisconnect:
         pass
     finally:
+        CLIENTS.discard(ws)
+        LIFE["last_client"] = time.time()
         task.cancel()
 
 
@@ -982,8 +1006,6 @@ async def install_update():
     def restart():
         time.sleep(1.0)                  # Antwort an das Fenster noch rausschicken
         subprocess.Popen([str(EXE_PATH), "--after-update"], cwd=str(EXE_PATH.parent))
-        if EDGE_PROC and EDGE_PROC.poll() is None:
-            EDGE_PROC.terminate()
         os._exit(0)
     import threading
     threading.Thread(target=restart, daemon=True).start()
@@ -1070,12 +1092,11 @@ def open_window(port, wait=True):
         for exe in (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
                     r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"):
             if Path(exe).exists():
-                global EDGE_PROC
-                EDGE_PROC = proc = subprocess.Popen([exe, f"--app={url}", "--window-size=1280,800",
-                                         "--autoplay-policy=no-user-gesture-required",
-                                         f"--user-data-dir={DATA_DIR / 'edge-profile'}"])
-                proc.wait()          # Fenster zu -> Nova beendet sich komplett
-                os._exit(0)
+                subprocess.Popen([exe, f"--app={url}", "--window-size=1280,800",
+                                  "--no-first-run", "--no-default-browser-check",
+                                  "--autoplay-policy=no-user-gesture-required",
+                                  f"--user-data-dir={DATA_DIR / 'edge-profile'}"])
+                return  # Nova beendet sich über shutdown_watcher, sobald das Fenster zu ist
     import webbrowser
     webbrowser.open(url)
 
@@ -1102,7 +1123,7 @@ if __name__ == "__main__":
         print(f"Port {PORT} ist belegt – nutze {port}.")
 
     print(f"{cfg('ASSISTANT_NAME')} startet auf http://127.0.0.1:{port} – Gehirn: {PROVIDERS.get(cfg('PROVIDER'), '?')}")
-    if os.getenv("OPEN_WINDOW", "1") == "1":
+    if os.getenv("OPEN_WINDOW", "1") == "1" and "--after-update" not in sys.argv:
         threading.Thread(target=open_window, args=(port,), daemon=True).start()
     try:
         import uvicorn

@@ -292,10 +292,10 @@ function ding() {
 }
 
 /* ================= WebSocket ================= */
-let ws;
+let ws, updating = false;
 function connect() {
   ws = new WebSocket(`ws://${location.host}/ws`);
-  ws.onopen = () => setState('idle');
+  ws.onopen = () => { if (updating) { location.reload(); return; } setState('idle'); };
   ws.onclose = () => { setState('error', 'verbindung getrennt'); setTimeout(connect, 2000); };
   ws.onmessage = ev => {
     const m = JSON.parse(ev.data);
@@ -515,7 +515,7 @@ $('updBtn').onclick = async () => {
   $('updText').textContent = 'Lade Update…'; $('updBtn').style.display = 'none';
   const r = await fetch('/update/install', { method: 'POST' }).then(r => r.json()).catch(e => ({ ok: false, error: String(e) }));
   clearInterval(poll);
-  if (r.ok) { $('updText').textContent = 'Update installiert – Nova startet neu…'; setState('thinking', 'startet neu'); }
+  if (r.ok) { updating = true; $('updText').textContent = 'Update installiert – Nova startet neu…'; setState('thinking', 'startet neu'); }
   else { $('updText').textContent = 'Update fehlgeschlagen: ' + r.error; $('updX').style.display = ''; $('updBtn').style.display = ''; $('updBtn').disabled = false; }
 };
 setTimeout(() => refreshUpdateInfo(false), 2500);
