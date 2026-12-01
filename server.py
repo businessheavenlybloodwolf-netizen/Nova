@@ -2932,15 +2932,16 @@ def selftest():
         time.sleep(2.6)
         if not ov.ok or not ov.hwnd:
             raise RuntimeError(ov.error or "Fenster nicht erstellt")
-        u32 = ctypes.windll.user32
-        u32.GetWindowLongW.restype = ctypes.c_long
+        from ctypes import wintypes
+        u32, _ = overlay.win32()
+        u32.GetWindowLongW.restype, u32.GetWindowLongW.argtypes = ctypes.c_long, [wintypes.HWND, ctypes.c_int]
+        u32.WindowFromPoint.restype, u32.WindowFromPoint.argtypes = wintypes.HWND, [wintypes.POINT]
         ex = u32.GetWindowLongW(ov.hwnd, -20)
         if not u32.IsWindowVisible(ov.hwnd):
             raise RuntimeError("nicht sichtbar")
         if not (ex & 0x20 and ex & 0x80000 and ex & 0x8):
-            raise RuntimeError(f"Stil falsch: {hex(ex)}")
+            raise RuntimeError(f"Stil falsch: {hex(ex & 0xFFFFFFFF)}")
         x, y, w, h = ov._pos
-        from ctypes import wintypes
         hit = u32.WindowFromPoint(wintypes.POINT(x + w // 2, y + h // 3))
         if hit == ov.hwnd:
             raise RuntimeError("Klicks gehen nicht durch")

@@ -291,6 +291,51 @@ class IntroRenderer:
 # --------------------------------------------------------------------------
 # Windows-Fenster
 # --------------------------------------------------------------------------
+_WIN32 = {}
+
+
+def win32():
+    """user32/gdi32 mit exakten Typangaben (64-Bit-Handles passen sonst nicht in ctypes' Standard-int)."""
+    if _WIN32:
+        return _WIN32["u32"], _WIN32["g32"]
+    import ctypes
+    from ctypes import wintypes as w
+    u32, g32 = ctypes.WinDLL("user32", use_last_error=True), ctypes.WinDLL("gdi32", use_last_error=True)
+    H, P = w.HWND, ctypes.c_void_p
+
+    def proto(dll, name, res, *args):
+        fn = getattr(dll, name)
+        fn.restype, fn.argtypes = res, list(args)
+    proto(u32, "GetDC", P, H)
+    proto(u32, "ReleaseDC", ctypes.c_int, H, P)
+    proto(u32, "ShowWindow", w.BOOL, H, ctypes.c_int)
+    proto(u32, "SetWindowPos", w.BOOL, H, H, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.UINT)
+    proto(u32, "IsIconic", w.BOOL, H)
+    proto(u32, "IsWindowVisible", w.BOOL, H)
+    proto(u32, "GetForegroundWindow", H)
+    proto(u32, "SetForegroundWindow", w.BOOL, H)
+    proto(u32, "GetWindowThreadProcessId", w.DWORD, H, ctypes.POINTER(w.DWORD))
+    proto(u32, "GetWindowTextW", ctypes.c_int, H, w.LPWSTR, ctypes.c_int)
+    proto(u32, "GetDpiForWindow", w.UINT, H)
+    proto(u32, "GetSystemMetrics", ctypes.c_int, ctypes.c_int)
+    proto(u32, "RegisterHotKey", w.BOOL, H, ctypes.c_int, w.UINT, w.UINT)
+    proto(u32, "PeekMessageW", w.BOOL, ctypes.POINTER(w.MSG), H, w.UINT, w.UINT, w.UINT)
+    proto(u32, "TranslateMessage", w.BOOL, ctypes.POINTER(w.MSG))
+    proto(u32, "DispatchMessageW", ctypes.c_ssize_t, ctypes.POINTER(w.MSG))
+    proto(u32, "SystemParametersInfoW", w.BOOL, w.UINT, w.UINT, P, w.UINT)
+    proto(u32, "CreateWindowExW", H, w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, ctypes.c_int, ctypes.c_int,
+          ctypes.c_int, ctypes.c_int, H, P, P, P)
+    proto(u32, "UpdateLayeredWindow", w.BOOL, H, P, ctypes.POINTER(w.POINT), ctypes.POINTER(w.SIZE), P,
+          ctypes.POINTER(w.POINT), w.DWORD, P, w.DWORD)
+    proto(u32, "keybd_event", None, w.BYTE, w.BYTE, w.DWORD, ctypes.c_size_t)
+    proto(g32, "CreateCompatibleDC", P, P)
+    proto(g32, "CreateDIBSection", P, P, P, w.UINT, ctypes.POINTER(P), P, w.DWORD)
+    proto(g32, "SelectObject", P, P, P)
+    proto(g32, "DeleteObject", w.BOOL, P)
+    proto(g32, "DeleteDC", w.BOOL, P)
+    _WIN32.update(u32=u32, g32=g32)
+    return u32, g32
+
 class Overlay:
     """Steuert das Overlay-Fenster. Alle Methoden sind threadsicher und tun außerhalb von Windows nichts."""
     def __init__(self, on_hotkey=None, size=180, corner="top_right"):
@@ -361,8 +406,10 @@ class Overlay:
     def _create(self):
         import ctypes
         from ctypes import wintypes
-        u32, k32, g32 = ctypes.windll.user32, ctypes.windll.kernel32, ctypes.windll.gdi32
+        k32 = ctypes.windll.kernel32
+        u32, g32 = win32()
         self.u32, self.g32 = u32, g32
+        k32.GetModuleHandleW.restype = ctypes.c_void_p
         try:
             u32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))       # Pro-Monitor-DPI: scharf
         except Exception:
@@ -387,13 +434,13 @@ class Overlay:
         hinst = k32.GetModuleHandleW(None)
         wc = WNDCLASSEXW(ctypes.sizeof(WNDCLASSEXW), 0, self._proc, 0, 0, hinst, None, None, None, None,
                          "NovaOverlayWindow", None)
+        u32.RegisterClassExW.argtypes = [ctypes.POINTER(WNDCLASSEXW)]
         u32.RegisterClassExW(ctypes.byref(wc))
         ex = 0x00080000 | 0x00000020 | 0x00000008 | 0x00000080 | 0x08000000   # LAYERED|TRANSPARENT|TOPMOST|TOOLWINDOW|NOACTIVATE
-        u32.CreateWindowExW.restype = wintypes.HWND
         self.hwnd = u32.CreateWindowExW(ex, "NovaOverlayWindow", "Nova Overlay", 0x80000000,   # WS_POPUP
                                         0, 0, 10, 10, None, None, hinst, None)
         if not self.hwnd:
-            raise OSError(f"CreateWindowEx fehlgeschlagen ({k32.GetLastError()})")
+            raise OSError(f"CreateWindowEx fehlgeschlagen ({ctypes.get_last_error()})")
         self._reposition = True
 
     def _register_hotkeys(self):
@@ -510,8 +557,11 @@ class Overlay:
         mem = g32.CreateCompatibleDC(screen)
         bmi = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
         bits = ctypes.c_void_p()
-        g32.CreateDIBSection.restype = wintypes.HBITMAP
         hbmp = g32.CreateDIBSection(mem, ctypes.byref(bmi), 0, ctypes.byref(bits), None, 0)
+        if not hbmp or not bits.value:
+            g32.DeleteDC(mem)
+            u32.ReleaseDC(None, screen)
+            raise OSError("CreateDIBSection fehlgeschlagen")
         ctypes.memmove(bits, bgra.ctypes.data, bgra.nbytes)
         old = g32.SelectObject(mem, hbmp)
         pt_dst, size, pt_src = wintypes.POINT(x, y), wintypes.SIZE(w, h), wintypes.POINT(0, 0)
@@ -533,11 +583,11 @@ def own_main_window(title):
         return None
     import ctypes
     from ctypes import wintypes
-    u32 = ctypes.windll.user32
+    u32, _ = win32()
     pid, found = os.getpid(), []
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-    def cb(hwnd, _):
+    def cb(hwnd, _l):
         p = wintypes.DWORD()
         u32.GetWindowThreadProcessId(hwnd, ctypes.byref(p))
         if p.value == pid and u32.IsWindowVisible(hwnd):
@@ -555,7 +605,7 @@ def foreground_is_own():
         return True
     import ctypes
     from ctypes import wintypes
-    u32 = ctypes.windll.user32
+    u32, _ = win32()
     fg = u32.GetForegroundWindow()
     p = wintypes.DWORD()
     u32.GetWindowThreadProcessId(fg, ctypes.byref(p))
@@ -563,13 +613,11 @@ def foreground_is_own():
 
 
 def is_minimized(hwnd):
-    import ctypes
-    return bool(hwnd) and bool(ctypes.windll.user32.IsIconic(hwnd))
+    return bool(hwnd) and bool(win32()[0].IsIconic(hwnd))
 
 
 def bring_to_front(hwnd):
-    import ctypes
-    u32 = ctypes.windll.user32
+    u32, _ = win32()
     if u32.IsIconic(hwnd):
         u32.ShowWindow(hwnd, 9)                                               # SW_RESTORE
     u32.keybd_event(0x12, 0, 0, 0)                                            # ALT kurz: Vordergrund-Sperre umgehen
@@ -578,5 +626,4 @@ def bring_to_front(hwnd):
 
 
 def minimize(hwnd):
-    import ctypes
-    ctypes.windll.user32.ShowWindow(hwnd, 6)                                  # SW_MINIMIZE
+    win32()[0].ShowWindow(hwnd, 6)                                            # SW_MINIMIZE
