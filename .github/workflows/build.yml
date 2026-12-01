@@ -92,6 +92,32 @@ jobs:
           if (-not $ok) { Write-Host "Fenster hat sich nicht verbunden"; exit 1 }
           Write-Host "Programmfenster offen und mit Nova verbunden."
 
+      - name: Update-Neustart testen (wie alte und neue Versionen)
+        shell: pwsh
+        run: |
+          $d = "$env:APPDATA\Nova"; $log = "$d\nova.log"
+          $failed = $false
+          foreach ($mode in @("old", "new")) {
+            Get-Process Nova -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep 3
+            $mark = @(Get-Content $log -ErrorAction SilentlyContinue).Count
+            Start-Process -FilePath dist\Nova.exe -ArgumentList "--test-restart=$mode"
+            $ok = $false
+            for ($i = 0; $i -lt 45; $i++) {
+              Start-Sleep 2
+              try { $r = Invoke-RestMethod http://127.0.0.1:8765/ping -TimeoutSec 2
+                    if ($r.mode -eq "app" -and $r.clients -ge 1) { $ok = $true; break } } catch {}
+            }
+            $new = @(Get-Content $log -ErrorAction SilentlyContinue) | Select-Object -Skip $mark
+            Write-Host "===== Neustart-Test '$mode' ====="
+            $new | ForEach-Object { Write-Host $_ }
+            if (-not $ok) { Write-Host "FEHLER: nach dem Neustart ('$mode') kein verbundenes Fenster"; $failed = $true }
+            if ($new -match "Traceback|Startfehler") { Write-Host "FEHLER: Absturz beim Neustart ('$mode')"; $failed = $true }
+          }
+          Get-Process Nova -ErrorAction SilentlyContinue | Stop-Process -Force
+          if ($failed) { exit 1 }
+          Write-Host "Update-Neustart klappt in beiden Varianten."
+
       - name: Nova.exe als Test-Build speichern (andere Branches)
         if: github.event_name == 'push' && github.ref != 'refs/heads/main'
         uses: actions/upload-artifact@v4

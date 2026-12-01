@@ -7,15 +7,43 @@ und schickt die Antwort als Sprache (Edge-TTS) an die Partikel-Oberfläche zurü
 
 Start:  python server.py   ->   öffnet sich als App-Fenster
 """
+import os
+import sys
+
+if getattr(sys, "frozen", False) and "--after-update" in sys.argv and os.environ.get("NOVA_FRESH") != "1":
+    # MUSS ganz oben stehen, vor allen anderen Imports:
+    # Ältere Nova-Versionen starten die neue exe nach einem Update mit ihrer eigenen PyInstaller-Umgebung.
+    # Dann läuft die neue aus dem Temp-Ordner (_MEI…) der alten, der gerade gelöscht wird
+    # ("No module named '_overlapped'", "static does not exist"). Also sofort sauber neu starten –
+    # nur mit eingebauten Modulen, weil Dateien aus dem Temp-Ordner schon fehlen können.
+    _env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("_MEIPASS", "_PYI_"))}
+    _env.update(PYINSTALLER_RESET_ENVIRONMENT="1", NOVA_FRESH="1")
+    _args = [sys.executable] + sys.argv[1:]
+    _cmd = " ".join('"%s"' % a if " " in a or not a else a for a in _args)
+    try:
+        import _winapi
+
+        class _StartupInfo:
+            dwFlags = 0
+            wShowWindow = 0
+            hStdInput = hStdOutput = hStdError = None
+            lpAttributeList = None
+        _h = _winapi.CreateProcess(None, _cmd, None, None, False, 0x00000008 | 0x00000200, _env,
+                                   os.path.dirname(sys.executable), _StartupInfo())
+        _winapi.CloseHandle(_h[0])
+        _winapi.CloseHandle(_h[1])
+    except Exception:
+        import subprocess
+        subprocess.Popen(_args, env=_env, cwd=os.path.dirname(sys.executable), creationflags=0x00000008 | 0x00000200)
+    os._exit(0)
+
 import asyncio
 import base64
 import io
 import json
-import os
 import platform
 import re
 import subprocess
-import sys
 import time
 import uuid
 from datetime import datetime
@@ -30,20 +58,6 @@ from fastapi.staticfiles import StaticFiles
 FROZEN = getattr(sys, "frozen", False)                         # True, wenn als Nova.exe gestartet
 BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))   # gebündelte Dateien
 
-if FROZEN and "--after-update" in sys.argv and os.environ.get("NOVA_FRESH") != "1":
-    # Ältere Versionen starten die neue exe mit ihrer eigenen PyInstaller-Umgebung. Dann würde diese
-    # den Temp-Ordner der alten Version benutzen, der gleich gelöscht wird -> sofort sauber neu starten.
-    _env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("_MEIPASS", "_PYI_"))}
-    _env.update(PYINSTALLER_RESET_ENVIRONMENT="1", NOVA_FRESH="1")
-    try:
-        import ctypes
-        ctypes.windll.kernel32.SetDllDirectoryW(None)
-    except Exception:
-        pass
-    subprocess.Popen([sys.executable] + sys.argv[1:], env=_env, cwd=str(Path(sys.executable).parent),
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     creationflags=0x00000008 | 0x00000200)
-    os._exit(0)
 if FROZEN:
     DATA_DIR = Path(os.environ.get("APPDATA", Path.home())) / "Nova"
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -1308,21 +1322,29 @@ async def install_update():
 
     def restart():
         time.sleep(1.0)                  # Antwort an das Fenster noch rausschicken
-        # Die neue exe muss sich frisch entpacken. Ohne saubere Umgebung würde sie den Temp-Ordner
-        # (_MEI…) der alten Version weiterbenutzen, der beim Beenden der alten gelöscht wird
-        # -> "Directory ...\_MEI…\static does not exist".
-        if IS_WIN:
-            try:
-                import ctypes
-                ctypes.windll.kernel32.SetDllDirectoryW(None)
-            except Exception:
-                pass
-        subprocess.Popen([str(EXE_PATH), "--after-update"], cwd=str(EXE_PATH.parent), env=fresh_env(),
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         creationflags=0x00000008 | 0x00000200 if IS_WIN else 0)  # DETACHED + NEW_GROUP
-        os._exit(0)
+        relaunch_after_update()
     import threading
     threading.Thread(target=restart, daemon=True).start()
+
+
+def relaunch_after_update(old_style=False):
+    """Startet die (neue) Nova.exe und beendet diese Instanz.
+    Die neue exe muss sich frisch entpacken. Ohne saubere Umgebung würde sie den Temp-Ordner (_MEI…)
+    dieser Instanz weiterbenutzen, der beim Beenden gelöscht wird. old_style = Verhalten alter
+    Versionen nachstellen (nur für den Build-Test)."""
+    if old_style:
+        subprocess.Popen([str(EXE_PATH), "--after-update"], cwd=str(EXE_PATH.parent))
+        os._exit(0)
+    if IS_WIN:
+        try:
+            import ctypes
+            ctypes.windll.kernel32.SetDllDirectoryW(None)
+        except Exception:
+            pass
+    subprocess.Popen([str(EXE_PATH), "--after-update"], cwd=str(EXE_PATH.parent), env=fresh_env(),
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     creationflags=0x00000008 | 0x00000200 if IS_WIN else 0)  # DETACHED + NEW_GROUP
+    os._exit(0)
 
 
 def fresh_env():
@@ -1542,6 +1564,11 @@ if __name__ == "__main__":
     print(f"\n===== Start {datetime.now():%d.%m.%Y %H:%M:%S} – Version {VERSION} =====")
     if SELFTEST:
         selftest()
+    for a in sys.argv:
+        if a.startswith("--test-restart=") and FROZEN:     # Build-Test: Update-Neustart nachstellen
+            print("Test: Neustart wie nach einem Update,", a)
+            time.sleep(1.0)
+            relaunch_after_update(old_style=a.endswith("old"))
     port = PORT
     if "--after-update" in sys.argv:
         for _ in range(40):              # warten, bis die alte Version den Port freigibt
