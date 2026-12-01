@@ -107,6 +107,12 @@ jobs:
           if (-not $ok) { Write-Host "Fenster hat sich nicht verbunden"; exit 1 }
           Write-Host "Programmfenster offen und mit Nova verbunden."
 
+      - name: Testbilder ins Protokoll (verkleinert)
+        if: always()
+        shell: pwsh
+        run: |
+          python -c "import base64,io,glob;from PIL import Image;[print('BILD', f.split(chr(92))[-1].split('/')[-1], base64.b64encode((lambda b:(Image.open(f).convert('RGB').resize((720,int(720*Image.open(f).height/Image.open(f).width))).save(b,'JPEG',quality=72),b.getvalue())[1])(io.BytesIO())).decode()) for f in sorted(glob.glob('testbilder/*.png'))]"
+
       - name: Testbilder speichern
         if: always()
         uses: actions/upload-artifact@v4
