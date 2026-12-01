@@ -254,11 +254,18 @@ class IntroRenderer:
                 bw = int(sw * min(1, (t - 1.0) / 0.6))
                 by = y + int(178 * sc)
                 d.line(((W - sw) / 2, by, (W - sw) / 2 + bw, by), fill=cyan + (A(200),), width=max(1, int(2 * sc)))
-            if self.greeting and t > 2.0:                          # "WILLKOMMEN ZU HAUSE, SIR"
-                k = min(len(self.greeting), int((t - 2.0) / 0.035) + 1)
+            if self.greeting and t > 2.0:                          # z. B. "WILLKOMMEN ZU HAUSE, SIR. WIE WAR IHR TAG?"
+                step = min(0.03, 1.0 / max(1, len(self.greeting)))       # lange Sätze tippen schneller
+                k = min(len(self.greeting), int((t - 2.0) / step) + 1)
                 fg = self.font(int(30 * sc))
-                gw = d.textlength(self.greeting, font=fg)
-                d.text(((W - gw) / 2, y + int(205 * sc)), self.greeting[:k], font=fg, fill=(235, 250, 255, A(245)))
+                lines = _wrap(self.greeting, fg, d, W * 0.8)       # lange Sätze auf zwei Zeilen
+                shown, gy = k, y + int(205 * sc)
+                for ln in lines:
+                    part = ln[:max(0, shown)]
+                    shown -= len(ln) + 1
+                    gw = d.textlength(ln, font=fg)
+                    d.text(((W - gw) / 2, gy), part, font=fg, fill=(235, 250, 255, A(245)))
+                    gy += int(40 * sc)
         # 5) Partikel fliegen von überall zur Kugel
         if t > 0.8:
             pt = np.clip((t - 0.8 - self.delay) / 1.4, 0, 1)

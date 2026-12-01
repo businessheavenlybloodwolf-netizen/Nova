@@ -83,6 +83,9 @@ Overlay:      Ist Nova im Hintergrund, schwebt oben rechts die Partikel-Kugel ü
               "🫧 Overlay" = Nova nur noch als Kugel. Strg+Alt+N = Nova zeigen/verstecken,
               Strg+Alt+Leertaste = sprechen – von überall. Wird Nova im Overlay-Modus beendet,
               startet sie beim nächsten Mal wieder als Overlay (mit Cyber-Startanimation).
+Begrüßung:    Beim Start begrüßt Nova Sie passend zur Tageszeit und wechselnd ("Willkommen zu Hause, Sir.
+              Wie war Ihr Tag?", "Guten Morgen, Sir. Gut geschlafen?" …) und hört danach auf Ihre Antwort.
+              ⚙ -> Begrüßung: "auto", eigene Sätze mit | getrennt, oder leer = still.
 Autostart:    ⚙ -> "Mit Windows starten".
 Stopp:        "Nova, stopp" bricht alles sofort ab – auch während Nova sucht oder spricht.
 Unterbrechen: Einfach losreden, während Nova spricht – sie verstummt und hört zu (abschaltbar unter ⚙).

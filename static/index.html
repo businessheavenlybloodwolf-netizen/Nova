@@ -208,8 +208,10 @@
     <select id="sOvSize" style="width:auto"><option value="140">klein</option><option value="180">mittel</option><option value="240">groß</option></select></div>
   <div class="row" style="gap:14px"><label><input type="checkbox" id="sAnim"> Cyber-Startanimation</label>
     <label id="autoRow"><input type="checkbox" id="sAutostart"> Mit Windows starten</label></div>
-  <div class="row" style="margin-top:6px">Begrüßung am Ende der Animation:
+  <div class="row" style="margin-top:6px">Begrüßung beim Start:
     <input type="text" id="sGreeting" style="flex:1" placeholder="leer = Nova bleibt still"></div>
+  <div style="font-size:11px;opacity:.6;margin-top:3px">„auto“ = wechselnd passend zur Tageszeit (z. B. „Willkommen zu Hause, Sir. Wie war Ihr Tag?“) ·
+    eigene Sätze mit | trennen, Nova wählt zufällig · endet sie mit „?“, hört Nova danach auf Ihre Antwort.</div>
   <div class="row"><input type="checkbox" id="sHotkeys"> Tastenkürzel: <b>Strg+Alt+N</b> Nova zeigen/verstecken, <b>Strg+Alt+Leertaste</b> sprechen (wirkt nach Neustart)</div>
   <div class="row"><input type="checkbox" id="sBargeIn"> Unterbrechen erlauben (Nova verstummt, wenn Sie dazwischenreden)</div>
   <span class="field">Updates</span>
@@ -695,6 +697,9 @@ function connect() {
       case 'status': if (busy) setState('thinking', m.text); break;
       case 'tool': addMsg('tool', '⚙ ' + m.text); setState('thinking', 'arbeitet'); break;
       case 'reply': addMsg('bot', m.text, m.sources); if (!m.partial) reportCaption(m.text); break;
+      case 'greeting_question':                // Begrüßung war eine Frage -> Antwort ohne "Nova" möglich
+        if (convoOn() && (useWhisper() || SR)) { startConvo(); lastVoiceInput = true; if (!speaking && !busy) afterSpeech(); }
+        break;
       case 'hotkey': if (m.action === 'listen') { ensureAudio(); toggleListening(); } break;
       case 'details': showDetails(m); break;
       case 'reminder': addMsg('reminder', '⏰ ' + m.text); ding(); break;
@@ -947,7 +952,7 @@ function openSettings() {
   $('sOvAuto').checked = cfg.OVERLAY_AUTO !== '0'; $('sOvCorner').value = cfg.OVERLAY_CORNER || 'top_right';
   $('sOvSize').value = ['140', '180', '240'].includes(cfg.OVERLAY_SIZE) ? cfg.OVERLAY_SIZE : '180';
   $('sHotkeys').checked = cfg.HOTKEYS !== '0';
-  $('sAnim').checked = cfg.STARTUP_ANIMATION !== '0'; $('sGreeting').value = cfg.GREETING ?? ''; $('sAutostart').checked = !!cfg.autostart;
+  $('sAnim').checked = cfg.STARTUP_ANIMATION !== '0'; $('sGreeting').value = (cfg.GREETING === 'Willkommen zu Hause, Sir.' ? 'auto' : (cfg.GREETING ?? '')); $('sAutostart').checked = !!cfg.autostart;
   $('autoRow').style.display = cfg.autostartPossible ? '' : 'none';
   $('sConvo').checked = cfg.CONVO_MODE !== '0'; $('sConvoTime').value = cfg.CONVO_TIMEOUT || '8';
   loadMemory();

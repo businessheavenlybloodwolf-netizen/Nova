@@ -125,7 +125,8 @@ DEFAULTS = {
     "OVERLAY_CORNER": "top_right",             # top_right | top_left | bottom_right | bottom_left
     "HOTKEYS": "1",                            # Strg+Alt+N / Strg+Alt+Leertaste
     "STARTUP_ANIMATION": "1",                  # Cyber-Startanimation beim Öffnen und beim Overlay-Start
-    "GREETING": "Willkommen zu Hause, Sir.",   # sagt Nova am Ende der Startanimation (leer = still)
+    "GREETING": "auto",                        # Begrüßung beim Start: auto (passend zur Tageszeit),
+                                               # eigene Sätze mit | getrennt, oder leer = still
     "LAST_MODE": "window",                     # window | overlay – so startet Nova beim nächsten Mal
     "TTS_VOICE": "de-DE-ConradNeural",
     "TTS_RATE": "+8%",
@@ -2094,6 +2095,7 @@ app = FastAPI(lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 CLIENTS = set()
 CLIENT_SENDS = {}            # Fenster -> send(), z. B. für Erinnerungen
+CLIENT_CONVS = {}            # Fenster -> Gespräch (für die Begrüßung)
 LIFE = {"seen_client": False, "last_client": time.time(), "window_opened": 0.0, "port": PORT}
 
 
@@ -2133,7 +2135,7 @@ def public_config():
         "name": cfg("ASSISTANT_NAME"), "provider": p, "providerLabel": PROVIDERS.get(p, p), "model": model,
         "OLLAMA_MODEL": cfg("OLLAMA_MODEL"), "OLLAMA_VISION": cfg("OLLAMA_VISION") == "1",
         "GEMINI_MODEL": cfg("GEMINI_MODEL"), "CLAUDE_MODEL": cfg("CLAUDE_MODEL"),
-        **{k: cfg(k) for k in CLAUDE_SETTING_KEYS},
+        **{k: cfg(k) for k in CLAUDE_SETTING_KEYS}, "GREETING": greeting_setting(),
         "TTS_VOICE": cfg("TTS_VOICE"), "CONFIRM_COMMANDS": cfg("CONFIRM_COMMANDS") == "1",
         "MIC_DEVICE": cfg("MIC_DEVICE"), "CAM_DEVICE": cfg("CAM_DEVICE"),
         "STT_ENGINE": cfg("STT_ENGINE"), "STT_MODEL": cfg("STT_MODEL"), "WINDOW_MODE": cfg("WINDOW_MODE"),
@@ -2352,12 +2354,70 @@ def overlay_watcher():
             time.sleep(2)
 
 
+GREETINGS = {
+    "morgen": ["Guten Morgen, Sir. Gut geschlafen?", "Guten Morgen, Sir. Wie geht es Ihnen heute?",
+               "Einen wunderschönen guten Morgen, Sir. Bereit für den Tag?", "Guten Morgen, Sir. Der Kaffee wartet sicher schon.",
+               "Guten Morgen, Sir. Was steht heute an?"],
+    "montag": ["Guten Morgen, Sir. Ein neuer Montag – wie fühlen Sie sich?",
+               "Guten Morgen, Sir. Die Woche beginnt. Wie geht es Ihnen?"],
+    "tag": ["Willkommen zurück, Sir. Wie läuft Ihr Tag bisher?", "Schön, Sie zu sehen, Sir. Wie geht es Ihnen?",
+            "Guten Tag, Sir. Was darf ich für Sie tun?", "Willkommen zurück, Sir. Alles in Ordnung bei Ihnen?"],
+    "abend": ["Willkommen zu Hause, Sir. Wie war Ihr Tag?", "Guten Abend, Sir. Wie geht es Ihnen?",
+              "Willkommen zu Hause, Sir. Ein langer Tag gewesen?", "Guten Abend, Sir. Schön, dass Sie da sind. Wie war es heute?",
+              "Willkommen zu Hause, Sir. Darf ich fragen, wie Ihr Tag war?"],
+    "wochenende": ["Willkommen zu Hause, Sir. Genießen Sie das Wochenende?", "Guten Abend, Sir. Wie war Ihr Wochenende bisher?",
+                   "Schön, Sie zu sehen, Sir. Etwas Schönes vor am Wochenende?"],
+    "nacht": ["Noch so spät auf den Beinen, Sir? Wie geht es Ihnen?", "Guten Abend, Sir. Eine späte Schicht heute?",
+              "Willkommen zurück, Sir. Eine lange Nacht vor sich?"],
+}
+OLD_DEFAULT_GREETING = "Willkommen zu Hause, Sir."
+
+
+def greeting_setting():
+    """Wie cfg(), aber ein bewusst leeres Feld bleibt leer (statt auf "auto" zurückzufallen)."""
+    v = os.environ.get("GREETING")
+    return DEFAULTS["GREETING"] if v is None else v
+
+
+def choose_greeting():
+    """Begrüßung für den Programmstart: passend zur Tageszeit (auto) oder eine der eigenen Varianten."""
+    import random
+    raw = greeting_setting().strip()
+    if not raw:                                                       # bewusst leer = Nova bleibt still
+        return ""
+    if raw.lower() == "auto" or raw == OLD_DEFAULT_GREETING:       # alte Standardbegrüßung = auto
+        now = datetime.now()
+        h, wd = now.hour, now.weekday()
+        if 5 <= h < 11:
+            pool = GREETINGS["montag"] + GREETINGS["morgen"] if wd == 0 else GREETINGS["morgen"]
+        elif 11 <= h < 17:
+            pool = GREETINGS["tag"]
+        elif 17 <= h < 23:
+            pool = GREETINGS["abend"] + (GREETINGS["wochenende"] if wd >= 5 else [])
+        else:
+            pool = GREETINGS["nacht"]
+    else:
+        pool = [x.strip() for x in raw.split("|") if x.strip()]
+    last_file = DATA_DIR / "greeting_last.txt"
+    try:
+        last = last_file.read_text(encoding="utf-8").strip()
+    except Exception:
+        last = ""
+    choices = [g for g in pool if g != last] or pool                  # nicht zweimal hintereinander dasselbe
+    text = random.choice(choices)
+    try:
+        last_file.write_text(text, encoding="utf-8")
+    except OSError:
+        pass
+    return text
+
+
 def play_intro_with_greeting(greeting=True):
     """Startanimation abspielen; beim Programmstart sagt Nova am Ende die Begrüßung ("Willkommen zu Hause, Sir.")."""
     ov = OVERLAY["ov"]
     if not ov or cfg("STARTUP_ANIMATION") != "1":
         return
-    ov.greeting = cfg("GREETING").strip() if greeting else ""
+    ov.greeting = choose_greeting() if greeting else ""
     ov.play_intro()
     if ov.greeting and OVERLAY["loop"]:
         asyncio.run_coroutine_threadsafe(greet(ov.greeting, ov.intro_t0), OVERLAY["loop"])
@@ -2380,12 +2440,23 @@ async def greet(text, t0):
     wait = t0 + overlay.INTRO_SECONDS - 1.6 - time.time()  # passend zum Schriftzug am Ende der Animation
     if wait > 0:
         await asyncio.sleep(wait)
+    # Nova weiß, was sie gefragt hat: Begrüßung kommt in den Gesprächsverlauf, die Antwort passt dann dazu
+    conv = next(iter(CLIENT_CONVS.values()), None)
+    if conv is not None:
+        provider = cfg("PROVIDER") or "ollama"
+        msgs = conv.for_provider(provider)
+        if not msgs:
+            msgs += [{"role": "user", "content": "[Nova wurde gerade gestartet und begrüßt den Nutzer]"},
+                     {"role": "assistant", "content": text}]
     try:
+        await send({"type": "reply", "text": text})
         if data:
             await send({"type": "audio", "data": base64.b64encode(data).decode()})
         else:
             await send({"type": "noaudio", "text": text})
         await send({"type": "done"})
+        if text.rstrip().endswith("?"):
+            await send({"type": "greeting_question"})        # Oberfläche hört danach ohne Codewort zu
     except Exception:
         pass
     if OVERLAY["ov"]:
@@ -2454,6 +2525,7 @@ async def ws_endpoint(ws: WebSocket):
     CLIENTS.add(ws)
     LIFE["seen_client"] = True
     conv, pending = Conversation(), {}
+    CLIENT_CONVS[id(ws)] = conv
     queue: asyncio.Queue = asyncio.Queue()
     lock = asyncio.Lock()
 
@@ -2553,6 +2625,7 @@ async def ws_endpoint(ws: WebSocket):
     finally:
         CLIENTS.discard(ws)
         CLIENT_SENDS.pop(id(ws), None)
+        CLIENT_CONVS.pop(id(ws), None)
         LIFE["last_client"] = time.time()
         if current["job"]:
             current["job"].cancel()
