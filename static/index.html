@@ -171,13 +171,13 @@
   <span class="field">Websuche</span>
   <div class="row" style="gap:8px;margin-top:0">
     <div style="flex:1"><span class="field">Such-Anbieter (für Gemini/Ollama)</span><select id="sSearchProv">
-      <option value="auto">Automatisch (Key → Brave/Tavily, sonst DuckDuckGo)</option><option value="brave">Brave Search (Key)</option>
+      <option value="auto" title="Mit Key Brave/Tavily, sonst DuckDuckGo/Bing">Automatisch</option><option value="brave">Brave Search (Key)</option>
       <option value="tavily">Tavily (Key)</option><option value="duckduckgo">DuckDuckGo (ohne Key)</option></select></div>
     <div style="flex:1"><span class="field">Such-API-Key (optional)</span><input type="password" id="sSearchKey"></div>
   </div>
   <div class="row" style="gap:8px">
     <div style="flex:1"><span class="field">Suche bei Claude</span><select id="sClaudeSearch">
-      <option value="server">Offizielles Claude-Suchtool</option><option value="own">Eigene Suche (wie oben)</option></select></div>
+      <option value="server">Claude-Suchtool</option><option value="own">Eigene Suche</option></select></div>
     <div style="flex:1"><span class="field">Max. Suchen pro Frage</span><input type="text" id="sMaxSearch" inputmode="numeric"></div>
     <div style="flex:1"><span class="field">Dein Ort (fürs Wetter)</span><input type="text" id="sCity" placeholder="z. B. Berlin"></div>
   </div>
