@@ -87,6 +87,8 @@ Begrüßung:    Beim Start begrüßt Nova Sie passend zur Tageszeit und wechseln
               Wie war Ihr Tag?", "Guten Morgen, Sir. Gut geschlafen?" …) und hört danach auf Ihre Antwort.
               ⚙ -> Begrüßung: "auto", eigene Sätze mit | getrennt, oder leer = still.
 Autostart:    ⚙ -> "Mit Windows starten".
+Leistung:     ⚙ -> "Grafik / Leistung": Hoch, Normal (Standard) oder Sparsam (für schwächere PCs/Laptops).
+              Im Hintergrund rechnet das Hauptfenster automatisch weniger.
 Stopp:        "Nova, stopp" bricht alles sofort ab – auch während Nova sucht oder spricht.
 Unterbrechen: Einfach losreden, während Nova spricht – sie verstummt und hört zu (abschaltbar unter ⚙).
 

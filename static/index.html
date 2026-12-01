@@ -227,6 +227,9 @@
     <select id="sOvCorner" style="width:auto"><option value="top_right">oben rechts</option><option value="top_left">oben links</option>
       <option value="bottom_right">unten rechts</option><option value="bottom_left">unten links</option></select>
     <select id="sOvSize" style="width:auto"><option value="140">klein</option><option value="180">mittel</option><option value="240">groß</option></select></div>
+  <div class="row" style="gap:8px;align-items:center">Grafik / Leistung:
+    <select id="sGfx" style="width:auto"><option value="high">Hoch (14 000 Partikel)</option>
+      <option value="normal">Normal (empfohlen)</option><option value="eco">Sparsam (schwächere PCs/Laptops)</option></select></div>
   <div class="row" style="gap:14px"><label><input type="checkbox" id="sAnim"> Cyber-Startanimation</label>
     <label id="autoRow"><input type="checkbox" id="sAutostart"> Mit Windows starten</label></div>
   <div class="row" style="margin-top:6px">Begrüßung beim Start:
@@ -320,8 +323,11 @@ function addMsg(kind, text, sources) {
 }
 
 /* ================= Three.js Partikel ================= */
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+// Grafik-Stufe (⚙ -> Leistung): hoch | normal | eco – bestimmt Partikelzahl, Bildrate und Auflösung
+const GFX = { high: { n: 14000, fps: 60, ratio: 2, aa: true }, normal: { n: 8000, fps: 60, ratio: 1.25, aa: true },
+              eco: { n: 4000, fps: 30, ratio: 1, aa: false } }[IS_REMOTE ? 'eco' : (cfg.GRAPHICS || 'normal')] || { n: 8000, fps: 60, ratio: 1.25, aa: true };
+const renderer = new THREE.WebGLRenderer({ antialias: GFX.aa, powerPreference: 'low-power' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, GFX.ratio));
 renderer.setSize(innerWidth, innerHeight);
 $('scene').appendChild(renderer.domElement);
 const scene = new THREE.Scene();
@@ -335,7 +341,7 @@ addEventListener('resize', () => {
 });
 const viewHalf = () => { const h = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.position.z; return { h, w: h * camera.aspect }; };
 
-const N = 14000, BASE_R = 1.5;
+const N = GFX.n, BASE_R = 1.5;
 const pos = new Float32Array(N * 3), vel = new Float32Array(N * 3), dir = new Float32Array(N * 3);
 const col = new Float32Array(N * 3), shell = new Float32Array(N);
 for (let i = 0; i < N; i++) {
@@ -942,7 +948,14 @@ function updateHands(now) {
 }
 
 /* ================= Animationsschleife ================= */
+let lastDraw = 0;
 function frame(now) {
+  requestAnimationFrame(frame);
+  // Bildrate begrenzen (144-Hz-Monitore sonst 144x/s); im Hintergrund nur 12 Bilder/s – dann zeigt meist das Overlay die Kugel
+  const fps = document.hasFocus() ? GFX.fps : (busy || speaking || convo) ? 30 : 12;
+  const minGap = 1000 / fps - 2;
+  if (now - lastDraw < minGap) return;
+  lastDraw = now;
   const dt = Math.min((now - last) / 1000, 0.033); last = now; t += dt;
   updateHands(now);
   level += (readLevel() - level) * 0.3;
@@ -994,7 +1007,6 @@ function frame(now) {
   mat.color.lerp(targetColor, Math.min(1, dt * 4));
   mat.size = 0.045 + level * 0.035;
   renderer.render(scene, camera);
-  requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 setState('idle');
@@ -1031,6 +1043,7 @@ function openSettings() {
   $('sOvAuto').checked = cfg.OVERLAY_AUTO !== '0'; $('sOvCorner').value = cfg.OVERLAY_CORNER || 'top_right';
   $('sOvSize').value = ['140', '180', '240'].includes(cfg.OVERLAY_SIZE) ? cfg.OVERLAY_SIZE : '180';
   $('sHotkeys').checked = cfg.HOTKEYS !== '0';
+  $('sGfx').value = cfg.GRAPHICS || 'normal';
   $('sAnim').checked = cfg.STARTUP_ANIMATION !== '0'; $('sGreeting').value = (cfg.GREETING === 'Willkommen zu Hause, Sir.' ? 'auto' : (cfg.GREETING ?? '')); $('sAutostart').checked = !!cfg.autostart;
   $('autoRow').style.display = cfg.autostartPossible ? '' : 'none';
   $('sConvo').checked = cfg.CONVO_MODE !== '0'; $('sConvoTime').value = cfg.CONVO_TIMEOUT || '8';
@@ -1164,11 +1177,11 @@ $('sSave').onclick = async () => {
     CONVO_MODE: $('sConvo').checked, CONVO_TIMEOUT: $('sConvoTime').value,
     NOISE_REDUCTION: $('sNoise').value, MIC_GATE: $('sGate').value,
     OVERLAY_AUTO: $('sOvAuto').checked, OVERLAY_CORNER: $('sOvCorner').value, OVERLAY_SIZE: $('sOvSize').value,
-    HOTKEYS: $('sHotkeys').checked, STARTUP_ANIMATION: $('sAnim').checked, GREETING: $('sGreeting').value,
+    GRAPHICS: $('sGfx').value, HOTKEYS: $('sHotkeys').checked, STARTUP_ANIMATION: $('sAnim').checked, GREETING: $('sGreeting').value,
     ...(cfg.autostartPossible ? { AUTOSTART: $('sAutostart').checked } : {}),
     MIC_DEVICE: $('sMic').value, CAM_DEVICE: $('sCam').value, WINDOW_MODE: $('sWin').value,
     STT_ENGINE: $('sStt').value.split(':')[0], STT_MODEL: $('sStt').value.split(':')[1] || cfg.STT_MODEL || 'small' };
-  const oldWin = cfg.WINDOW_MODE;
+  const oldWin = cfg.WINDOW_MODE, oldGfx = cfg.GRAPHICS || 'normal';
   const oldCam = cfg.CAM_DEVICE || '';
   const r = await fetch('/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (!r.ok) { const e = await r.json().catch(() => ({})); return alert('Speichern fehlgeschlagen' + (e.error ? ': ' + e.error : '')); }
@@ -1180,6 +1193,7 @@ $('sSave').onclick = async () => {
   if (camOn && (cfg.CAM_DEVICE || '') !== oldCam) { await $('camBtn').onclick(); await $('camBtn').onclick(); }  // Kamera neu starten
   addMsg('tool', changed ? `Gehirn gewechselt: ${cfg.providerLabel} – neues Gespräch` : 'Einstellungen gespeichert');
   if (cfg.WINDOW_MODE !== oldWin) addMsg('tool', 'Fenster-Art ändert sich beim nächsten Start von Nova.');
+  if ((cfg.GRAPHICS || 'normal') !== oldGfx) { addMsg('tool', 'Grafik wird umgestellt …'); setTimeout(() => location.reload(), 700); }
   if (!busy && !speaking) setState('idle');
 };
 </script>

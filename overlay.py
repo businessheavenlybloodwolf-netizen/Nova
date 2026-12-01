@@ -9,6 +9,7 @@ Overlay: kleine Partikel-Kugel, die über allen Programmen schwebt (Windows).
 
 Der Zeichen-Teil (render_frame) funktioniert überall und ist testbar; das Fenster nur unter Windows.
 """
+import functools
 import math
 import os
 import platform
@@ -64,11 +65,13 @@ class OrbRenderer:
         px = (s / 2 + x * rr * persp).astype(np.int32)
         py = (s / 2 - yy * rr * persp).astype(np.int32)
         w = self.bright * (0.55 + 0.45 * (z + 1) / 2)       # vorne heller
+        # Punkte aufsummieren (bincount ist viel schneller als np.add.at), dann 3x3-Kern über verschobene Kopien
+        ok = (py >= 0) & (py < s) & (px >= 0) & (px < s)
+        pts = np.bincount(py[ok] * s + px[ok], weights=w[ok], minlength=s * s).astype(np.float32).reshape(s, s)
+        p = np.pad(pts, 1)
         acc = np.zeros((s, s), np.float32)
         for dy, dx, kw in self.kern:
-            yy2, xx2 = py + dy, px + dx
-            ok = (yy2 >= 0) & (yy2 < s) & (xx2 >= 0) & (xx2 < s)
-            np.add.at(acc, (yy2[ok], xx2[ok]), w[ok] * kw)
+            acc += p[1 + dy:1 + dy + s, 1 + dx:1 + dx + s] * kw
         glow = _box_blur(_box_blur(acc, 4), 4)                # weicher Leuchtschein wie im Hauptfenster
         inten = np.clip(acc * self.k_point + glow * self.k_glow, 0, 1)
         img = np.empty((s, s, 4), np.float32)
@@ -89,47 +92,60 @@ def _box_blur(a, r):
 
 def render_frame(orb, dt, state, level, label="", caption="", font_path=None, box=None, scale=1.0):
     """Komplettes Overlay-Bild (Kugel + Status + Untertitel) als premultiplied RGBA uint8."""
-    from PIL import Image, ImageDraw, ImageFont
     s = orb.size
     W, H = box if box else (max(s, int(300 * scale)), s + int(120 * scale))
     canvas = np.zeros((H, W, 4), np.float32)
     ox = (W - s) // 2
     canvas[:s, ox:ox + s] = orb.frame(dt, state, level)
-    if label or caption:
-        layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-        dr = ImageDraw.Draw(layer)
-
-        def font(size):
-            for f in ([font_path] if font_path else []) + [r"C:\Windows\Fonts\segoeui.ttf",
-                                                          "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]:
-                try:
-                    return ImageFont.truetype(f, size)
-                except Exception:
-                    pass
-            return ImageFont.load_default()
-        y = s + int(4 * scale)
-        if label:
-            f = font(int(13 * scale))
-            tw = dr.textlength(label.upper(), font=f)
-            col = tuple(int(c) for c in orb.color) + (235,)
-            dr.text(((W - tw) / 2, y), label.upper(), font=f, fill=col)
-            y += int(22 * scale)
-        if caption:
-            f = font(int(14 * scale))
-            lh, pad = int(20 * scale), int(10 * scale)
-            allw = _wrap(caption, f, dr, W - 3 * pad)
-            lines = allw[:4]
-            if len(allw) > 4:
-                lines[-1] = lines[-1].rstrip(" .,") + " …"
-            h = lh * len(lines) + int(14 * scale)
-            dr.rounded_rectangle((4, y, W - 4, y + h), int(12 * scale), fill=(11, 16, 32, 215), outline=(255, 255, 255, 40))
-            for i, ln in enumerate(lines):
-                dr.text((pad + 4, y + int(7 * scale) + i * lh), ln, font=f, fill=(225, 235, 255, 255))
-        txt = np.asarray(layer, np.float32)
+    if (label or caption) and H > s:
+        col = tuple(int(c) // 6 * 6 for c in orb.color)            # leicht gerundet -> Zwischenspeicher greift
+        txt = _text_layer(label, caption, font_path, W, H, s, round(scale, 3), col)
         ta = txt[..., 3:4] / 255.0
-        canvas[..., :3] = txt[..., :3] * ta + canvas[..., :3] * (1 - ta)     # Text über die Kugel legen
-        canvas[..., 3:4] = txt[..., 3:4] + canvas[..., 3:4] * (1 - ta)
+        reg = canvas[s:]                                            # Text steht nur unterhalb der Kugel
+        reg[..., :3] = txt[..., :3] * ta + reg[..., :3] * (1 - ta)
+        reg[..., 3:4] = txt[..., 3:4] + reg[..., 3:4] * (1 - ta)
     return np.clip(canvas, 0, 255).astype(np.uint8)
+
+
+@functools.lru_cache(maxsize=8)
+def _text_layer(label, caption, font_path, W, H, s, scale, col):
+    """Status + Untertitel als Bild (nur der Bereich unter der Kugel) – wird wiederverwendet, solange sich nichts ändert."""
+    from PIL import Image, ImageDraw
+    layer = Image.new("RGBA", (W, H - s), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(layer)
+    y = int(4 * scale)
+    if label:
+        f = _font(font_path, int(13 * scale))
+        tw = dr.textlength(label.upper(), font=f)
+        dr.text(((W - tw) / 2, y), label.upper(), font=f, fill=col + (235,))
+        y += int(22 * scale)
+    if caption:
+        f = _font(font_path, int(14 * scale))
+        lh, pad = int(20 * scale), int(10 * scale)
+        allw = _wrap(caption, f, dr, W - 3 * pad)
+        lines = allw[:4]
+        if len(allw) > 4:
+            lines[-1] = lines[-1].rstrip(" .,") + " …"
+        h = lh * len(lines) + int(14 * scale)
+        dr.rounded_rectangle((4, y, W - 4, y + h), int(12 * scale), fill=(11, 16, 32, 215), outline=(255, 255, 255, 40))
+        for i, ln in enumerate(lines):
+            dr.text((pad + 4, y + int(7 * scale) + i * lh), ln, font=f, fill=(225, 235, 255, 255))
+    out = np.asarray(layer, np.float32)
+    out.flags.writeable = False
+    return out
+
+
+@functools.lru_cache(maxsize=16)
+def _font(font_path, size):
+    """Schrift nur einmal laden (vorher bei jedem Bild neu – kostete Rechenzeit)."""
+    from PIL import ImageFont
+    for f in ([font_path] if font_path else []) + [r"C:\Windows\Fonts\segoeui.ttf",
+                                                  "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]:
+        try:
+            return ImageFont.truetype(f, size)
+        except Exception:
+            pass
+    return ImageFont.load_default()
 
 
 def _wrap(text, font, dr, width):
@@ -160,7 +176,7 @@ class IntroRenderer:
         self.greeting = greeting.upper()
         self.sc = scale
         rng = np.random.default_rng(seed)
-        n = 700
+        n = 360                                   # Partikel der Startanimation (weniger = leichter)
         self.start = np.stack([rng.uniform(0, W, n), rng.uniform(0, H, n)], 1)
         ang = rng.uniform(0, 2 * np.pi, n)
         rad = radius * (0.6 + rng.random(n) * 0.5)
@@ -512,13 +528,16 @@ class Overlay:
             dt = min(0.05, now - last)
             last = now
             caption = self.caption if now < self.caption_until else ""
-            img = render_frame(orb, dt, self.state, self.level, self.label, caption,
-                               box=(self._pos[2], self._pos[3]), scale=self._scale)
+            t = max(0.0, now - self.intro_t0) if intro else 0.0
+            if intro and t < 2.2:
+                img = None                                                # Kugel ist noch unsichtbar -> nicht rechnen
+            else:
+                img = render_frame(orb, dt, self.state, self.level, self.label, caption,
+                                   box=(self._pos[2], self._pos[3]), scale=self._scale)
             if intro:
-                t = max(0.0, now - self.intro_t0)
                 sw, sh = u32.GetSystemMetrics(0), u32.GetSystemMetrics(1)
-                # große Bildschirme: Intro in kleinerer Auflösung rechnen und hochskalieren (flüssiger)
-                f = 1.0 if sw * sh <= 2_300_000 else 0.67
+                # Intro in reduzierter Auflösung rechnen (~1 Mio. Pixel) und hochskalieren – spart viel Rechenzeit
+                f = min(1.0, (1_000_000 / max(1, sw * sh)) ** 0.5)
                 rw, rh = int(sw * f), int(sh * f)
                 x, y, w, h = self._pos
                 cx, cy = x + w / 2, y + orb.size / 2
@@ -531,7 +550,7 @@ class Overlay:
                     frame = np.asarray(Image.fromarray(frame, "RGBA").resize((sw, sh), Image.BILINEAR))
                 frame = frame.copy()
                 k = min(1.0, max(0.0, (t - 2.2) / 0.6))                   # die Kugel blendet am Ende ein
-                if k > 0:
+                if k > 0 and img is not None:
                     reg = frame[y:y + h, x:x + w].astype(np.float32)
                     o = img.astype(np.float32) * k
                     oa = o[..., 3:4] / 255.0
@@ -541,7 +560,9 @@ class Overlay:
                 self._blit(img)
             # immer ganz oben bleiben (andere "Topmost"-Fenster können sich davorschieben)
             u32.SetWindowPos(self.hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)   # NOSIZE|NOMOVE|NOACTIVATE
-            time.sleep(max(0.0, 1 / 30 - (time.time() - now)))
+            # in Ruhe reichen 20 Bilder/s, beim Zuhören/Sprechen/Denken 30
+            calm = not intro and self.state == "idle" and self.level < 0.02 and not caption
+            time.sleep(max(0.0, (1 / 20 if calm else 1 / 30) - (time.time() - now)))
 
     def _blit(self, img, pos=None):
         import ctypes

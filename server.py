@@ -119,6 +119,7 @@ DEFAULTS = {
     "WAKE_WORD": "1",                          # dauerhaft auf "Nova" lauschen (Codewort-Knopf)
     "REMOTE_ACCESS": "0",                      # Handy-Zugriff (auch unterwegs) über Tailscale
     "REMOTE_PIN": "",
+    "GRAPHICS": "normal",                     # Grafik im Hauptfenster: high | normal | eco (spart Leistung)
     "NOISE_REDUCTION": "normal",               # off | normal (Mikrofon-Filter) | strong (+ Rauschentfernung in Nova)
     "MIC_GATE": "off",                         # Hintergrund ignorieren: off | medium | strong (nur nahe Stimme)
     "CONVO_TIMEOUT": "8",                      # Sekunden Stille, bis das Gespräch endet
@@ -155,7 +156,7 @@ CLAUDE_SETTING_KEYS = ("CLAUDE_ROUTING", "CLAUDE_MODEL_FAST", "CLAUDE_MODEL_STRO
                        "CLAUDE_PRICE_SEARCH", "SEARCH_PROVIDER", "SEARCH_COUNTRY", "SEARCH_CITY",
                        "ALLOW_CONSOLE", "PERSONALITY_FILE", "MEMORY_ENABLED", "BARGE_IN", "CONVO_MODE", "CONVO_TIMEOUT",
                        "OVERLAY_AUTO", "OVERLAY_SIZE", "OVERLAY_CORNER", "HOTKEYS", "STARTUP_ANIMATION", "GREETING",
-                       "WAKE_WORD", "NOISE_REDUCTION", "MIC_GATE")
+                       "WAKE_WORD", "NOISE_REDUCTION", "MIC_GATE", "GRAPHICS")
 CLEARABLE_KEYS = ("CLAUDE_LIMIT_USD", "SEARCH_CITY", "PERSONALITY_FILE", "GREETING")      # dürfen leer gespeichert werden
 
 
@@ -1960,12 +1961,26 @@ def stt_model():
     return STT["model"]
 
 
-def stt_preload():
-    if cfg("STT_ENGINE") == "whisper":
-        try:
-            stt_model()
+def stt_preload(delay=0.0):
+    """Spracherkennung im Hintergrund vorladen – beim Programmstart erst nach der Startanimation,
+    damit der Start flüssig bleibt und der PC nicht kurz ausgelastet ist."""
+    if cfg("STT_ENGINE") != "whisper":
+        return
+    if delay:
+        time.sleep(delay)
+    if IS_WIN:
+        try:                                                     # Ladethread mit niedriger Priorität
+            import ctypes
+            k32 = ctypes.windll.kernel32
+            k32.GetCurrentThread.restype = ctypes.c_void_p
+            k32.SetThreadPriority.argtypes = (ctypes.c_void_p, ctypes.c_int)
+            k32.SetThreadPriority(k32.GetCurrentThread(), -1)    # THREAD_PRIORITY_BELOW_NORMAL
         except Exception:
             pass
+    try:
+        stt_model()
+    except Exception:
+        pass
 
 
 def transcribe(pcm16: bytes) -> str:
@@ -2362,6 +2377,8 @@ async def settings(req: Request):
     if values.get("NOISE_REDUCTION", "normal") not in ("off", "normal", "strong") or \
             values.get("MIC_GATE", "off") not in ("off", "medium", "strong"):
         return JSONResponse({"error": "ungültige Mikrofon-Einstellung"}, status_code=400)
+    if values.get("GRAPHICS", "normal") not in ("high", "normal", "eco"):
+        return JSONResponse({"error": "ungültige Grafik-Einstellung"}, status_code=400)
     if values.get("OVERLAY_CORNER", "top_right") not in ("top_right", "top_left", "bottom_right", "bottom_left"):
         return JSONResponse({"error": "ungültige Ecke"}, status_code=400)
     if "AUTOSTART" in data:
@@ -3269,7 +3286,9 @@ if __name__ == "__main__":
     LIFE["port"] = port
     threading.Thread(target=remote_startup, args=(port,), daemon=True).start()
     print(f"{cfg('ASSISTANT_NAME')} startet auf http://127.0.0.1:{port} – Gehirn: {PROVIDERS.get(cfg('PROVIDER'), '?')}")
-    threading.Thread(target=stt_preload, daemon=True).start()
+    # Fenster + Startanimation zuerst, die Spracherkennung (lastet die CPU kurz aus) danach
+    threading.Thread(target=stt_preload, args=(4.5 if os.getenv("OPEN_WINDOW", "1") == "1" else 0.0,),
+                     daemon=True).start()
     want_window = os.getenv("OPEN_WINDOW", "1") == "1"
     try:
         srv = make_server(port)
