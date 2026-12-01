@@ -91,6 +91,8 @@ PERSÖNLICHKEIT
 --------------
 Novas Art zu reden steht in %APPDATA%\Nova\personality.txt (⚙ -> "Persönlichkeit bearbeiten").
 Änderungen gelten ab der nächsten Frage. Datei löschen = zurück zum Standard.
+Die frühere, lockere Kumpel-Persönlichkeit liegt als Backup in %APPDATA%\Nova\personality_backup_kumpel.txt
+(und im Projekt als personality_kumpel.txt) – zum Zurückwechseln einfach den Inhalt übernehmen.
 
 SICHERHEIT
 ----------

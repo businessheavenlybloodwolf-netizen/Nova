@@ -18,6 +18,7 @@ PyInstaller.__main__.run([
     "--add-data", f"version.txt{sep}.",
     "--add-data", f"update_repo.txt{sep}.",
     "--add-data", f"personality_default.txt{sep}.",
+    "--add-data", f"personality_kumpel.txt{sep}.",
     "--collect-submodules", "uvicorn",
     "--collect-submodules", "websockets",
     "--collect-submodules", "openai",

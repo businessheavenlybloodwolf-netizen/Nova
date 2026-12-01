@@ -1046,6 +1046,9 @@ def load_personality():
             import hashlib
             cur = hashlib.sha256(_personality_norm(p.read_text(encoding="utf-8-sig")).encode()).hexdigest()
             if cur in OLD_DEFAULT_PERSONALITIES:      # nie selbst bearbeitet -> auf die neue Standard-Persönlichkeit
+                backup = p.with_name("personality_backup_kumpel.txt")
+                if not backup.exists():               # alte Persönlichkeit als Backup behalten
+                    backup.write_text(p.read_text(encoding="utf-8-sig"), encoding="utf-8")
                 p.write_text((BASE / "personality_default.txt").read_text(encoding="utf-8"), encoding="utf-8")
                 print("Persönlichkeit auf den neuen Standard aktualisiert.")
         except Exception as e:
