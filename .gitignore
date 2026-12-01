@@ -6,3 +6,21 @@ dist/
 *.spec
 Nova.exe
 __pycache__/
+
+# Private Laufzeitdaten von Nova (Schlüssel, Anmeldungen, Verlauf) – nie hochladen
+.env.*
+!.env.example
+*.key
+actions.log
+claude_usage.jsonl
+greeting_last.txt
+memory.json
+nova.log
+reminders.json
+remote_sessions.json
+selftest.txt
+overlay_*selftest.png
+personality.txt
+personality_backup_kumpel.txt
+webview/
+whisper/
