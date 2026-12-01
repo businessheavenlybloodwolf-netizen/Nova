@@ -43,6 +43,7 @@ import io
 import json
 import platform
 import re
+import shutil
 import subprocess
 import time
 import uuid
@@ -99,6 +100,21 @@ DEFAULTS = {
     # Preise in USD pro 1 Mio. Tokens: Input / Output / Cache-Lesen / Cache-Schreiben (5 Min.)
     "CLAUDE_PRICE_FAST": "0.10/0.50/0.01/0.125",
     "CLAUDE_PRICE_STRONG": "2.00/10.00/0.10/2.50",
+    # Websuche
+    "CLAUDE_SEARCH": "server",                 # server = offizielles Claude-Tool, own = eigene Suche
+    "CLAUDE_SEARCH_TOOL_FAST": "web_search_20250305",    # schnell + günstig für kurze Fakten
+    "CLAUDE_SEARCH_TOOL_STRONG": "web_search_20260209",  # mit dynamischem Filtern für Recherchen
+    "WEB_SEARCH_MAX_USES": "3",
+    "CLAUDE_PRICE_SEARCH": "0.01",             # USD pro Websuche (10 $ pro 1000)
+    "SEARCH_PROVIDER": "auto",                 # auto | brave | tavily | duckduckgo (Gemini/Ollama)
+    "SEARCH_COUNTRY": "DE",
+    "SEARCH_TIMEZONE": "Europe/Berlin",
+    "SEARCH_CITY": "",
+    # PC-Steuerung, Persönlichkeit, Gedächtnis, Sprache
+    "ALLOW_CONSOLE": "0",                      # freie PowerShell-Befehle (immer mit Nachfrage)
+    "PERSONALITY_FILE": "",                    # leer = %APPDATA%\Nova\personality.txt
+    "MEMORY_ENABLED": "1",
+    "BARGE_IN": "1",                           # Nova verstummt, wenn du dazwischenredest
     "TTS_VOICE": "de-DE-ConradNeural",
     "TTS_RATE": "+8%",
     "CONFIRM_COMMANDS": "1",
@@ -119,7 +135,11 @@ def now_de():
 
 CLAUDE_SETTING_KEYS = ("CLAUDE_ROUTING", "CLAUDE_MODEL_FAST", "CLAUDE_MODEL_STRONG", "CLAUDE_HISTORY",
                        "CLAUDE_SUMMARY", "CLAUDE_LIMIT_USD", "CLAUDE_PRICE_FAST", "CLAUDE_PRICE_STRONG",
-                       "CLAUDE_MAX_TOKENS_FAST", "CLAUDE_MAX_TOKENS_STRONG")
+                       "CLAUDE_MAX_TOKENS_FAST", "CLAUDE_MAX_TOKENS_STRONG",
+                       "CLAUDE_SEARCH", "CLAUDE_SEARCH_TOOL_FAST", "CLAUDE_SEARCH_TOOL_STRONG", "WEB_SEARCH_MAX_USES",
+                       "CLAUDE_PRICE_SEARCH", "SEARCH_PROVIDER", "SEARCH_COUNTRY", "SEARCH_CITY",
+                       "ALLOW_CONSOLE", "PERSONALITY_FILE", "MEMORY_ENABLED", "BARGE_IN")
+CLEARABLE_KEYS = ("CLAUDE_LIMIT_USD", "SEARCH_CITY", "PERSONALITY_FILE")      # dürfen leer gespeichert werden
 
 
 def cfg(key):
@@ -323,65 +343,112 @@ if not SELFTEST:
 # --------------------------------------------------------------------------
 # Werkzeuge, die die KI benutzen darf
 # --------------------------------------------------------------------------
+import contextvars
+
+import pc_control as pc
+import speech
+import web_tools
+
+
+def _schema(props=None, required=()):
+    return {"type": "object", "properties": props or {}, "required": list(required)}
+
+
+_S = {"type": "string"}
+_PATH = {"type": "string", "description": "Pfad, z. B. 'Downloads/rechnung.pdf' oder 'C:\\\\Users\\\\...'"}
+
 TOOLS = [
-    {
-        "name": "open",
-        "description": "Öffnet ein Programm (per Name, z. B. 'Spotify', 'Discord', 'Rechner', 'notepad'), "
-                       "eine Datei, einen Ordner oder eine URL.",
-        "input_schema": {"type": "object", "properties": {
-            "target": {"type": "string", "description": "Programmname, Pfad oder URL"}},
-            "required": ["target"]},
-    },
-    {
-        "name": "run_command",
-        "description": "Führt einen PowerShell-Befehl (Windows) bzw. bash-Befehl aus und gibt die Ausgabe zurück. "
-                       "Für Systemabfragen, Dateien suchen/verschieben, Prozesse, Einstellungen usw. Timeout 60 s.",
-        "input_schema": {"type": "object", "properties": {
-            "command": {"type": "string"}}, "required": ["command"]},
-    },
-    {
-        "name": "screenshot",
-        "description": "Macht ein Bildschirmfoto, damit du siehst, was gerade auf dem PC passiert. "
-                       "Koordinaten für 'mouse' beziehen sich auf dieses Bild.",
-        "input_schema": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "mouse",
-        "description": "Maus-Aktion an Koordinaten aus dem letzten Screenshot.",
-        "input_schema": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["click", "double_click", "right_click", "move", "scroll_up", "scroll_down"]},
-            "x": {"type": "number"}, "y": {"type": "number"},
-            "amount": {"type": "integer", "description": "Scroll-Schritte (nur scroll)"}},
-            "required": ["action", "x", "y"]},
-    },
-    {
-        "name": "type_text",
-        "description": "Tippt Text in das aktuell aktive Fenster (Umlaute funktionieren). Optional danach Enter.",
-        "input_schema": {"type": "object", "properties": {
-            "text": {"type": "string"}, "enter": {"type": "boolean"}}, "required": ["text"]},
-    },
-    {
-        "name": "press_keys",
-        "description": "Drückt eine Tastenkombination, z. B. ['ctrl','c'], ['win','d'], ['alt','tab'], ['enter']. "
-                       "Medien/Lautstärke: volumeup, volumedown, volumemute, playpause, nexttrack, prevtrack.",
-        "input_schema": {"type": "object", "properties": {
-            "keys": {"type": "array", "items": {"type": "string"}},
-            "repeat": {"type": "integer", "description": "Wie oft (Standard 1)"}},
-            "required": ["keys"]},
-    },
-    {
-        "name": "system_info",
-        "description": "CPU-, RAM-, Akku- und Laufwerksauslastung, aktive Fenster und Uhrzeit.",
-        "input_schema": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "wait",
-        "description": "Wartet ein paar Sekunden (z. B. bis ein Programm geladen ist). Max 15.",
-        "input_schema": {"type": "object", "properties": {"seconds": {"type": "number"}}, "required": ["seconds"]},
-    },
+    {"name": "open", "description": "Startet ein Programm per Name (sucht auch Startmenü-, Desktop- und Store-Apps, "
+     "z. B. 'Discord', 'VRChat', 'Unity Hub', 'Rechner') oder öffnet eine Datei, einen Ordner oder eine Webseite "
+     "(z. B. 'https://www.twitch.tv'; für Suchen direkt die Such-URL, etwa https://www.youtube.com/results?search_query=...).",
+     "input_schema": _schema({"target": {"type": "string", "description": "Programmname, Pfad oder URL"}}, ["target"])},
+    {"name": "close_app", "description": "Schließt ein Programm. Normal wird es nur zum Schließen aufgefordert "
+     "(es darf nach Speichern fragen). force=true beendet es hart (wird vorher bestätigt).",
+     "input_schema": _schema({"name": _S, "force": {"type": "boolean"}}, ["name"])},
+    {"name": "window", "description": "Fenster eines Programms nach vorne holen, minimieren, maximieren oder wiederherstellen.",
+     "input_schema": _schema({"action": {"type": "string", "enum": ["focus", "minimize", "maximize", "restore"]},
+                              "name": {"type": "string", "description": "Programm- oder Fenstername"}}, ["action", "name"])},
+    {"name": "list_apps", "description": "Liste der gerade offenen Programme und Fenster.", "input_schema": _schema()},
+    {"name": "volume", "description": "Lautstärke: set (level 0-100), up/down (step in Prozent, Standard 10), mute, unmute, get.",
+     "input_schema": _schema({"action": {"type": "string", "enum": ["set", "up", "down", "mute", "unmute", "get"]},
+                              "level": {"type": "integer"}, "step": {"type": "integer"}}, ["action"])},
+    {"name": "media", "description": "Musik/Video steuern: play_pause, next, previous, stop.",
+     "input_schema": _schema({"action": {"type": "string", "enum": ["play_pause", "next", "previous", "stop"]}}, ["action"])},
+    {"name": "brightness", "description": "Bildschirmhelligkeit (nur Laptop-Bildschirme): set (level 0-100), up, down, get.",
+     "input_schema": _schema({"action": {"type": "string", "enum": ["set", "up", "down", "get"]},
+                              "level": {"type": "integer"}}, ["action"])},
+    {"name": "power", "description": "PC sperren (lock), Energiesparen (sleep), neu starten (restart), herunterfahren "
+     "(shutdown), abmelden (logoff) oder geplantes Herunterfahren abbrechen (cancel). restart/shutdown/logoff werden "
+     "vom System automatisch beim Nutzer bestätigt – frag nicht selbst nach.",
+     "input_schema": _schema({"action": {"type": "string", "enum": ["lock", "sleep", "restart", "shutdown", "logoff", "cancel"]}}, ["action"])},
+    {"name": "system_info", "description": "CPU-, RAM-, GPU-Auslastung, Akku, freier Speicherplatz, offene Fenster und Uhrzeit.",
+     "input_schema": _schema()},
+    {"name": "save_screenshot", "description": "Speichert ein Bildschirmfoto für den Nutzer im Bilder-Ordner.",
+     "input_schema": _schema()},
+    {"name": "screenshot", "description": "Schaut dir den Bildschirm an (Bild nur für dich), z. B. um zu sagen, was zu "
+     "sehen ist, oder vor einem Mausklick. Koordinaten für 'mouse' beziehen sich auf dieses Bild.",
+     "input_schema": _schema()},
+    {"name": "mouse", "description": "Maus-Aktion an Koordinaten aus dem letzten Screenshot.",
+     "input_schema": _schema({"action": {"type": "string", "enum": ["click", "double_click", "right_click", "move", "scroll_up", "scroll_down"]},
+                              "x": {"type": "number"}, "y": {"type": "number"},
+                              "amount": {"type": "integer", "description": "Scroll-Schritte (nur scroll)"}}, ["action", "x", "y"])},
+    {"name": "find_files", "description": "Sucht Dateien/Ordner nach Name oder Namensteilen in den Benutzerordnern "
+     "(Desktop, Dokumente, Downloads, Bilder, Musik, Videos, OneDrive). Optional where = Ordner, kind = file/folder.",
+     "input_schema": _schema({"name": _S, "where": _S, "kind": {"type": "string", "enum": ["any", "file", "folder"]}}, ["name"])},
+    {"name": "show_in_explorer", "description": "Zeigt eine Datei/einen Ordner im Explorer an (markiert).",
+     "input_schema": _schema({"path": _PATH}, ["path"])},
+    {"name": "create", "description": "Legt eine Datei (optional mit Inhalt) oder einen Ordner an.",
+     "input_schema": _schema({"path": _PATH, "kind": {"type": "string", "enum": ["file", "folder"]}, "content": _S}, ["path"])},
+    {"name": "rename", "description": "Benennt eine Datei/einen Ordner um.",
+     "input_schema": _schema({"path": _PATH, "new_name": _S}, ["path", "new_name"])},
+    {"name": "move", "description": "Verschiebt eine Datei/einen Ordner (destination = Zielordner oder neuer Pfad).",
+     "input_schema": _schema({"source": _PATH, "destination": _PATH}, ["source", "destination"])},
+    {"name": "copy", "description": "Kopiert eine Datei/einen Ordner (destination = Zielordner oder neuer Pfad).",
+     "input_schema": _schema({"source": _PATH, "destination": _PATH}, ["source", "destination"])},
+    {"name": "delete", "description": "Verschiebt eine Datei/einen Ordner in den Papierkorb (nie endgültig). "
+     "Das System fragt den Nutzer automatisch – frag nicht selbst nach.",
+     "input_schema": _schema({"path": _PATH}, ["path"])},
+    {"name": "read_file", "description": "Liest eine Textdatei (max. ca. 8000 Zeichen), z. B. um sie zusammenzufassen.",
+     "input_schema": _schema({"path": _PATH}, ["path"])},
+    {"name": "clipboard", "description": "Zwischenablage lesen (get) oder Text hineinlegen (set).",
+     "input_schema": _schema({"action": {"type": "string", "enum": ["get", "set"]}, "text": _S}, ["action"])},
+    {"name": "type_text", "description": "Tippt Text in das aktive Fenster (Umlaute gehen). Optional danach Enter.",
+     "input_schema": _schema({"text": _S, "enter": {"type": "boolean"}}, ["text"])},
+    {"name": "press_keys", "description": "Drückt eine Tastenkombination, z. B. ['ctrl','s'], ['win','d'], ['alt','tab'], ['enter'].",
+     "input_schema": _schema({"keys": {"type": "array", "items": _S},
+                              "repeat": {"type": "integer", "description": "Wie oft (Standard 1)"}}, ["keys"])},
+    {"name": "web_search", "description": "Sucht im Internet (aktuelle Infos, Nachrichten, Wetter, Preise). "
+     "Danach die 2-3 besten Treffer mit web_fetch lesen, wenn die Ausschnitte nicht reichen.",
+     "input_schema": _schema({"query": _S}, ["query"])},
+    {"name": "web_fetch", "description": "Lädt eine Webseite und gibt den Haupttext zurück (max. ca. 8000 Zeichen).",
+     "input_schema": _schema({"url": _S}, ["url"])},
+    {"name": "show_details", "description": "Zeigt eine ausführlichere Antwort mit Quellen-Links im Nova-Fenster an "
+     "(wird NICHT vorgelesen). Nutze das, wenn es mehr Infos gibt, als in 2-4 gesprochene Sätze passen.",
+     "input_schema": _schema({"title": _S, "text": _S, "links": {"type": "array", "items": _S}}, ["text"])},
+    {"name": "set_reminder", "description": "Stellt einen Timer/eine Erinnerung: in minutes Minuten ODER um at "
+     "('HH:MM'). text = woran erinnert werden soll.",
+     "input_schema": _schema({"text": _S, "minutes": {"type": "number"}, "at": _S}, ["text"])},
+    {"name": "list_reminders", "description": "Zeigt die offenen Erinnerungen und Timer.", "input_schema": _schema()},
+    {"name": "cancel_reminder", "description": "Löscht eine Erinnerung (what = Teil des Textes oder 'alle').",
+     "input_schema": _schema({"what": _S}, ["what"])},
+    {"name": "remember", "description": "Merkt sich dauerhaft etwas über den Nutzer (Name, Hobbys, Projekte, Vorlieben). "
+     "Nutze es auch ungefragt, wenn der Nutzer etwas Persönliches erzählt, das später nützlich ist.",
+     "input_schema": _schema({"fact": {"type": "string", "description": "Kurzer Satz, z. B. 'Heißt Max und spielt gern VRChat.'"}}, ["fact"])},
+    {"name": "forget", "description": "Löscht gemerkte Infos, die zu 'what' passen ('alles' = alles vergessen).",
+     "input_schema": _schema({"what": _S}, ["what"])},
+    {"name": "wait", "description": "Wartet ein paar Sekunden (z. B. bis ein Programm geladen ist). Max 15.",
+     "input_schema": _schema({"seconds": {"type": "number"}}, ["seconds"])},
 ]
+CONSOLE_TOOL = {"name": "run_command", "description": "Führt einen PowerShell-Befehl aus (nur wenn kein anderes Werkzeug "
+                "passt). erklaerung = in einfachen Worten, was der Befehl tut – das wird dem Nutzer vor der Bestätigung "
+                "vorgelesen. Timeout 60 s.",
+                "input_schema": _schema({"command": _S, "erklaerung": _S}, ["command", "erklaerung"])}
+OLLAMA_TOOL_NAMES = {"open", "close_app", "window", "list_apps", "volume", "media", "power", "system_info",
+                     "find_files", "read_file", "type_text", "press_keys", "web_search", "web_fetch", "set_reminder",
+                     "remember", "forget", "create", "delete", "move", "screenshot", "mouse", "run_command"}
 
 _shot_scale = 1.0  # Bildschirm-Pixel pro Screenshot-Pixel
+TURN = contextvars.ContextVar("nova_turn", default=None)   # Speaker, Quellen usw. der laufenden Anfrage
 
 
 def _find_shortcut(name: str):
@@ -392,42 +459,50 @@ def _find_shortcut(name: str):
         Path.home() / "Desktop",
         Path(os.environ.get("PUBLIC", r"C:\Users\Public")) / "Desktop",
     ]
-    n = name.lower().strip()
+    n = pc._norm(name)
     best = None
     for d in dirs:
         if not d.exists():
             continue
         for f in d.rglob("*"):
-            if f.suffix.lower() in (".lnk", ".url", ".exe") and n in f.stem.lower():
-                score = (0 if f.stem.lower() == n else 1, len(f.stem))
+            if f.suffix.lower() in (".lnk", ".url", ".exe") and n and n in pc._norm(f.stem):
+                if "uninstall" in f.stem.lower() or "deinstall" in f.stem.lower():
+                    continue
+                score = (0 if pc._norm(f.stem) == n else 1, len(f.stem))
                 if best is None or score < best[0]:
                     best = (score, f)
     return best[1] if best else None
 
 
 def t_open(target: str):
-    if re.match(r"^[a-z]+://", target) or target.startswith("www."):
+    target = target.strip()
+    if re.match(r"^[a-z]+://", target) or re.match(r"^(www\.)?[\w-]+\.(com|de|tv|net|org|io|gg|me)(/\S*)?$", target, re.I):
         import webbrowser
-        webbrowser.open(target if "://" in target else "https://" + target)
-        return f"URL geöffnet: {target}"
+        url = target if "://" in target else "https://" + target
+        webbrowser.open(url)
+        return f"Im Browser geöffnet: {url}"
+    alias = pc.APP_ALIASES.get(target.lower())
+    if alias:
+        target = alias
     if not IS_WIN:
         subprocess.Popen(["xdg-open", target], stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return f"Geöffnet: {target}"
+    p = pc.user_path(target) if re.search(r"[\\/]|^\w:", target) else None
     try:
-        os.startfile(target)  # type: ignore[attr-defined]
+        os.startfile(str(p) if p and p.exists() else target)  # type: ignore[attr-defined]
         return f"Geöffnet: {target}"
     except OSError:
-        sc = _find_shortcut(target)
-        if sc:
-            os.startfile(str(sc))  # type: ignore[attr-defined]
-            return f"Geöffnet über Verknüpfung: {sc.name}"
-        return (f"'{target}' nicht gefunden. Tipp: run_command mit "
-                f"Get-StartApps | Where-Object Name -like '*{target}*' und dann "
-                f"Start-Process 'shell:AppsFolder\\<AppID>'")
+        pass
+    sc = _find_shortcut(target)
+    if sc:
+        os.startfile(str(sc))  # type: ignore[attr-defined]
+        return f"{sc.stem} wird gestartet."
+    res = pc.start_app_fallback(target)
+    return res or f"Fehler: '{target}' habe ich weder als Programm noch als Datei gefunden."
 
 
-def t_run_command(command: str):
+def t_run_command(command: str, erklaerung: str = ""):
     if IS_WIN:
         args = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
                 "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + command]
@@ -504,7 +579,7 @@ def t_type_text(text: str, enter: bool = False):
 def t_press_keys(keys, repeat: int = 1):
     import pyautogui
     keys = [k.lower() for k in keys]
-    keys = ["winleft" if k in ("win", "windows") else k for k in keys]
+    keys = ["winleft" if k in ("win", "windows") else {"strg": "ctrl", "entf": "delete"}.get(k, k) for k in keys]
     for _ in range(max(1, min(int(repeat or 1), 50))):
         if len(keys) == 1:
             pyautogui.press(keys[0])
@@ -516,9 +591,11 @@ def t_press_keys(keys, repeat: int = 1):
 
 def t_system_info():
     import psutil
+    vm = psutil.virtual_memory()
     lines = [f"Zeit: {now_de()}",
              f"CPU: {psutil.cpu_percent(interval=0.5)} %",
-             f"RAM: {psutil.virtual_memory().percent} % von {psutil.virtual_memory().total / 2**30:.1f} GB"]
+             f"RAM: {vm.percent} % belegt von {vm.total / 2**30:.1f} GB",
+             pc.gpu_info()]
     bat = psutil.sensors_battery()
     if bat:
         lines.append(f"Akku: {bat.percent:.0f} % {'(lädt)' if bat.power_plugged else ''}")
@@ -528,17 +605,236 @@ def t_system_info():
             lines.append(f"Laufwerk {part.mountpoint}: {u.free / 2**30:.0f} GB frei von {u.total / 2**30:.0f} GB")
         except Exception:
             pass
-    try:
-        import pygetwindow as gw
-        titles = [t for t in gw.getAllTitles() if t.strip()][:25]
+    titles = [w["title"][:50] for w in pc.list_windows()][:20]
+    if titles:
         lines.append("Fenster: " + " | ".join(titles))
-    except Exception:
-        pass
     return "\n".join(lines)
 
 
+def t_web_search(query: str):
+    results, source, err = web_tools.search(query, cfg("SEARCH_PROVIDER"), os.getenv("SEARCH_API_KEY", ""),
+                                            count=5, country=cfg("SEARCH_COUNTRY") or "DE")
+    if err:
+        return f"Fehler: {err}"
+    ctx = TURN.get()
+    if ctx is not None:
+        ctx["sources"] += [{"title": r["title"], "url": r["url"]} for r in results]
+    return web_tools.format_results(results, source)
+
+
+def t_web_fetch(url: str):
+    title, text, err = web_tools.fetch(url)
+    if err:
+        return f"Fehler: {err}"
+    ctx = TURN.get()
+    if ctx is not None:
+        ctx["sources"].append({"title": title or url, "url": url})
+    return f"{title}\n{url}\n\n{text}" if title else text
+
+
+# --------------------------------------------------------------------------
+# Gedächtnis (Langzeit, lokal in memory.json)
+# --------------------------------------------------------------------------
+MEMORY_FILE = DATA_DIR / "memory.json"
+
+
+def load_memory():
+    try:
+        data = json.loads(MEMORY_FILE.read_text(encoding="utf-8"))
+        return [m for m in data if isinstance(m, dict) and m.get("fact")]
+    except Exception:
+        return []
+
+
+def save_memory(items):
+    MEMORY_FILE.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def t_remember(fact: str):
+    if cfg("MEMORY_ENABLED") != "1":
+        return "Das Gedächtnis ist in den Einstellungen ausgeschaltet."
+    fact = re.sub(r"\s+", " ", fact or "").strip()
+    if not fact:
+        return "Fehler: Was soll ich mir merken?"
+    items = load_memory()
+    if any(pc._norm(m["fact"]) == pc._norm(fact) for m in items):
+        return "Wusste ich schon."
+    items.append({"fact": fact[:300], "ts": datetime.now().strftime("%Y-%m-%d")})
+    save_memory(items[-200:])
+    return "Gemerkt."
+
+
+def t_forget(what: str):
+    items = load_memory()
+    if re.search(r"^\s*(alles|all|alle)\s*$", what or "", re.I):
+        save_memory([])
+        return f"Alles vergessen ({len(items)} Einträge)."
+    words = [pc._norm(w) for w in re.split(r"\W+", what or "") if len(w) > 2]
+    keep, gone = [], []
+    for m in items:
+        nf = pc._norm(m["fact"])
+        (gone if words and all(w in nf for w in words) else keep).append(m)
+    if not gone and words:                       # lockerer: mindestens ein Wort
+        keep, gone = [], []
+        for m in items:
+            nf = pc._norm(m["fact"])
+            (gone if any(w in nf for w in words) else keep).append(m)
+    save_memory(keep)
+    return f"Vergessen: {'; '.join(m['fact'] for m in gone)}" if gone else "Dazu hatte ich mir nichts gemerkt."
+
+
+def memory_prompt():
+    if cfg("MEMORY_ENABLED") != "1":
+        return ""
+    items = load_memory()[-60:]
+    if not items:
+        return "Über den Nutzer weißt du noch nichts Persönliches."
+    return ("Was du dir über den Nutzer gemerkt hast (bau es natürlich ein, wenn es passt, zähl es nicht auf; "
+            "auf 'Was weißt du über mich?' fass es locker zusammen):\n" + "\n".join(f"- {m['fact']}" for m in items))
+
+
+# --------------------------------------------------------------------------
+# Erinnerungen & Timer
+# --------------------------------------------------------------------------
+REMINDER_FILE = DATA_DIR / "reminders.json"
+_reminders = {"items": None}
+
+
+def reminders():
+    if _reminders["items"] is None:
+        try:
+            _reminders["items"] = json.loads(REMINDER_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            _reminders["items"] = []
+    return _reminders["items"]
+
+
+def save_reminders():
+    try:
+        REMINDER_FILE.write_text(json.dumps(reminders(), ensure_ascii=False), encoding="utf-8")
+    except OSError as e:
+        print("Erinnerungen nicht gespeichert:", e)
+
+
+def _when(ts):
+    d = datetime.fromtimestamp(ts)
+    day = "" if d.date() == datetime.now().date() else ("morgen " if (d.date() - datetime.now().date()).days == 1
+                                                         else f"am {d:%d.%m.} ")
+    return f"{day}um {d:%H:%M} Uhr"
+
+
+def t_set_reminder(text: str, minutes: float = None, at: str = None):
+    now = time.time()
+    if minutes not in (None, ""):
+        due = now + max(0.1, float(minutes)) * 60
+    elif at:
+        m = re.match(r"^\s*(\d{1,2})(?::|\.|\s*uhr\s*)?(\d{2})?", str(at), re.I)
+        if not m:
+            return "Fehler: Uhrzeit nicht verstanden (Format HH:MM)."
+        d = datetime.now().replace(hour=int(m.group(1)) % 24, minute=int(m.group(2) or 0), second=0, microsecond=0)
+        due = d.timestamp() + (86400 if d.timestamp() <= now else 0)
+    else:
+        return "Fehler: Wann soll ich erinnern? (minutes oder at)"
+    item = {"id": uuid.uuid4().hex[:8], "text": (text or "Timer").strip()[:200], "due": due}
+    reminders().append(item)
+    save_reminders()
+    mins = round((due - now) / 60)
+    return f"Erinnerung gestellt {_when(due)} (in {mins} Minuten): {item['text']}"
+
+
+def t_list_reminders():
+    items = sorted(reminders(), key=lambda r: r["due"])
+    if not items:
+        return "Keine offenen Erinnerungen."
+    return "Offene Erinnerungen:\n" + "\n".join(f"- {_when(r['due'])}: {r['text']}" for r in items)
+
+
+def t_cancel_reminder(what: str):
+    items = reminders()
+    if re.search(r"^\s*(alle|alles)\s*$", what or "", re.I):
+        n = len(items)
+        items.clear()
+        save_reminders()
+        return f"{n} Erinnerungen gelöscht."
+    n = pc._norm(what)
+    gone = [r for r in items if n and n in pc._norm(r["text"])]
+    for r in gone:
+        items.remove(r)
+    save_reminders()
+    return f"Gelöscht: {', '.join(r['text'] for r in gone)}" if gone else "Keine passende Erinnerung gefunden."
+
+
+def windows_toast(title, text):
+    """Windows-Benachrichtigung (ohne Zusatzpakete, über PowerShell)."""
+    if not IS_WIN:
+        return
+    t = html_escape(title)
+    b = html_escape(text)
+    script = ("[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime] > $null;"
+              "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType=WindowsRuntime] > $null;"
+              f"$x = New-Object Windows.Data.Xml.Dom.XmlDocument; $x.LoadXml('<toast><visual><binding template=\"ToastGeneric\">"
+              f"<text>{t}</text><text>{b}</text></binding></visual><audio src=\"ms-winsoundevent:Notification.Reminder\"/></toast>');"
+              "$app='{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe';"
+              "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show("
+              "[Windows.UI.Notifications.ToastNotification]::new($x))")
+    pc._ps(script, 15)
+
+
+def html_escape(s):
+    import html as _h
+    return _h.escape(s or "").replace("'", "&apos;")
+
+
+async def reminder_loop():
+    while True:
+        await asyncio.sleep(1)
+        now = time.time()
+        due = [r for r in reminders() if r["due"] <= now]
+        if not due:
+            continue
+        for r in due:
+            reminders().remove(r)
+        save_reminders()
+        for r in due:
+            print(f"{datetime.now():%H:%M:%S} Erinnerung: {r['text']}")
+            log_action("erinnerung", {"text": r["text"]}, "ausgelöst")
+            threading.Thread(target=windows_toast, args=(cfg("ASSISTANT_NAME"), r["text"]), daemon=True).start()
+            text = f"Hey, ich soll dich erinnern: {r['text']}"
+            for i, send in enumerate(list(CLIENT_SENDS.values())):
+                try:
+                    await send({"type": "reminder", "text": r["text"]})
+                    if i == 0:
+                        await speak(text, send)
+                except Exception:
+                    pass
+
+
+# --------------------------------------------------------------------------
+# Ausführen, Sicherheit, Log
+# --------------------------------------------------------------------------
 IMPL = {"open": t_open, "run_command": t_run_command, "screenshot": t_screenshot, "mouse": t_mouse,
-        "type_text": t_type_text, "press_keys": t_press_keys, "system_info": t_system_info}
+        "type_text": t_type_text, "press_keys": t_press_keys, "system_info": t_system_info,
+        "close_app": pc.close_app, "window": pc.window, "list_apps": pc.list_apps, "volume": pc.volume,
+        "media": pc.media, "brightness": pc.brightness, "power": pc.power, "save_screenshot": pc.save_screenshot,
+        "find_files": pc.find_files, "show_in_explorer": pc.show_in_explorer, "create": pc.create,
+        "rename": pc.rename, "move": pc.move, "copy": pc.copy, "delete": pc.delete, "read_file": pc.read_file,
+        "clipboard": pc.clipboard, "web_search": t_web_search, "web_fetch": t_web_fetch,
+        "set_reminder": t_set_reminder, "list_reminders": t_list_reminders, "cancel_reminder": t_cancel_reminder,
+        "remember": t_remember, "forget": t_forget}
+SLOW_TOOLS = {"web_search": "web", "web_fetch": "web", "find_files": "files"}
+ACTION_LOG = DATA_DIR / "actions.log"
+LAST_POWER = {"ts": 0.0}
+
+
+def log_action(name, inp, result):
+    """Jede ausgeführte Aktion landet in %APPDATA%\\Nova\\actions.log."""
+    try:
+        args = json.dumps(inp or {}, ensure_ascii=False)[:300]
+        res = (result if isinstance(result, str) else "[Bild/Daten]").replace("\n", " ")[:200]
+        with open(ACTION_LOG, "a", encoding="utf-8") as f:
+            f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S}\t{name}\t{args}\t{res}\n")
+    except OSError:
+        pass
 
 
 def describe(name, inp):
@@ -551,97 +847,238 @@ def describe(name, inp):
         "press_keys": lambda: f"Tasten: {'+'.join(inp.get('keys', []))}",
         "system_info": lambda: "lese Systeminfos",
         "wait": lambda: f"warte {inp.get('seconds')} s",
-    }.get(name, lambda: name)()
+        "web_search": lambda: f"suche: {inp.get('query')}",
+        "web_fetch": lambda: f"lese {inp.get('url', '')[:70]}",
+        "find_files": lambda: f"suche Dateien: {inp.get('name')}",
+        "volume": lambda: f"Lautstärke {inp.get('action')} {inp.get('level') or ''}".strip(),
+        "close_app": lambda: f"schließe {inp.get('name')}",
+        "window": lambda: f"Fenster {inp.get('action')}: {inp.get('name')}",
+        "set_reminder": lambda: f"Erinnerung: {inp.get('text')}",
+        "remember": lambda: f"merke mir: {inp.get('fact')}",
+        "forget": lambda: f"vergesse: {inp.get('what')}",
+        "delete": lambda: f"Papierkorb: {inp.get('path')}",
+        "power": lambda: {"lock": "sperre den PC", "sleep": "Energiesparmodus", "restart": "Neustart",
+                          "shutdown": "herunterfahren", "logoff": "abmelden", "cancel": "Herunterfahren abbrechen"
+                          }.get(inp.get("action"), inp.get("action")),
+        "media": lambda: f"Medien: {inp.get('action')}",
+        "brightness": lambda: f"Helligkeit {inp.get('action')} {inp.get('level') or ''}".strip(),
+        "show_details": lambda: f"zeige Details: {inp.get('title') or ''}".strip(),
+        "list_apps": lambda: "schaue, was offen ist",
+        "clipboard": lambda: "lese Zwischenablage" if inp.get("action") == "get" else "Text in die Zwischenablage",
+        "create": lambda: f"lege an: {inp.get('path')}",
+        "rename": lambda: f"benenne um: {inp.get('path')} → {inp.get('new_name')}",
+        "move": lambda: f"verschiebe {inp.get('source')} → {inp.get('destination')}",
+        "copy": lambda: f"kopiere {inp.get('source')} → {inp.get('destination')}",
+        "read_file": lambda: f"lese {inp.get('path')}",
+        "show_in_explorer": lambda: f"zeige im Explorer: {inp.get('path')}",
+        "save_screenshot": lambda: "speichere Screenshot",
+        "list_reminders": lambda: "schaue nach Erinnerungen",
+        "cancel_reminder": lambda: f"lösche Erinnerung: {inp.get('what')}",
+    }.get(name, lambda: f"{name} {json.dumps(inp, ensure_ascii=False)[:80] if inp else ''}".strip())()
 
 
 async def exec_tool(name, inp, ask):
-    if name == "run_command" and cfg("CONFIRM_COMMANDS") == "1":
-        if not await ask("Befehl ausführen?", inp.get("command", "")):
+    inp = inp if isinstance(inp, dict) else {}
+    if name == "run_command":
+        if cfg("ALLOW_CONSOLE") != "1":
+            return ("Fehler: Konsolen-Befehle sind in den Einstellungen ausgeschaltet. Nutze ein anderes Werkzeug "
+                    "oder sag dem Nutzer, dass er sie unter ⚙ erlauben kann.")
+        expl = (inp.get("erklaerung") or "einen Konsolenbefehl ausführen").strip().rstrip(".")
+        if not await ask("Konsolenbefehl ausführen?", inp.get("command", ""), f"Ich würde jetzt {expl}. Soll ich?"):
             return "Der Nutzer hat die Ausführung abgelehnt."
+    q = pc.needs_confirm(name, inp)
+    if q and not await ask("Wirklich?", q[1], q[0]):
+        return "Der Nutzer hat abgelehnt – nichts gemacht."
     if name == "wait":
         await asyncio.sleep(max(0.0, min(float(inp.get("seconds", 1)), 15)))
         return "Gewartet."
+    if name == "show_details":
+        ctx = TURN.get()
+        links = [str(x) for x in inp.get("links") or []]
+        if ctx is not None:
+            await ctx["send"]({"type": "details", "title": inp.get("title") or "Details", "text": inp.get("text", ""),
+                               "links": links})
+        return "Wird im Fenster angezeigt (nicht vorgelesen). Sag kurz, dass die Details im Fenster stehen."
     fn = IMPL.get(name)
     if not fn:
         return f"Unbekanntes Werkzeug {name}"
     import inspect
     params = inspect.signature(fn).parameters
-    args = {k: v for k, v in (inp or {}).items() if k in params and v is not None}
+    args = {k: v for k, v in inp.items() if k in params and v is not None}
     missing = [k for k, p in params.items() if p.default is inspect.Parameter.empty and k not in args]
     if missing:
         return f"Fehlende Angabe(n) für {name}: {', '.join(missing)}"
+    if name == "power" and args.get("action") in ("restart", "shutdown"):
+        LAST_POWER["ts"] = time.time()
     return await asyncio.to_thread(fn, **args)
 
 
-def clean_for_speech(text: str) -> str:
-    text = re.sub(r"```.*?```", " ", text, flags=re.S)
-    text = re.sub(r"https?://\S+", "den Link", text)
-    text = re.sub(r"[*_#`>|]", "", text)
-    return re.sub(r"\s+", " ", text).strip()
+# --------------------------------------------------------------------------
+# Sprachausgabe: satzweise, damit Nova schon beim ersten Satz losredet
+# --------------------------------------------------------------------------
+async def tts_bytes(text):
+    import edge_tts
+    comm = edge_tts.Communicate(text, cfg("TTS_VOICE"), rate=cfg("TTS_RATE"))
+    buf = bytearray()
+    async for chunk in comm.stream():
+        if chunk["type"] == "audio":
+            buf.extend(chunk["data"])
+    if not buf:
+        raise RuntimeError("keine Audiodaten")
+    return bytes(buf)
+
+
+class Speaker:
+    """Nimmt Text (auch stückweise beim Streaming) an, teilt ihn in Sätze und schickt jeden Satz als Audio,
+    sobald er fertig ist. Die Oberfläche spielt die Teile nacheinander ab."""
+    def __init__(self, send):
+        self.send = send
+        self.split = speech.SentenceSplitter()
+        self.queue = asyncio.Queue()
+        self.task = None
+        self.spoken = []
+        self.gen = 0
+
+    @property
+    def said_anything(self):
+        return bool(self.spoken)
+
+    def feed(self, text):
+        for s in self.split.feed(text):
+            self._enqueue(s)
+
+    def say(self, text):
+        """Ganzen Text sofort einreihen (z. B. Denk-Füller oder eine fertige Antwort)."""
+        self.flush()
+        sp = speech.SentenceSplitter(min_len=1)
+        for s in sp.feed((text or "") + " ") + sp.flush():
+            self._enqueue(s)
+
+    def flush(self):
+        for s in self.split.flush():
+            self._enqueue(s)
+
+    def _enqueue(self, sentence):
+        clean = speech.clean_for_speech(sentence)
+        if not re.search(r"\w", clean):
+            return
+        self.spoken.append(sentence)
+        self.queue.put_nowait((self.gen, clean))
+        if self.task is None or self.task.done():
+            self.task = asyncio.create_task(self._worker())
+
+    async def _worker(self):
+        while not self.queue.empty():
+            gen, text = await self.queue.get()
+            try:
+                if gen != self.gen:
+                    continue
+                try:
+                    data = await tts_bytes(text)
+                    if gen == self.gen:
+                        await self.send({"type": "audio", "data": base64.b64encode(data).decode()})
+                except Exception as e:
+                    print("TTS-Fallback:", e)
+                    if gen == self.gen:
+                        await self.send({"type": "noaudio", "text": text})
+            finally:
+                self.queue.task_done()
+
+    async def finish(self):
+        self.flush()
+        if self.task:
+            try:
+                await self.task
+            except Exception:
+                pass
+        await self.send({"type": "done"})
+
+    def cancel(self):
+        self.gen += 1
+        self.split.flush()
+        while not self.queue.empty():
+            self.queue.get_nowait()
+            self.queue.task_done()
 
 
 async def speak(text, send):
-    clean = clean_for_speech(text)
-    try:
-        import edge_tts
-        comm = edge_tts.Communicate(clean, cfg("TTS_VOICE"), rate=cfg("TTS_RATE"))
-        buf = bytearray()
-        async for chunk in comm.stream():
-            if chunk["type"] == "audio":
-                buf.extend(chunk["data"])
-        if not buf:
-            raise RuntimeError("keine Audiodaten")
-        await send({"type": "audio", "data": base64.b64encode(bytes(buf)).decode()})
-    except Exception as e:
-        print("TTS-Fallback:", e)
-        await send({"type": "noaudio", "text": clean})
-    await send({"type": "done"})
-
-
+    sp = Speaker(send)
+    sp.say(text)
+    await sp.finish()
 
 
 # --------------------------------------------------------------------------
 # Gehirn: gemeinsame Hilfen
 # --------------------------------------------------------------------------
+def personality_path():
+    custom = cfg("PERSONALITY_FILE")
+    return Path(os.path.expandvars(custom)) if custom else DATA_DIR / "personality.txt"
+
+
+def load_personality():
+    p = personality_path()
+    if not p.exists() and not cfg("PERSONALITY_FILE"):
+        try:
+            p.write_text((BASE / "personality_default.txt").read_text(encoding="utf-8"), encoding="utf-8")
+        except Exception as e:
+            print("Persönlichkeitsdatei nicht angelegt:", e)
+    try:
+        raw = p.read_text(encoding="utf-8-sig")
+    except Exception:
+        raw = (BASE / "personality_default.txt").read_text(encoding="utf-8")
+    text = "\n".join(ln for ln in raw.splitlines() if not ln.lstrip().startswith("#")).strip()
+    return text.replace("{name}", cfg("ASSISTANT_NAME"))
+
+
 def system_prompt(provider):
     static, dynamic = system_prompt_parts(provider)
     return static + "\n\n" + dynamic
 
 
 def system_prompt_parts(provider):
-    """(fester Teil, wechselnder Teil). Der feste Teil ändert sich nie und kann bei Claude gecacht werden;
-    die Uhrzeit steht im wechselnden Teil, sonst wäre der Cache jede Minute ungültig."""
+    """(fester Teil, wechselnder Teil). Der feste Teil ändert sich nur, wenn du die Persönlichkeit oder
+    Einstellungen änderst, und wird bei Claude gecacht; Uhrzeit und Gedächtnis stehen im wechselnden Teil."""
     os_name = "Windows" if IS_WIN else platform.system()
     vision = provider != "ollama" or cfg("OLLAMA_VISION") == "1"
-    ui_hint = ("- Aufgaben in Fenstern: erst 'screenshot', dann 'mouse'/'type_text'/'press_keys', zum Prüfen noch einmal 'screenshot'.\n"
-               if vision else
-               "- Du kannst den Bildschirm nicht sehen. Nutze Tastenkürzel (press_keys) und type_text statt Mausklicks.\n")
-    p = f"""Du bist {cfg('ASSISTANT_NAME')}, ein Sprachassistent, der direkt auf dem {os_name}-PC des Nutzers läuft und ihn mit Werkzeugen steuern kann.
-Deine Antworten werden laut vorgelesen. Antworte deshalb auf Deutsch, locker und kurz (meist 1-3 Sätze), wie in einem echten Gespräch.
-Keine Markdown-Formatierung, keine Listen, keine Emojis, keine Code-Blöcke, und lies keine langen Pfade, Befehle oder URLs vor.
-Die Eingaben kommen aus einer Spracherkennung und können Hörfehler enthalten; interpretiere sie sinnvoll.
-
-Wenn der Nutzer etwas am PC erledigt haben will, tu es mit den Werkzeugen, statt zu erklären, wie es geht:
-- Programme, Dateien, Ordner, Webseiten: 'open'. Für eine Suche öffne direkt die Such-URL (z. B. https://www.youtube.com/results?search_query=...).
-- Klappt 'open' nicht, finde die App mit run_command (Get-StartApps).
-{ui_hint}- Lautstärke und Musik: press_keys mit volumeup/volumedown (je Druck ca. 2 %, repeat nutzen), volumemute, playpause, nexttrack, prevtrack.
-- Systemfragen: system_info oder run_command.
-Vor allem, was sich nicht rückgängig machen lässt (Dateien löschen, herunterfahren/neu starten, Nachrichten oder E-Mails senden, Käufe, Sicherheitseinstellungen ändern), fragst du zuerst nach und wartest auf ein Ja.
-Sag nach einer Aktion kurz, was du gemacht hast.
+    see = ("Mit 'screenshot' kannst du den Bildschirm sehen und dann gezielt mit 'mouse' klicken." if vision else
+           "Du kannst den Bildschirm nicht sehen – nutze Tastenkürzel und type_text statt Mausklicks.")
+    console = ("Konsolenbefehle (run_command) nur, wenn kein anderes Werkzeug passt."
+               if cfg("ALLOW_CONSOLE") == "1" else "Konsolenbefehle sind ausgeschaltet.")
+    rules = f"""Du läufst auf einem {os_name}-PC und kannst ihn mit Werkzeugen steuern. Die Eingaben kommen aus einer Spracherkennung und können Hörfehler enthalten – interpretiere sie sinnvoll.
+Wenn etwas am PC erledigt werden soll, mach es mit den Werkzeugen, statt zu erklären, wie es geht. {see} {console}
+Lösch-, Überschreib- und Herunterfahr-Aktionen bestätigt das System automatisch beim Nutzer – ruf das Werkzeug einfach auf. Bei Nachrichten, E-Mails, Käufen oder Sicherheitseinstellungen fragst du vorher selbst nach.
+Für aktuelle Infos (Nachrichten, Wetter, Preise, Öffnungszeiten, Ergebnisse) suchst du im Web, liest bei Bedarf die besten Treffer und fasst in eigenen Worten zusammen. Gesprochen bleibst du dabei kurz (2-4 Sätze), ohne Links vorzulesen. Gibt es deutlich mehr Infos, frag "Soll ich dir mehr Details geben?" oder zeig sie mit show_details im Fenster.
 Benutzerordner: {Path.home()}"""
+    p = load_personality() + "\n\n" + rules
     if provider == "claude":
         p += ("\nIst eine Aufgabe für dich zu schwierig (tiefere Recherche, Programmieren, ausführliche Analyse), "
               "rufe 'schwierige_aufgabe' auf, statt zu raten.")
     dynamic = f"Aktuelle Zeit: {now_de()} Uhr."
+    city = cfg("SEARCH_CITY")
+    if city:
+        dynamic += f" Der Nutzer wohnt in/bei {city}."
+    mem = memory_prompt()
+    if mem:
+        dynamic += "\n" + mem
     if provider == "ollama" and cfg("OLLAMA_MODEL").startswith("qwen3"):
         dynamic += "\n/no_think"
     return p, dynamic
 
 
+def client_tools(provider):
+    """Werkzeugliste je Gehirn (bei Ollama eine kleinere Auswahl, damit der Kontext nicht überläuft)."""
+    tools = list(TOOLS)
+    if cfg("ALLOW_CONSOLE") == "1":
+        tools.append(CONSOLE_TOOL)
+    if provider == "ollama":
+        tools = [t for t in tools if t["name"] in OLLAMA_TOOL_NAMES]
+        if cfg("OLLAMA_VISION") != "1":
+            tools = [t for t in tools if t["name"] not in ("screenshot", "mouse")]
+    return tools
+
+
 def active_tools(provider):
-    if provider == "ollama" and cfg("OLLAMA_VISION") != "1":
-        return [t for t in TOOLS if t["name"] not in ("screenshot", "mouse")]
-    return TOOLS
+    return client_tools(provider)
 
 
 def clean_reply(text):
@@ -711,7 +1148,7 @@ ESCALATE_TOOL = {
     "input_schema": {"type": "object", "properties": {
         "grund": {"type": "string", "description": "Kurz, warum die Aufgabe zu schwierig ist"}}},
 }
-CLAUDE_TOOLS = TOOLS + [ESCALATE_TOOL]
+CLAUDE_TOOLS = TOOLS + [CONSOLE_TOOL, ESCALATE_TOOL]       # alle denkbaren (für Prüfungen)
 
 # Begriffe, bei denen Nova direkt das starke Modell nimmt
 STRONG_KEYWORDS = [          # (Suchmuster, Name fürs Log)
@@ -719,7 +1156,16 @@ STRONG_KEYWORDS = [          # (Suchmuster, Name fürs Log)
     (r"programmier", "programmieren"), (r"\bdebug", "debuggen"), (r"\bcode\b", "Code"), (r"\bskript", "Skript"),
     (r"\berklär\w*\b.{0,40}\bausführlich|\bausführlich\w*\b.{0,40}\berklär", "ausführlich erklären"),
     (r"\bplan(e|en|ung|st|t)?\b", "planen"), (r"\btabelle", "Tabelle"),
+    # Websuche mit Recherche-Charakter (einfache Fakten wie Wetter bleiben bei Haiku, siehe FAST_FACTS)
+    (r"\bsuch\w*\b.{0,40}\b(im internet|online|im netz|im web)\b|\bgoogle\w*\b|was gibt'?s neues|"
+     r"\bneuigkeiten\b|\bnachrichten\b|\bnews\b|aktuelle?n? (stand|infos|lage)|\bschau\w* mal nach\b", "Websuche"),
+    # tiefe / emotionale Gespräche
+    (r"\btraurig|\beinsam|deprimiert|depression|\bangst\b|panik|verzweifel|liebeskummer|trennung|schluss gemacht|"
+     r"gestorben|\btrauer|überfordert|burn-?out|sinn des lebens|philosoph|lass uns (mal )?(drüber )?(reden|diskutieren)|"
+     r"diskutier|was hältst du (eigentlich )?(davon|von)", "tiefes Gespräch"),
 ]
+# Kurze Fakten aus dem Netz reichen mit Haiku
+FAST_FACTS = r"\bwetter|wie spät ist es in|uhrzeit in|\bwas kostet|umrechn|wechselkurs|öffnungszeit|wie hoch ist|wie alt ist"
 OVERRIDE_STRONG = (r"denk\w*\s+(mal\s+)?(gründlich|genau|ausführlich|richtig)\s+nach"
                    r"|(nutz|nimm|verwende|benutz)\w*\s+(das\s+|dein\s+)?stark\w*\s+modell|\bstarkes\s+modell"
                    r"|\b(nimm|nutz|mit)\w*\s+sonnet\b")
@@ -756,7 +1202,13 @@ def route_request(text, conv=None):
         return role, "vorher angesagt"
     for pattern, name in STRONG_KEYWORDS:
         if re.search(pattern, low):
+            if name == "Websuche" and re.search(FAST_FACTS, low):
+                continue
             return "strong", f"Stichwort „{name}“"
+    if conv is not None:                 # lange Diskussion: die letzten Beiträge des Nutzers sind ausführlich
+        recent = [m["content"] for m in conv.msgs if m["role"] == "user"][-3:]
+        if len(recent) == 3 and sum(len(str(t).split()) for t in recent) / 3 > 30:
+            return "strong", "lange Diskussion"
     return "fast", "Standard"
 
 
@@ -823,8 +1275,9 @@ def _load_month():
 
 def _add_usage(by_model, r):
     m = by_model.setdefault(r["model"], {"requests": 0, "input": 0, "output": 0, "cache_read": 0,
-                                         "cache_write": 0, "usd": 0.0})
+                                         "cache_write": 0, "searches": 0, "usd": 0.0})
     m["requests"] += 1
+    m["searches"] = m.get("searches", 0) + int(r.get("searches", 0))
     for k in ("input", "output", "cache_read", "cache_write"):
         m[k] += int(r.get(k, 0))
     m["usd"] += float(r.get("usd", 0))
@@ -836,8 +1289,15 @@ def record_usage(model, usage, role, purpose="antwort"):
          "cache_read": getattr(usage, "cache_read_input_tokens", 0) or 0,
          "cache_write": getattr(usage, "cache_creation_input_tokens", 0) or 0}
     usd = usage_cost(model, u, role)
+    stu = getattr(usage, "server_tool_use", None)
+    searches = int(getattr(stu, "web_search_requests", 0) or 0) if stu else 0
+    if searches:
+        try:
+            usd += searches * float(cfg("CLAUDE_PRICE_SEARCH").replace(",", "."))
+        except ValueError:
+            usd += searches * 0.01
     rec = {"ts": round(time.time()), "month": _month_key(), "model": model, "role": role, "purpose": purpose,
-           **u, "usd": round(usd, 6)}
+           **u, "searches": searches, "usd": round(usd, 6)}
     by_model = _load_month()
     _add_usage(by_model, rec)
     try:
@@ -891,7 +1351,8 @@ def usage_report():
     for model, m in sorted(mu["by_model"].items(), key=lambda kv: -kv[1]["usd"]):
         name = model_label(model).split(" ", 1)[-1]
         tokens = m["input"] + m["output"] + m["cache_read"] + m["cache_write"]
-        parts.append(f"{name} {m['requests']} Aufrufe mit {fmt_tokens(tokens)} Tokens für {fmt_usd(m['usd'])} Dollar")
+        extra = f" und {m['searches']} Websuchen" if m.get("searches") else ""
+        parts.append(f"{name} {m['requests']} Aufrufe mit {fmt_tokens(tokens)} Tokens{extra} für {fmt_usd(m['usd'])} Dollar")
     text = f"Diesen Monat hast du mit Claude {fmt_usd(mu['usd'])} Dollar verbraucht. " + ", ".join(parts) + "."
     lim = limit_state()
     if lim["limit"]:
@@ -930,10 +1391,32 @@ def claude_history_limit():
         return 10
 
 
-def claude_request_parts():
-    """Systemprompt und Werkzeuge mit Cache-Markierungen (bleiben in jeder Anfrage byte-gleich)."""
+def claude_search_tool(role):
+    """Offizielles Web-Search-Tool der Claude-API (läuft bei Anthropic) – oder None für das eigene Tool."""
+    if cfg("CLAUDE_SEARCH") != "server" or _CLAUDE_COMPAT.get("own_search"):
+        return None
+    try:
+        max_uses = max(1, min(10, int(cfg("WEB_SEARCH_MAX_USES"))))
+    except ValueError:
+        max_uses = 3
+    tool = {"type": cfg("CLAUDE_SEARCH_TOOL_STRONG" if role == "strong" else "CLAUDE_SEARCH_TOOL_FAST"),
+            "name": "web_search", "max_uses": max_uses}
+    loc = {"type": "approximate", "country": (cfg("SEARCH_COUNTRY") or "DE").upper()[:2],
+           "timezone": cfg("SEARCH_TIMEZONE") or "Europe/Berlin"}
+    if cfg("SEARCH_CITY"):
+        loc["city"] = cfg("SEARCH_CITY")
+    tool["user_location"] = loc
+    return tool
+
+
+def claude_request_parts(role="fast"):
+    """Systemprompt und Werkzeuge mit Cache-Markierungen (bleiben innerhalb einer Anfrage byte-gleich)."""
     static, dynamic = system_prompt_parts("claude")
-    tools = [dict(t) for t in CLAUDE_TOOLS]
+    server_search = claude_search_tool(role)
+    tools = [dict(t) for t in client_tools("claude") if not (server_search and t["name"] == "web_search")]
+    if server_search:
+        tools.insert(0, server_search)
+    tools.append(dict(ESCALATE_TOOL))
     tools[-1]["cache_control"] = {"type": "ephemeral"}
     system = [{"type": "text", "text": static, "cache_control": {"type": "ephemeral"}},
               {"type": "text", "text": dynamic}]
@@ -950,6 +1433,8 @@ class Escalate(Exception):
 def tool_call_problem(name, inp):
     """Fehlerhafter Werkzeugaufruf (unbekannt / Pflichtangaben fehlen)? -> Beschreibung, sonst None."""
     tool = next((t for t in CLAUDE_TOOLS if t["name"] == name), None)
+    if name == "run_command" and cfg("ALLOW_CONSOLE") != "1":
+        tool = None
     if not tool:
         return f"unbekanntes Werkzeug {name}"
     if not isinstance(inp, dict):
@@ -978,30 +1463,62 @@ def is_optional_feature_rejected(e):
         w in low for w in ("fallback", "beta", "cache_control", "extra inputs", "unexpected"))
 
 
+def is_search_rejected(e):
+    """400, weil das Web-Search-Tool für dieses Modell/Konto nicht geht -> eigenes Such-Tool nehmen."""
+    try:
+        import anthropic
+    except ImportError:
+        return False
+    low = str(e).lower()
+    return isinstance(e, anthropic.BadRequestError) and "web_search" in low and "credit" not in low
+
+
+async def _stream_once(create_stream, kw):
+    """Streamt eine Antwort: Text geht sofort satzweise an die Sprachausgabe, bei Websuchen kommt ein Füller."""
+    ctx = TURN.get() or {}
+    speaker = ctx.get("speaker")
+    async with create_stream(**kw) as stream:
+        async for ev in stream:
+            if ev.type == "text" and speaker:
+                speaker.feed(ev.text)
+            elif ev.type == "content_block_start":
+                block = getattr(ev, "content_block", None)
+                if getattr(block, "type", "") == "server_tool_use" and speaker and not speaker.said_anything:
+                    speaker.say(speech.filler("web"))
+                    await ctx["send"]({"type": "tool", "text": "suche im Web"})
+        return await stream.get_final_message()
+
+
 async def claude_call(client, role, model, system, tools, messages, send):
-    """Ein Aufruf an die Claude-API (mit Wiederholung bei Überlastung). Zählt die Kosten mit."""
+    """Ein Aufruf an die Claude-API (gestreamt, mit Wiederholung bei Überlastung). Zählt die Kosten mit."""
     kw = dict(model=model, system=system, tools=tools, messages=messages,
               max_tokens=int(cfg("CLAUDE_MAX_TOKENS_STRONG" if role == "strong" else "CLAUDE_MAX_TOKENS_FAST") or 1024),
               output_config={"effort": cfg("CLAUDE_EFFORT_STRONG" if role == "strong" else "CLAUDE_EFFORT_FAST")},
               cache_control={"type": "ephemeral"})      # Verlauf im Werkzeug-Ablauf mitcachen
-    for attempt in range(3):
+    for attempt in range(4):
         try:
             if _CLAUDE_COMPAT["on"]:
                 kw.pop("cache_control", None)
             if role == "strong" and "sonnet-5-5" in model and not _CLAUDE_COMPAT["on"]:
                 # Lehnt Sonnet 5.5 aus Sicherheitsgründen ab, übernimmt serverseitig ein passendes Modell
-                resp = await client.beta.messages.create(betas=["server-side-fallback-2026-07-01"],
-                                                         fallbacks="default", **kw)
+                resp = await _stream_once(client.beta.messages.stream,
+                                          dict(kw, betas=["server-side-fallback-2026-07-01"], fallbacks="default"))
             else:
-                resp = await client.messages.create(**kw)
+                resp = await _stream_once(client.messages.stream, kw)
             break
         except Exception as e:
+            if is_search_rejected(e) and not _CLAUDE_COMPAT.get("own_search"):
+                print("Claude: Web-Search-Tool abgelehnt, nutze eigene Suche:", repr(e)[:300])
+                _CLAUDE_COMPAT["own_search"] = True
+                own = next(t for t in TOOLS if t["name"] == "web_search")
+                kw["tools"] = [own if t.get("name") == "web_search" else t for t in kw["tools"]]
+                continue
             if is_optional_feature_rejected(e) and not _CLAUDE_COMPAT["on"]:
                 # Fallback/Verlaufs-Cache nicht akzeptiert -> ab jetzt ohne diese Extras weitermachen
                 print("Claude: Zusatzoptionen abgelehnt, nutze einfachen Modus:", repr(e)[:300])
                 _CLAUDE_COMPAT["on"] = True
                 continue
-            if attempt == 2 or not is_overloaded(e):
+            if attempt >= 2 or not is_overloaded(e):
                 raise
             await send({"type": "status", "text": "server überlastet – versuche erneut"})
             await asyncio.sleep(2 * (attempt + 1))
@@ -1013,28 +1530,50 @@ async def claude_call(client, role, model, system, tools, messages, send):
     return resp
 
 
+def collect_sources(resp):
+    """Quellen aus Websuche-Ergebnissen und Zitaten der Antwort (für die Anzeige im Fenster)."""
+    ctx = TURN.get()
+    if ctx is None:
+        return
+    for b in resp.content:
+        if b.type == "web_search_tool_result" and isinstance(getattr(b, "content", None), list):
+            for r in b.content:
+                if getattr(r, "url", None):
+                    ctx["sources"].append({"title": getattr(r, "title", "") or r.url, "url": r.url})
+        for c in (getattr(b, "citations", None) or []) if b.type == "text" else []:
+            if getattr(c, "url", None):
+                ctx["sources"].append({"title": getattr(c, "title", "") or c.url, "url": c.url, "cited": True})
+
+
 async def claude_turn(client, role, text, history, send, ask, note=None):
     """Eine Anfrage mit einem Modell, inkl. Werkzeug-Schleife. Wirft Escalate, wenn Haiku nicht weiterkommt."""
     model = claude_role_model(role)
-    system, tools = claude_request_parts()          # pro Anfrage einmal – innerhalb bleibt alles gleich
+    system, tools = claude_request_parts(role)      # pro Anfrage einmal – innerhalb bleibt alles gleich
     user_text = text if not note else f"{text}\n\n[Hinweis von Nova: {note}]"
     msgs = list(history) + [{"role": "user", "content": user_text}]
     await send({"type": "model", "label": model_label(model), "model": model})
+    ctx = TURN.get() or {}
     done, fails = [], 0
     for _ in range(MAX_STEPS):
         resp = await claude_call(client, role, model, system, tools, msgs, send)
-        # Antwort unverändert zurückgeben (inkl. Denk-Blöcken) – nötig für Werkzeug-Schleifen
+        # Antwort unverändert zurückgeben (inkl. Denk-Blöcken und Suchergebnissen) – nötig für Werkzeug-Schleifen
         msgs.append({"role": "assistant", "content": [b.to_dict() for b in resp.content]})
+        collect_sources(resp)
         texts = [b.text for b in resp.content if b.type == "text" and b.text.strip()]
         uses = [b for b in resp.content if b.type == "tool_use"]
         if resp.stop_reason == "refusal":
             return "Dabei kann ich dir leider nicht helfen."
+        if resp.stop_reason == "pause_turn":         # Websuche läuft bei Anthropic noch weiter -> fortsetzen
+            continue
         if not uses:
             if not texts and resp.stop_reason == "max_tokens":
                 if role == "fast":
                     raise Escalate("Antwort zu lang für das schnelle Modell", done)
                 return "Die Antwort wurde zu lang, frag mich bitte etwas genauer."
-            return " ".join(texts).strip() or "Erledigt."
+            ctx["reply_spoken"] = bool(texts)        # wurde schon beim Streamen vorgelesen
+            return "".join(b.text for b in resp.content if b.type == "text").strip() or "Erledigt."
+        if texts:                                    # Zwischentext vor Werkzeugen ("Moment, ich schau nach")
+            await send({"type": "reply", "text": " ".join(texts).strip(), "partial": True})
         results = []
         for u in uses:
             if u.name == ESCALATE_TOOL["name"]:
@@ -1089,7 +1628,12 @@ async def run_claude(text, conv, send, ask):
         note = ("Ein schnelleres Modell ist an dieser Anfrage gescheitert. "
                 + (f"Bereits erledigt: {'; '.join(esc.done)}. Wiederhole erledigte Schritte nicht. " if esc.done else ""))
         reply = await claude_turn(client, "strong", text, history, send, ask, note=note.strip())
-    return reply + limit_notice()
+    notice = limit_notice()
+    if notice:
+        ctx = TURN.get() or {}
+        if ctx.get("reply_spoken") and ctx.get("speaker"):
+            ctx["speaker"].say(notice)            # Antwort ist schon gesprochen -> Hinweis hinterher
+    return reply + notice
 
 
 def limit_notice():
@@ -1406,11 +1950,18 @@ def transcribe(pcm16: bytes) -> str:
 # Ablauf pro Nachricht
 # --------------------------------------------------------------------------
 async def run_tool(name, inp, send, ask):
+    inp = inp if isinstance(inp, dict) else {}
     await send({"type": "tool", "text": describe(name, inp)})
+    ctx = TURN.get() or {}
+    speaker = ctx.get("speaker")
+    if name in SLOW_TOOLS and speaker and not speaker.said_anything:
+        speaker.say(speech.filler(SLOW_TOOLS[name]))      # keine peinliche Stille bei längeren Aufgaben
     try:
-        return await exec_tool(name, inp, ask)
+        out = await exec_tool(name, inp, ask)
     except Exception as e:
-        return f"Fehler: {type(e).__name__}: {e}"
+        out = f"Fehler: {type(e).__name__}: {e}"
+    log_action(name, inp, out)
+    return out
 
 
 def friendly_error(e):
@@ -1433,13 +1984,17 @@ def friendly_error(e):
     return s
 
 
-async def handle(text, conv, send, ask):
+async def handle(text, conv, send, ask, speaker=None):
     provider = cfg("PROVIDER") or "ollama"
     history = conv.for_provider(provider)
+    speaker = speaker or Speaker(send)
+    ctx = {"speaker": speaker, "send": send, "sources": [], "reply_spoken": False}
+    TURN.set(ctx)                                 # gilt nur für diese Anfrage (eigener Task)
     if is_usage_question(text):                 # "Wie viel hab ich diesen Monat verbraucht?" – ohne KI
         reply = usage_report()
         await send({"type": "reply", "text": reply})
-        await speak(reply, send)
+        speaker.say(reply)
+        await speaker.finish()
         return
     snap = len(history)
     await send({"type": "status", "text": "denkt nach"})
@@ -1460,8 +2015,15 @@ async def handle(text, conv, send, ask):
         if provider != "claude":
             trim_history(history, lambda m: m["role"] == "user" and isinstance(m["content"], str)
                          and not m["content"].startswith("["))
-    await send({"type": "reply", "text": reply})
-    await speak(reply, send)
+    sources, seen = [], set()
+    for src in sorted(ctx["sources"], key=lambda x: not x.get("cited")):
+        if src["url"] not in seen:
+            seen.add(src["url"])
+            sources.append({"title": src["title"][:120], "url": src["url"]})
+    await send({"type": "reply", "text": reply, "sources": sources[:8]})
+    if not ctx["reply_spoken"]:
+        speaker.say(reply)
+    await speaker.finish()
 
 
 # --------------------------------------------------------------------------
@@ -1473,6 +2035,8 @@ from contextlib import asynccontextmanager
 @asynccontextmanager
 async def lifespan(_app):
     tasks = [asyncio.create_task(shutdown_watcher())]
+    if not SELFTEST:
+        tasks.append(asyncio.create_task(reminder_loop()))
     yield
     for t in tasks:
         t.cancel()
@@ -1481,6 +2045,7 @@ async def lifespan(_app):
 app = FastAPI(lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 CLIENTS = set()
+CLIENT_SENDS = {}            # Fenster -> send(), z. B. für Erinnerungen
 LIFE = {"seen_client": False, "last_client": time.time(), "window_opened": 0.0, "port": PORT}
 
 
@@ -1524,7 +2089,8 @@ def public_config():
         "TTS_VOICE": cfg("TTS_VOICE"), "CONFIRM_COMMANDS": cfg("CONFIRM_COMMANDS") == "1",
         "MIC_DEVICE": cfg("MIC_DEVICE"), "CAM_DEVICE": cfg("CAM_DEVICE"),
         "STT_ENGINE": cfg("STT_ENGINE"), "STT_MODEL": cfg("STT_MODEL"), "WINDOW_MODE": cfg("WINDOW_MODE"),
-        "appWindow": bool(WINDOW["win"]),
+        "appWindow": bool(WINDOW["win"]), "hasSearchKey": bool(os.getenv("SEARCH_API_KEY")),
+        "personalityPath": str(personality_path()),
         "hasGeminiKey": bool(os.getenv("GEMINI_API_KEY")), "hasClaudeKey": bool(os.getenv("ANTHROPIC_API_KEY")),
         "ollamaInstalled": bool(ollama_installed()), "version": _bundled_text("version.txt", "dev"),
     }
@@ -1535,6 +2101,34 @@ async def ping():
     """Für einen zweiten Start: Läuft hier Nova, und ist schon ein Fenster offen?"""
     return JSONResponse({"nova": True, "clients": len(CLIENTS), "mode": "app" if WINDOW["win"] else "edge",
                          "opening": time.time() - LIFE["window_opened"] < 30})
+
+
+@app.get("/memory")
+async def memory_list():
+    return JSONResponse({"enabled": cfg("MEMORY_ENABLED") == "1", "items": load_memory()})
+
+
+@app.post("/memory/forget")
+async def memory_forget(req: Request):
+    fact = (await req.json()).get("fact", "")
+    items = [m for m in load_memory() if m["fact"] != fact]
+    save_memory(items)
+    return JSONResponse({"items": items})
+
+
+@app.post("/personality/open")
+async def personality_open():
+    load_personality()                       # legt die Datei an, falls sie fehlt
+    try:
+        t_open(str(personality_path()))
+        return JSONResponse({"ok": True, "path": str(personality_path())})
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+
+@app.get("/reminders")
+async def reminder_list():
+    return JSONResponse(sorted(reminders(), key=lambda r: r["due"]))
 
 
 @app.get("/usage")
@@ -1555,8 +2149,17 @@ async def settings(req: Request):
     allowed = {"PROVIDER", "OLLAMA_MODEL", "GEMINI_MODEL", "CLAUDE_MODEL", "TTS_VOICE", "ASSISTANT_NAME",
                "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "STT_ENGINE", "STT_MODEL", "WINDOW_MODE"} | set(CLAUDE_SETTING_KEYS)
     values = {k: str(v).strip() for k, v in data.items() if k in allowed and str(v).strip()}
-    if "CLAUDE_LIMIT_USD" in data:                   # leer = kein Limit
-        values["CLAUDE_LIMIT_USD"] = str(data["CLAUDE_LIMIT_USD"] or "").strip()
+    for k in CLEARABLE_KEYS:                         # leer = kein Limit / Standard
+        if k in data:
+            values[k] = str(data[k] or "").strip()
+    for k in ("ALLOW_CONSOLE", "MEMORY_ENABLED", "BARGE_IN"):
+        if k in data:
+            values[k] = "1" if data[k] in (True, "1", 1, "true") else "0"
+    if "SEARCH_API_KEY" in data and str(data["SEARCH_API_KEY"]).strip():
+        values["SEARCH_API_KEY"] = str(data["SEARCH_API_KEY"]).strip()
+    if values.get("SEARCH_PROVIDER", "auto") not in ("auto", "brave", "tavily", "duckduckgo") or \
+            values.get("CLAUDE_SEARCH", "server") not in ("server", "own"):
+        return JSONResponse({"error": "ungültige Sucheinstellung"}, status_code=400)
     if values.get("CLAUDE_ROUTING", "auto") not in ("auto", "fast", "strong"):
         return JSONResponse({"error": "ungültiges Routing"}, status_code=400)
     for k in ("MIC_DEVICE", "CAM_DEVICE"):          # leer = Windows-Standardgerät
@@ -1635,20 +2238,24 @@ async def ws_endpoint(ws: WebSocket):
     async def send(obj):
         async with lock:
             await ws.send_json(obj)
+    CLIENT_SENDS[id(ws)] = send
+    current = {"job": None, "speaker": None}
 
-    async def ask(title, detail):
+    async def ask(title, detail, say=None):
+        """Rückfrage: Nova spricht die Frage, der Nutzer antwortet per Sprache ('ja'/'nein') oder Klick."""
         cid = uuid.uuid4().hex
         fut = asyncio.get_running_loop().create_future()
         pending[cid] = fut
-        await send({"type": "confirm", "id": cid, "title": title, "detail": detail})
+        sp = current.get("speaker")
+        if say and sp:
+            sp.say(say)
+        await send({"type": "confirm", "id": cid, "title": say or title, "detail": detail, "voice": bool(say)})
         try:
             return await asyncio.wait_for(fut, 120)
         except asyncio.TimeoutError:
             return False
         finally:
             pending.pop(cid, None)
-
-    current = {"job": None}
 
     async def worker():
         while True:
@@ -1657,24 +2264,36 @@ async def ws_endpoint(ws: WebSocket):
                 conv.msgs.clear()
                 conv.summary, conv.next_role = "", None
                 continue
-            job = asyncio.create_task(handle(item, conv, send, ask))
+            speaker = Speaker(send)
+            current["speaker"] = speaker
+            job = asyncio.create_task(handle(item, conv, send, ask, speaker))
             current["job"] = job
             try:
                 await job
             except asyncio.CancelledError:
                 if not job.cancelled():            # der Worker selbst wurde beendet (Fenster zu)
                     raise
+                speaker.cancel()
                 await send({"type": "stopped"})
             except Exception as e:
                 print("Fehler:", repr(e))
                 msg = friendly_error(e)
                 await send({"type": "error", "text": msg})
-                if claude_error_message(e):            # verständliche Claude-Fehler auch ansagen
-                    await speak(msg, send)
+                speaker.cancel()
+                # verständlich ansagen statt abstürzen; technische Details stehen nur im Fenster
+                spoken = msg if (claude_error_message(e) or not re.match(r"^\w+(Error|Exception)\b", msg)) else \
+                    "Hoppla, da ist was schiefgegangen. Die Details stehen im Fenster."
+                await speak(spoken, send)
             finally:
                 current["job"] = None
 
     def stop_current():
+        """Not-Aus ("Nova, stopp"): Sprechen, Rückfragen und laufende Aktion sofort abbrechen."""
+        if current.get("speaker"):
+            current["speaker"].cancel()
+        if time.time() - LAST_POWER["ts"] < 12:   # gerade Herunterfahren/Neustart angestoßen -> abbrechen
+            LAST_POWER["ts"] = 0
+            asyncio.get_running_loop().run_in_executor(None, pc.power, "cancel")
         for fut in pending.values():               # offene Rückfragen als "Nein" beantworten
             if not fut.done():
                 fut.set_result(False)
@@ -1706,6 +2325,7 @@ async def ws_endpoint(ws: WebSocket):
         pass
     finally:
         CLIENTS.discard(ws)
+        CLIENT_SENDS.pop(id(ws), None)
         LIFE["last_client"] = time.time()
         if current["job"]:
             current["job"].cancel()
@@ -1960,15 +2580,16 @@ def selftest():
     """Wird vom GitHub-Build aufgerufen (Nova.exe --selftest): prüft, ob alles in der exe steckt."""
     results, ok = [], True
 
-    def check(name, fn):
+    def check(name, fn, required=True):
         nonlocal ok
         t0 = time.time()
         try:
             info = fn()
             results.append(f"OK    {name} ({time.time() - t0:.1f}s) {info or ''}")
         except Exception as e:
-            ok = False
-            results.append(f"FEHLER {name}: {type(e).__name__}: {e}")
+            if required:
+                ok = False
+            results.append(f"{'FEHLER' if required else 'HINWEIS'} {name}: {type(e).__name__}: {e}")
 
     def static_files():
         for f in ("index.html", "three.module.min.js"):
@@ -2031,10 +2652,84 @@ def selftest():
             raise RuntimeError(f"falsch erkannt: {text!r}")
         return f"erkannt: {text!r}"
 
+    def bundled_libs():
+        import send2trash  # noqa: F401
+        if IS_WIN:
+            import comtypes  # noqa: F401
+            import pycaw.pycaw  # noqa: F401
+        return "send2trash, pycaw"
+
+    def files():
+        import tempfile
+        d = Path(tempfile.mkdtemp(prefix="nova_selftest_"))
+        steps = [pc.create(str(d / "notiz.txt"), content="Hallo Nova"),
+                 pc.rename(str(d / "notiz.txt"), "notiz2.txt"),
+                 pc.create(str(d / "Ordner"), kind="folder"),
+                 pc.copy(str(d / "notiz2.txt"), str(d / "Ordner")),
+                 pc.move(str(d / "notiz2.txt"), str(d / "Ordner" / "verschoben.txt"))]
+        found = pc.find_files("verschoben", where=str(d))
+        text = pc.read_file(str(d / "Ordner" / "notiz2.txt"))
+        trash = pc.delete(str(d / "Ordner" / "verschoben.txt"))
+        bad = [x for x in steps + [trash] if x.startswith("Fehler")]
+        if bad or "verschoben.txt" not in found or "Hallo Nova" not in text or (d / "Ordner" / "verschoben.txt").exists():
+            raise RuntimeError(f"{bad} | {found} | {text} | {trash}")
+        sysdir = os.environ.get("SystemRoot", "/usr") + os.sep + "nova_test.txt"
+        if not pc.create(sysdir).startswith("Fehler") or not pc.delete(os.environ.get("SystemRoot", "/usr")).startswith("Fehler"):
+            raise RuntimeError("Systemordner nicht geschützt!")
+        shutil.rmtree(d, ignore_errors=True)
+        return "anlegen/umbenennen/kopieren/verschieben/suchen/lesen/Papierkorb ok, Systemordner gesperrt"
+
+    def pc_info():
+        apps = pc.list_apps()
+        return f"{t_system_info().count(chr(10)) + 1} Zeilen Systeminfo, {apps.count(chr(10))} Programme; {pc.gpu_info()}"
+
+    def audio():
+        r = pc.volume("get")
+        if r.startswith("Fehler") or "nicht auslesen" in r:
+            raise RuntimeError(r)
+        return r
+
+    def reminders_check():
+        before = len(reminders())
+        r = t_set_reminder("Selbsttest", minutes=30)
+        listed = t_list_reminders()
+        t_cancel_reminder("Selbsttest")
+        if "Selbsttest" not in listed or len(reminders()) != before:
+            raise RuntimeError(f"{r} | {listed}")
+        return r
+
+    def speech_check():
+        out = speech.clean_for_speech("Morgen **8 °C** und 20 km/h, siehe https://x.de 😀")
+        if out != "Morgen 8 Grad und 20 Kilometer pro Stunde, siehe":
+            raise RuntimeError(out)
+        if "Nova" not in load_personality() and cfg("ASSISTANT_NAME") not in load_personality():
+            raise RuntimeError("Persönlichkeit fehlt")
+        return out
+
+    def fetch_check():
+        title, text, err = web_tools.fetch("https://example.com")
+        if err or "Example Domain" not in (title + text):
+            raise RuntimeError(err or text[:100])
+        return title
+
+    def search_check():
+        res, src, err = web_tools.search("Wetter Berlin morgen", "duckduckgo")
+        if err or not res:
+            raise RuntimeError(err or "keine Treffer")
+        return f"{len(res)} Treffer, z. B. {res[0]['url'][:60]}"
+
     check("Statische Dateien", static_files)
     check("Web-Server", server)
     check("Programmfenster-Bibliotheken", window_libs)
     check("Spracherkennung Whisper", whisper)
+    check("Zusatzbibliotheken (Papierkorb, Lautstärke)", bundled_libs)
+    check("Dateien & Sicherheit", files)
+    check("Erinnerungen", reminders_check)
+    check("Sprachausgabe-Text & Persönlichkeit", speech_check)
+    check("Webseite lesen (web_fetch)", fetch_check)
+    check("Websuche DuckDuckGo", search_check, required=False)
+    check("Systeminfo & Programme", pc_info, required=False)
+    check("Lautstärke auslesen", audio, required=False)
     report = f"Nova-Selbsttest {VERSION}\n" + "\n".join(results) + f"\nERGEBNIS: {'OK' if ok else 'FEHLER'}\n"
     print(report)
     (DATA_DIR / "selftest.txt").write_text(report, encoding="utf-8")

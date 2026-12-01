@@ -19,6 +19,18 @@
   .msg.bot{background:#3aa8ff1f;border:1px solid #3aa8ff33}
   .msg.tool{font-size:12px;opacity:.55;padding:2px 12px;font-family:Consolas,monospace}
   .msg.error{background:#ff3d5a26;border:1px solid #ff3d5a55}
+  .msg.reminder{background:#ff9a3d26;border:1px solid #ff9a3d66}
+  .msg .src{display:block;margin-top:6px;font-size:11px;opacity:.75;line-height:1.5}
+  .msg .src a{color:var(--accent);text-decoration:none;margin-right:10px;white-space:nowrap;display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
+  #details{position:fixed;right:16px;top:60px;width:min(460px,40vw);max-height:calc(100vh - 180px);display:none;flex-direction:column;background:#0d1324ee;border:1px solid #ffffff22;border-radius:14px;padding:14px 16px;z-index:6;backdrop-filter:blur(8px)}
+  #details h4{margin:0 0 8px;font-size:15px}
+  #dText{white-space:pre-wrap;font-size:13px;line-height:1.5;overflow-y:auto;flex:1}
+  #dLinks{font-size:12px;margin-top:8px;line-height:1.6;overflow-wrap:anywhere}
+  #dLinks a{color:var(--accent)}
+  #details .btns{display:flex;gap:8px;margin-top:10px}
+  #details button,.small{background:#ffffff14;color:inherit;border:1px solid #ffffff22;border-radius:8px;padding:5px 10px;cursor:pointer;font-size:12px}
+  .mem{display:flex;justify-content:space-between;gap:8px;padding:2px 0}
+  .mem button{background:none;border:none;color:#ff6b80;cursor:pointer}
   #bar{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);display:flex;gap:8px;align-items:center;background:#0b1020cc;border:1px solid #ffffff14;padding:8px;border-radius:999px;backdrop-filter:blur(10px)}
   #bar button{background:#ffffff0d;border:1px solid #ffffff1a;color:inherit;border-radius:999px;padding:9px 14px;font-size:14px;cursor:pointer;transition:.2s}
   #bar button:hover{background:#ffffff22}
@@ -77,10 +89,13 @@
   <button id="resetBtn" title="Neues Gespräch">↺</button>
   <button id="setBtn" title="Einstellungen">⚙</button>
 </div>
+<div id="details"><h4 id="dTitle"></h4><div id="dText"></div><div id="dLinks"></div>
+  <div class="btns"><button id="dCopy">In die Zwischenablage</button><button id="dClose">Schließen</button></div></div>
 <div id="confirm"><div class="box">
   <h3 id="cTitle" style="margin-top:0">Befehl ausführen?</h3>
   <pre id="cDetail"></pre>
-  <div style="margin-top:14px"><button id="yes">Ausführen (Enter)</button><button id="no">Abbrechen (Esc)</button></div>
+  <div style="margin-top:14px"><button id="yes">Ja (Enter)</button><button id="no">Nein (Esc)</button>
+  <span style="font-size:12px;opacity:.6">…oder sag einfach „Ja“ oder „Nein“</span></div>
 </div></div>
 
 <div id="settings"><div class="box">
@@ -152,7 +167,28 @@
     trotzdem das Windows-Standardmikrofon: <a href="#" id="soundSettings">Windows-Soundeinstellungen ↗</a>)</div>
   <span class="field">Kamera (für die Handsteuerung)</span>
   <select id="sCam"></select>
-  <div class="row"><input type="checkbox" id="sConfirm"> Vor PowerShell-Befehlen nachfragen (empfohlen)</div>
+  <span class="field">Websuche</span>
+  <div class="row" style="gap:8px;margin-top:0">
+    <div style="flex:1"><span class="field">Such-Anbieter (für Gemini/Ollama)</span><select id="sSearchProv">
+      <option value="auto">Automatisch (Key → Brave/Tavily, sonst DuckDuckGo)</option><option value="brave">Brave Search (Key)</option>
+      <option value="tavily">Tavily (Key)</option><option value="duckduckgo">DuckDuckGo (ohne Key)</option></select></div>
+    <div style="flex:1"><span class="field">Such-API-Key (optional)</span><input type="password" id="sSearchKey"></div>
+  </div>
+  <div class="row" style="gap:8px">
+    <div style="flex:1"><span class="field">Suche bei Claude</span><select id="sClaudeSearch">
+      <option value="server">Offizielles Claude-Suchtool</option><option value="own">Eigene Suche (wie oben)</option></select></div>
+    <div style="flex:1"><span class="field">Max. Suchen pro Frage</span><input type="text" id="sMaxSearch" inputmode="numeric"></div>
+    <div style="flex:1"><span class="field">Dein Ort (fürs Wetter)</span><input type="text" id="sCity" placeholder="z. B. Berlin"></div>
+  </div>
+  <span class="field">PC-Steuerung &amp; Sicherheit</span>
+  <div class="row" style="margin-top:0"><input type="checkbox" id="sConsole"> Freie Konsolen-Befehle erlauben (Nova erklärt sie und fragt immer vorher)</div>
+  <div style="font-size:11px;opacity:.6;margin-top:4px">Herunterfahren, Löschen, Überschreiben usw. fragt Nova immer nach. Gelöscht wird nur in den Papierkorb,
+    Systemordner sind gesperrt, jede Aktion steht in actions.log.</div>
+  <span class="field">Persönlichkeit &amp; Gedächtnis</span>
+  <div class="row" style="margin-top:0;gap:14px"><button class="small" id="editPersona">Persönlichkeit bearbeiten ↗</button>
+    <label><input type="checkbox" id="sMemory"> Gedächtnis an</label></div>
+  <div id="memList" class="usage"></div>
+  <div class="row"><input type="checkbox" id="sBargeIn"> Unterbrechen erlauben (Nova verstummt, wenn du dazwischenredest)</div>
   <span class="field">Updates</span>
   <div class="row" style="margin-top:0"><span id="verText"></span><button id="checkUpd" style="background:#ffffff14;color:inherit;border:1px solid #ffffff22;border-radius:8px;padding:5px 10px;cursor:pointer">Nach Updates suchen</button></div>
   <div id="updInfo"></div>
@@ -188,9 +224,19 @@ function setState(s, label) {
   document.documentElement.style.setProperty('--accent', hex);
   $('status').textContent = label || (s === 'idle' ? `${NAME} · ${cfg.providerLabel || 'bereit'}` : LABELS[s]);
   $('micBtn').classList.toggle('on', s === 'listening');
+  updateMonitor();
 }
-function addMsg(kind, text) {
+function addMsg(kind, text, sources) {
   const d = document.createElement('div'); d.className = 'msg ' + kind; d.textContent = text;
+  if (sources && sources.length) {
+    const s = document.createElement('span'); s.className = 'src'; s.append('Quellen: ');
+    for (const q of sources) {
+      const a = document.createElement('a'); a.href = q.url; a.target = '_blank'; a.rel = 'noopener';
+      let host = q.url; try { host = new URL(q.url).hostname.replace(/^www\./, ''); } catch {}
+      a.textContent = host; a.title = q.title || q.url; s.append(a);
+    }
+    d.append(s);
+  }
   $('log').appendChild(d); $('log').scrollTop = 1e9;
 }
 
@@ -285,31 +331,43 @@ function readLevel() {
   let sum = 0; for (let i = 2; i < 60; i++) sum += fbuf[i];
   return Math.min(1, sum / 58 / 255 * 2.2);
 }
+/* Nova spricht satzweise: der Server schickt jeden Satz einzeln, hier werden sie nacheinander abgespielt. */
+const audioQ = [];
+function queueSpeech(item) { audioQ.push(item); if (!speaking) playNext(); }
 function stopSpeaking() {
-  if (currentAudio) { currentAudio.pause(); currentAudio.onended?.(); }
+  audioQ.length = 0;
+  if (currentAudio) { const a = currentAudio; currentAudio = null; a.pause(); }
   speechSynthesis.cancel();
+  if (speaking) { speaking = false; afterSpeech(); }
 }
-function playAudio(b64) {
+function playNext() {
+  const it = audioQ.shift();
+  if (!it) { speaking = false; currentAudio = null; afterSpeech(); return; }
+  if (!speaking) { speaking = true; if (listening) stopListening(); setState('speaking'); }
+  it.b64 ? playAudioItem(it.b64) : speakItem(it.text);
+}
+function afterSpeech() {
+  if (pendingConfirm && confirmVoice) { setState('thinking', 'wartet auf ja/nein'); startListening(); return; }
+  if (busy) { setState('thinking'); return; }
+  setState('idle'); resumeIfAlways();
+}
+function playAudioItem(b64) {
   ensureAudio();
   const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
   const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }));
   const a = new Audio(url);
   actx.createMediaElementSource(a).connect(outAnalyser);
-  currentAudio = a; speaking = true; setState('speaking'); stopListening();
-  a.onended = () => {
-    if (currentAudio !== a) return;
-    currentAudio = null; speaking = false; URL.revokeObjectURL(url);
-    if (!busy) { setState('idle'); resumeIfAlways(); }
-  };
+  currentAudio = a;
+  a.onended = () => { if (currentAudio !== a) return; currentAudio = null; URL.revokeObjectURL(url); playNext(); };
   a.play().catch(() => a.onended());
 }
-function speakFallback(text) {
+function speakItem(text) {
   const u = new SpeechSynthesisUtterance(text); u.lang = 'de-DE';
   const v = speechSynthesis.getVoices().find(v => v.lang.startsWith('de') && /natural|online/i.test(v.name))
          || speechSynthesis.getVoices().find(v => v.lang.startsWith('de'));
   if (v) u.voice = v;
-  speaking = true; setState('speaking'); stopListening();
-  u.onend = u.onerror = () => { speaking = false; if (!busy) { setState('idle'); resumeIfAlways(); } };
+  currentAudio = null;
+  u.onend = u.onerror = () => { if (speaking) playNext(); };
   speechSynthesis.speak(u);
 }
 
@@ -342,21 +400,43 @@ async function ensureCapture() {
   capNode.connect(mute).connect(actx.destination);
   micSrc?.connect(capNode);
 }
-const newCap = () => ({ t: 0, pre: [], preMs: 0, chunks: [], speech: false, loudMs: 0, silMs: 0, speechMs: 0,
-                        noise: cap?.noise ?? 0.004 });
+// mode 'listen' = normales Zuhören; 'monitor' = Mithören, während Nova arbeitet oder spricht
+// (nur für "Nova, stopp" und zum Unterbrechen)
+const newCap = (mode = 'listen') => ({ mode, t: 0, pre: [], preMs: 0, chunks: [], speech: false, loudMs: 0, silMs: 0,
+                                      speechMs: 0, noise: cap?.noise ?? 0.004 });
+const monitorIds = new Set();
+function updateMonitor() {
+  if (!useWhisper() || !capNode || !micStream) return;
+  const want = !listening && (busy || speaking);
+  if (want && !cap) cap = newCap('monitor');
+  else if (!want && cap && cap.mode === 'monitor') cap = null;
+}
+function bargeIn(c) {
+  // Du redest dazwischen: Nova verstummt, bricht ab und hört dir zu (das Gesagte bleibt erhalten)
+  stopSpeaking();
+  if (busy) wsSend({ type: 'stop' });
+  c.mode = 'listen'; listening = true; cap = c;
+  setState('listening', 'hört zu'); $('interim').textContent = '🎙 …';
+}
 function onFrame(buf) {
-  if (!cap || !listening) return;
+  if (!cap || (cap.mode === 'listen' && !listening)) return;
   const sr = actx.sampleRate, ms = buf.length / sr * 1000;
   let sum = 0; for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
-  const rms = Math.sqrt(sum / buf.length), thr = Math.max(0.012, cap.noise * 3);
+  const rms = Math.sqrt(sum / buf.length);
+  const overVoice = cap.mode === 'monitor' && speaking;          // Novas eigene Stimme kann mitklingen
+  const thr = overVoice ? Math.max(0.045, cap.noise * 4) : Math.max(0.012, cap.noise * 3);
   cap.t += ms;
   if (!cap.speech) {
     cap.pre.push(buf); cap.preMs += ms;
     while (cap.preMs > 450 && cap.pre.length > 1) { cap.preMs -= cap.pre[0].length / sr * 1000; cap.pre.shift(); }
     if (rms <= thr) cap.noise = cap.noise * 0.95 + rms * 0.05;
     cap.loudMs = rms > thr ? cap.loudMs + ms : 0;
-    if (cap.loudMs >= 120) { cap.speech = true; cap.chunks = cap.pre; cap.pre = []; $('interim').textContent = '🎙 …'; }
-    else if (!alwaysOn && cap.t > 9000) { stopListening(); setState('idle'); }   // nichts gesagt
+    if (cap.loudMs >= (overVoice ? 350 : 120)) {
+      cap.speech = true; cap.chunks = cap.pre; cap.pre = [];
+      if (overVoice && cfg.BARGE_IN !== '0') { bargeIn(cap); return; }
+      if (cap.mode === 'listen') $('interim').textContent = '🎙 …';
+    }
+    else if (cap.mode === 'listen' && !alwaysOn && !pendingConfirm && cap.t > 9000) { stopListening(); setState('idle'); }   // nichts gesagt
     return;
   }
   cap.chunks.push(buf); cap.speechMs += ms;
@@ -377,11 +457,16 @@ function finishUtterance() {
   const bytes = new Uint8Array(out.buffer); let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   wsSend({ type: 'audio_in', data: btoa(bin), id: ++sttId });
+  if (c.mode === 'monitor') { monitorIds.add(sttId); cap = newCap('monitor'); return; }   // nur auf "stopp" prüfen
   $('interim').textContent = '…';
-  if (alwaysOn) cap = newCap();                                // im Codewort-Modus weiter zuhören
+  if (alwaysOn && !pendingConfirm) cap = newCap();             // im Codewort-Modus weiter zuhören
   else { cap = null; listening = false; setState('thinking', 'erkenne sprache'); }
 }
 function onTranscript(m) {
+  if (monitorIds.delete(m.id)) {                               // beim Mithören gehört
+    if (m.text && isStopPhrase(m.text)) { stopAll(); addMsg('tool', '⏹ gestoppt'); }
+    return;
+  }
   $('interim').textContent = '';
   if (m.error) { addMsg('error', m.error); if (!busy) setState('idle'); return; }
   if (m.text) { handleFinal(m.text); return; }
@@ -439,8 +524,22 @@ function toggleListening() {
   listening ? stopListening() : startListening();
 }
 function resumeIfAlways() { if (alwaysOn && !busy && !speaking && !listening) setTimeout(() => { if (!listening && !busy && !speaking) startListening(); }, 350); }
+const isStopPhrase = t => /^\W*(hey\W+)?(nova\W+)?(stopp?|halt|hör (sofort |mal )?auf|aufhören|abbrechen|ruhe|sei (mal )?still|schluss|stop it|genug)\W*(nova)?\W*$/i.test(t);
+function parseYesNo(t) {
+  const s = t.toLowerCase().replace(/^\W*(nova\W+)?/, '');
+  if (/^(ja|jo|jep|jap|jawohl|klar|okay|ok|mach( das| es| ruhig)?|ja,? bitte|sicher|genau|los|unbedingt|gerne?|bestätigt|tu es|yes)\b/.test(s)) return true;
+  if (/\b(nein|nö|nee|ne|abbrechen|lieber nicht|nicht|stopp?|auf keinen fall|no)\b/.test(s)) return false;
+  return null;
+}
 function handleFinal(text) {
   text = text.trim(); if (!text) return;
+  if (isStopPhrase(text)) { stopAll(); addMsg('tool', '⏹ gestoppt'); return; }      // Not-Aus
+  if (pendingConfirm) {                                        // Antwort auf "Soll ich wirklich…?"
+    const yes = parseYesNo(text);
+    addMsg('user', text);
+    if (yes === null) { ding(); setTimeout(() => startListening(), 300); return; }
+    answerConfirm(yes); return;
+  }
   if (alwaysOn) {
     const low = text.toLowerCase(), key = NAME.toLowerCase(), idx = low.indexOf(key);
     if (idx < 0) return;                       // Codewort fehlt -> ignorieren
@@ -466,15 +565,17 @@ function connect() {
     switch (m.type) {
       case 'status': if (busy) setState('thinking', m.text); break;
       case 'tool': addMsg('tool', '⚙ ' + m.text); setState('thinking', 'arbeitet'); break;
-      case 'reply': addMsg('bot', m.text); break;
+      case 'reply': addMsg('bot', m.text, m.sources); break;
+      case 'details': showDetails(m); break;
+      case 'reminder': addMsg('reminder', '⏰ ' + m.text); ding(); break;
       case 'model': $('model').textContent = m.label || ''; $('model').style.display = m.label ? 'block' : 'none'; break;
-      case 'audio': playAudio(m.data); break;
-      case 'noaudio': speakFallback(m.text); break;
-      case 'done': busy = false; if (!speaking) { setState('idle'); resumeIfAlways(); } break;
+      case 'audio': queueSpeech({ b64: m.data }); break;
+      case 'noaudio': queueSpeech({ text: m.text }); break;
+      case 'done': busy = false; if (!speaking) afterSpeech(); break;
       case 'confirm': showConfirm(m); break;
       case 'transcript': onTranscript(m); break;
       case 'stt_status': addMsg('tool', '⚙ ' + m.text); if (!busy) setState('thinking', 'lädt spracherkennung'); break;
-      case 'stopped': busy = false; addMsg('tool', 'gestoppt'); if (!speaking) setState('idle'); break;
+      case 'stopped': busy = false; if (!speaking) setState('idle'); break;
       case 'error': busy = false; addMsg('error', m.text); setState('error'); setTimeout(() => { setState('idle'); resumeIfAlways(); }, 2000); break;
     }
   };
@@ -485,9 +586,12 @@ function wsSend(obj) {
   addMsg('error', 'Keine Verbindung zu Nova – einen Moment, ich verbinde neu…'); return false;
 }
 function stopAll() {
-  stopSpeaking();
-  if (busy) wsSend({ type: 'stop' });
+  const wasConfirm = pendingConfirm;
   if (pendingConfirm) { pendingConfirm = null; $('confirm').style.display = 'none'; }
+  stopSpeaking();
+  if (busy || wasConfirm) wsSend({ type: 'stop' });
+  if (listening) stopListening();
+  setState(busy ? 'thinking' : 'idle');
 }
 function sendUser(text) {
   if (!text.trim()) return;
@@ -496,16 +600,36 @@ function sendUser(text) {
   addMsg('user', text); busy = true; setState('thinking');
   ws.send(JSON.stringify({ type: 'user', text }));
 }
-let pendingConfirm = null;
+let pendingConfirm = null, confirmVoice = false;
 function showConfirm(m) {
-  pendingConfirm = m.id; $('cTitle').textContent = m.title; $('cDetail').textContent = m.detail;
-  $('confirm').style.display = 'flex'; ding();
+  pendingConfirm = m.id; confirmVoice = !!m.voice && (useWhisper() || !!SR);
+  $('cTitle').textContent = m.title; $('cDetail').textContent = m.detail;
+  $('confirm').style.display = 'flex';
+  if (!confirmVoice) ding();
+  else if (!speaking) afterSpeech();                          // Frage schon gesprochen -> gleich zuhören
 }
 function answerConfirm(ok) {
   if (!pendingConfirm) return;
   wsSend({ type: 'confirm_reply', id: pendingConfirm, ok });
   pendingConfirm = null; $('confirm').style.display = 'none';
+  if (listening) stopListening();
+  setState(busy ? 'thinking' : 'idle');
 }
+function showDetails(m) {
+  $('dTitle').textContent = m.title || 'Details'; $('dText').textContent = m.text || '';
+  $('dLinks').innerHTML = '';
+  (m.links || []).forEach(u => { const a = document.createElement('a'); a.href = u; a.target = '_blank'; a.textContent = u;
+                                 $('dLinks').append(a, document.createElement('br')); });
+  $('details').style.display = 'flex';
+}
+$('dClose').onclick = () => $('details').style.display = 'none';
+$('dCopy').onclick = async () => {
+  const text = $('dTitle').textContent + '\n\n' + $('dText').textContent + '\n\n' +
+    [...$('dLinks').querySelectorAll('a')].map(a => a.href).join('\n');
+  try { await navigator.clipboard.writeText(text); $('dCopy').textContent = 'Kopiert ✓'; }
+  catch { $('dCopy').textContent = 'Kopieren ging nicht'; }
+  setTimeout(() => $('dCopy').textContent = 'In die Zwischenablage', 1500);
+};
 $('yes').onclick = () => answerConfirm(true);
 $('no').onclick = () => answerConfirm(false);
 
@@ -672,10 +796,31 @@ function openSettings() {
   $('sClaudeKey').placeholder = cfg.hasClaudeKey ? 'gespeichert ✓ (leer lassen = behalten)' : 'sk-ant-…';
   $('sStt').value = (cfg.STT_ENGINE || 'whisper') === 'browser' ? 'browser' : 'whisper:' + (cfg.STT_MODEL || 'small');
   $('sWin').value = cfg.WINDOW_MODE || 'app';
-  $('sName').value = NAME; $('sVoice').value = cfg.TTS_VOICE; $('sConfirm').checked = !!cfg.CONFIRM_COMMANDS;
+  $('sName').value = NAME; $('sVoice').value = cfg.TTS_VOICE; $('sConsole').checked = cfg.ALLOW_CONSOLE === '1';
+  $('sSearchProv').value = cfg.SEARCH_PROVIDER || 'auto'; $('sClaudeSearch').value = cfg.CLAUDE_SEARCH || 'server';
+  $('sSearchKey').value = ''; $('sSearchKey').placeholder = cfg.hasSearchKey ? 'gespeichert ✓ (leer lassen = behalten)' : 'Brave- oder Tavily-Key';
+  $('sMaxSearch').value = cfg.WEB_SEARCH_MAX_USES || '3'; $('sCity').value = cfg.SEARCH_CITY || '';
+  $('sMemory').checked = cfg.MEMORY_ENABLED !== '0'; $('sBargeIn').checked = cfg.BARGE_IN !== '0';
+  loadMemory();
   $('olNote').innerHTML = cfg.ollamaInstalled ? '✓ installiert' : '<a href="https://ollama.com/download" target="_blank">Ollama installieren ↗</a>';
   $('settings').style.display = 'flex';
 }
+function loadMemory() {
+  fetch('/memory').then(r => r.json()).then(m => {
+    const box = $('memList'); box.innerHTML = '';
+    if (!m.items.length) { box.textContent = 'Nova hat sich noch nichts über dich gemerkt. Sag z. B. „Nova, merk dir, dass ich Max heiße“.'; return; }
+    m.items.forEach(it => {
+      const row = document.createElement('div'); row.className = 'mem';
+      const t = document.createElement('span'); t.textContent = '• ' + it.fact;
+      const x = document.createElement('button'); x.textContent = '✕'; x.title = 'Vergessen';
+      x.onclick = () => fetch('/memory/forget', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                   body: JSON.stringify({ fact: it.fact }) }).then(loadMemory);
+      row.append(t, x); box.append(row);
+    });
+  }).catch(() => {});
+}
+$('editPersona').onclick = () => fetch('/personality/open', { method: 'POST' }).then(r => r.json())
+  .then(r => { if (!r.ok) alert('Konnte die Datei nicht öffnen: ' + r.error); });
 $('setBtn').onclick = () => { openSettings(); refreshUpdateInfo(false); fillDevices(); };
 
 /* ================= Geräteauswahl ================= */
@@ -779,7 +924,10 @@ $('sSave').onclick = async () => {
     CLAUDE_HISTORY: $('sClaudeHistory').value, CLAUDE_LIMIT_USD: $('sClaudeLimit').value,
     CLAUDE_SUMMARY: $('sClaudeSummary').checked ? '1' : '0',
     GEMINI_API_KEY: $('sGeminiKey').value, ANTHROPIC_API_KEY: $('sClaudeKey').value,
-    ASSISTANT_NAME: $('sName').value, TTS_VOICE: $('sVoice').value, CONFIRM_COMMANDS: $('sConfirm').checked,
+    ASSISTANT_NAME: $('sName').value, TTS_VOICE: $('sVoice').value, ALLOW_CONSOLE: $('sConsole').checked,
+    SEARCH_PROVIDER: $('sSearchProv').value, SEARCH_API_KEY: $('sSearchKey').value, CLAUDE_SEARCH: $('sClaudeSearch').value,
+    WEB_SEARCH_MAX_USES: $('sMaxSearch').value, SEARCH_CITY: $('sCity').value,
+    MEMORY_ENABLED: $('sMemory').checked, BARGE_IN: $('sBargeIn').checked,
     MIC_DEVICE: $('sMic').value, CAM_DEVICE: $('sCam').value, WINDOW_MODE: $('sWin').value,
     STT_ENGINE: $('sStt').value.split(':')[0], STT_MODEL: $('sStt').value.split(':')[1] || cfg.STT_MODEL || 'small' };
   const oldWin = cfg.WINDOW_MODE;

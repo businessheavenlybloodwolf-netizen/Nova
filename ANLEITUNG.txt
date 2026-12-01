@@ -60,11 +60,37 @@ Beispiele:  "Öffne Spotify"   "Mach leiser"   "Nächstes Lied"   "Wie voll ist 
             "Such auf YouTube nach Lofi"   "Öffne den Editor und schreib einen Einkaufszettel"
             "Was ist gerade auf meinem Bildschirm?" (nur Gemini/Claude)
 
+WAS NOVA ALLES KANN (Beispiele)
+------------------------------
+Websuche:     "Wie wird das Wetter morgen in Berlin?"  "Was gibt's Neues zu GTA 6?"
+              "Was kostet eine RTX 5080?" -> Nova sucht, liest die besten Treffer und fasst kurz zusammen.
+              Quellen stehen als Links unter der Antwort, ausführliche Infos im Detail-Fenster.
+Programme:    "Öffne Discord", "Starte VRChat", "Mach Unity zu", "Hol Spotify nach vorne", "Was ist gerade offen?"
+System:       "Mach lauter / leiser / auf 30 Prozent", "Nächstes Lied", "Helligkeit auf 50" (Laptop),
+              "Sperr den PC", "Wie voll ist meine Grafikkarte?", "Mach einen Screenshot"
+Dateien:      "Such die Rechnung vom Dezember", "Zeig sie im Explorer", "Benenne sie um in ...",
+              "Lies mir die Einkaufsliste vor", "Leg auf dem Desktop eine Datei todo.txt an"
+Erinnerungen: "Erinnere mich in 20 Minuten an die Pizza", "Weck mich um 7:30", "Welche Timer laufen?"
+Gedächtnis:   "Nova, merk dir, dass ich Max heiße" / "Nova, vergiss das mit ..." / "Was weißt du über mich?"
+              (Nova merkt sich auch von selbst Dinge, die du erzählst; ansehen/löschen unter ⚙)
+Stopp:        "Nova, stopp" bricht alles sofort ab – auch während Nova sucht oder spricht.
+Unterbrechen: Einfach losreden, während Nova spricht – sie verstummt und hört zu (abschaltbar unter ⚙).
+
+PERSÖNLICHKEIT
+--------------
+Novas Art zu reden steht in %APPDATA%\Nova\personality.txt (⚙ -> "Persönlichkeit bearbeiten").
+Änderungen gelten ab der nächsten Frage. Datei löschen = zurück zum Standard.
+
 SICHERHEIT
 ----------
-- Vor jedem PowerShell-Befehl erscheint "Befehl ausführen?" mit dem genauen Befehl.
-  Enter = ausführen, Esc = abbrechen. Gerade bei der lokalen KI solltest du das anlassen.
-- Nova fragt vor Löschen, Herunterfahren, Nachrichten senden usw. nach.
+- Herunterfahren, Neustart, Abmelden, Löschen, Überschreiben und Programme mit ungespeicherten Änderungen
+  schließen fragt Nova immer nach ("Soll ich wirklich ...?" -> "Ja" / "Nein" sagen oder klicken).
+- Gelöscht wird nur in den Papierkorb. Windows-, Programm- und ProgramData-Ordner sind für
+  Schreib- und Löschaktionen gesperrt.
+- Freie Konsolen-Befehle sind standardmäßig AUS (⚙ -> PC-Steuerung). Wenn an, erklärt Nova vorher,
+  was der Befehl tut, und fragt nach.
+- Jede ausgeführte Aktion steht in %APPDATA%\Nova\actions.log.
+- Nova fragt außerdem vor Nachrichten, E-Mails und Käufen nach.
 - Notbremse für Maus/Tastatur: Maus ganz in eine Bildschirmecke schieben.
 
 EINSTELLUNGEN & LOG
