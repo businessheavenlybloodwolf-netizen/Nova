@@ -95,10 +95,11 @@ class SentenceSplitter:
 
 
 FILLERS = {
-    "web": ["Moment, ich schau mal nach.", "Sekunde, ich such das schnell raus.", "Ich guck mal kurz im Netz.",
-            "Warte kurz, ich schau nach.", "Mal sehen, was das Internet sagt."],
-    "files": ["Moment, ich such mal.", "Sekunde, ich schau auf deinem PC nach.", "Ich durchsuch mal deine Ordner."],
-    "slow": ["Einen Moment.", "Sekunde.", "Gleich."],
+    "web": ["Einen Moment, Sir, ich sehe nach.", "Ich prüfe das sofort, Sir.", "Sehr wohl, ich konsultiere das Netz.",
+            "Einen Augenblick bitte, ich recherchiere.", "Ich sehe nach, Sir."],
+    "files": ["Einen Moment, Sir, ich durchsuche Ihre Ordner.", "Ich sehe auf Ihrem Rechner nach, Sir.",
+              "Sehr wohl, ich suche die Datei."],
+    "slow": ["Einen Moment, Sir.", "Sofort.", "Einen Augenblick."],
 }
 
 

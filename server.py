@@ -815,7 +815,7 @@ async def reminder_loop():
             print(f"{datetime.now():%H:%M:%S} Erinnerung: {r['text']}")
             log_action("erinnerung", {"text": r["text"]}, "ausgelöst")
             threading.Thread(target=windows_toast, args=(cfg("ASSISTANT_NAME"), r["text"]), daemon=True).start()
-            text = f"Hey, ich soll dich erinnern: {r['text']}"
+            text = f"Sir, Sie wollten erinnert werden: {r['text']}"
             for i, send in enumerate(list(CLIENT_SENDS.values())):
                 try:
                     await send({"type": "reminder", "text": r["text"]})
@@ -1031,8 +1031,25 @@ def personality_path():
     return Path(os.path.expandvars(custom)) if custom else DATA_DIR / "personality.txt"
 
 
+# Hashes früherer Standard-Persönlichkeiten: unveränderte alte Dateien werden durch die neue ersetzt
+OLD_DEFAULT_PERSONALITIES = {"23c4fd6b8473d3922bbb193dcb69adccc919673c7e2e4405e4a4e13619d243e0"}
+
+
+def _personality_norm(t):
+    return re.sub(r"\s+", " ", "\n".join(ln for ln in t.splitlines() if not ln.lstrip().startswith("#"))).strip()
+
+
 def load_personality():
     p = personality_path()
+    if p.exists() and not cfg("PERSONALITY_FILE"):
+        try:
+            import hashlib
+            cur = hashlib.sha256(_personality_norm(p.read_text(encoding="utf-8-sig")).encode()).hexdigest()
+            if cur in OLD_DEFAULT_PERSONALITIES:      # nie selbst bearbeitet -> auf die neue Standard-Persönlichkeit
+                p.write_text((BASE / "personality_default.txt").read_text(encoding="utf-8"), encoding="utf-8")
+                print("Persönlichkeit auf den neuen Standard aktualisiert.")
+        except Exception as e:
+            print("Persönlichkeit prüfen:", e)
     if not p.exists() and not cfg("PERSONALITY_FILE"):
         try:
             p.write_text((BASE / "personality_default.txt").read_text(encoding="utf-8"), encoding="utf-8")
@@ -1064,7 +1081,7 @@ def system_prompt_parts(provider):
 Wenn etwas am PC erledigt werden soll, mach es mit den Werkzeugen, statt zu erklären, wie es geht. {see} {console}
 Lösch-, Überschreib- und Herunterfahr-Aktionen bestätigt das System automatisch beim Nutzer – ruf das Werkzeug einfach auf. Bei Nachrichten, E-Mails, Käufen oder Sicherheitseinstellungen fragst du vorher selbst nach.
 Für aktuelle Infos (Nachrichten, Wetter, Preise, Öffnungszeiten, Ergebnisse) suchst du im Web, liest bei Bedarf die besten Treffer und fasst in eigenen Worten zusammen. Gesprochen bleibst du dabei kurz (2-4 Sätze), ohne Links vorzulesen. Gibt es deutlich mehr Infos, frag "Soll ich dir mehr Details geben?" oder zeig sie mit show_details im Fenster.
-Ihr redet per Sprache hin und her wie in einem echten Gespräch: Nach deiner Antwort hört Nova automatisch weiter zu. Verabschiedet sich der Nutzer, verabschiede dich kurz und locker.
+Ihr redet per Sprache hin und her wie in einem echten Gespräch: Nach deiner Antwort hört Nova automatisch weiter zu. Verabschiedet sich der Nutzer, verabschiede dich kurz.
 Benutzerordner: {Path.home()}"""
     p = load_personality() + "\n\n" + rules
     if provider == "claude":
@@ -1363,17 +1380,17 @@ def usage_report():
     """Antwort auf 'Wie viel hab ich diesen Monat verbraucht?' – ohne KI, also kostenlos."""
     mu = month_usage()
     if not mu["by_model"]:
-        return "Diesen Monat hast du noch nichts mit Claude verbraucht."
+        return "Diesen Monat haben Sie noch nichts mit Claude verbraucht, Sir."
     parts = []
     for model, m in sorted(mu["by_model"].items(), key=lambda kv: -kv[1]["usd"]):
         name = model_label(model).split(" ", 1)[-1]
         tokens = m["input"] + m["output"] + m["cache_read"] + m["cache_write"]
         extra = f" und {m['searches']} Websuchen" if m.get("searches") else ""
         parts.append(f"{name} {m['requests']} Aufrufe mit {fmt_tokens(tokens)} Tokens{extra} für {fmt_usd(m['usd'])} Dollar")
-    text = f"Diesen Monat hast du mit Claude {fmt_usd(mu['usd'])} Dollar verbraucht. " + ", ".join(parts) + "."
+    text = f"Diesen Monat haben Sie mit Claude {fmt_usd(mu['usd'])} Dollar verbraucht, Sir. " + ", ".join(parts) + "."
     lim = limit_state()
     if lim["limit"]:
-        text += f" Das sind {lim['pct']:.0f} Prozent von deinem Limit über {fmt_usd(lim['limit'])} Dollar."
+        text += f" Das sind {lim['pct']:.0f} Prozent Ihres Limits von {fmt_usd(lim['limit'])} Dollar."
     return text
 
 
@@ -1659,11 +1676,11 @@ def limit_notice():
     month = _month_key()
     if lim["over"] and _usage_month["warned100"] != month:
         _usage_month["warned100"] = _usage_month["warned80"] = month
-        return (f" Übrigens: Dein Claude-Monatslimit von {fmt_usd(lim['limit'])} Dollar ist erreicht. "
+        return (f" Nebenbei, Sir: Ihr Claude-Monatslimit von {fmt_usd(lim['limit'])} Dollar ist erreicht. "
                 "Ab jetzt nehme ich nur noch das günstige Modell" + (" oder Ollama." if ollama_installed() else "."))
     if lim["warn"] and _usage_month["warned80"] != month:
         _usage_month["warned80"] = month
-        return f" Übrigens: Du hast schon {lim['pct']:.0f} Prozent deines Claude-Monatslimits verbraucht."
+        return f" Nebenbei, Sir: {lim['pct']:.0f} Prozent Ihres Claude-Monatslimits sind verbraucht."
     return ""
 
 
