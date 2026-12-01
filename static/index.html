@@ -75,6 +75,7 @@
 <div id="hint">
   Leertaste / Mikro = sprechen<br>
   Esc = Stopp<br>
+  Strg+Alt+N = Nova ein/aus · Strg+Alt+Leertaste = sprechen<br>
   ✊ Faust halten = zuhören<br>
   🤏 Pinch = Kugel greifen &amp; ziehen<br>
   🤏🤏 Zwei Hände = Größe ändern<br>
@@ -85,6 +86,7 @@
   <button id="micBtn" title="Sprechen (Leertaste)">🎤 Sprechen</button>
   <button id="alwaysBtn" title="Dauerhaft zuhören – reagiert auf das Codewort">👂 Codewort</button>
   <button id="camBtn" title="Handsteuerung">📷 Kamera</button>
+  <button id="ovBtn" title="Nova als kleine Kugel über allen Programmen (Strg+Alt+N holt sie zurück)" style="display:none">🫧 Overlay</button>
   <input id="text" placeholder="…oder hier schreiben + Enter">
   <button id="stopBtn" title="Stopp (Esc)" style="display:none">■ Stopp</button>
   <button id="resetBtn" title="Neues Gespräch">↺</button>
@@ -191,6 +193,12 @@
   <div id="memList" class="usage"></div>
   <div class="row"><input type="checkbox" id="sConvo"> Gesprächsmodus: nach Novas Antwort ohne Codewort weiter zuhören –
     Ende nach <input type="text" id="sConvoTime" inputmode="numeric" style="width:44px!important;padding:4px!important"> s Stille oder „tschüss“</div>
+  <span class="field">Overlay (Partikel-Kugel über allen Programmen)</span>
+  <div class="row" style="margin-top:0;gap:10px;flex-wrap:wrap"><label><input type="checkbox" id="sOvAuto"> automatisch, wenn Nova im Hintergrund ist</label>
+    <select id="sOvCorner" style="width:auto"><option value="top_right">oben rechts</option><option value="top_left">oben links</option>
+      <option value="bottom_right">unten rechts</option><option value="bottom_left">unten links</option></select>
+    <select id="sOvSize" style="width:auto"><option value="140">klein</option><option value="180">mittel</option><option value="240">groß</option></select></div>
+  <div class="row"><input type="checkbox" id="sHotkeys"> Tastenkürzel: <b>Strg+Alt+N</b> Nova zeigen/verstecken, <b>Strg+Alt+Leertaste</b> sprechen (wirkt nach Neustart)</div>
   <div class="row"><input type="checkbox" id="sBargeIn"> Unterbrechen erlauben (Nova verstummt, wenn du dazwischenredest)</div>
   <span class="field">Updates</span>
   <div class="row" style="margin-top:0"><span id="verText"></span><button id="checkUpd" style="background:#ffffff14;color:inherit;border:1px solid #ffffff22;border-radius:8px;padding:5px 10px;cursor:pointer">Nach Updates suchen</button></div>
@@ -228,7 +236,22 @@ function setState(s, label) {
   $('status').textContent = label || (s === 'idle' ? `${NAME} · ${cfg.providerLabel || 'bereit'}` : LABELS[s]);
   $('micBtn').classList.toggle('on', s === 'listening');
   updateMonitor();
+  reportUi(s, $('status').textContent);
 }
+/* ---- Overlay-Kugel: Zustand, Pegel und Untertitel an Nova melden ---- */
+function reportUi(s, label) {
+  try {                                      // (ws gibt es beim allerersten Aufruf evtl. noch nicht)
+    if (!ws || ws.readyState !== 1) return;
+    const lab = s === 'idle' ? '' : (s === 'error' ? 'fehler' : label);
+    ws.send(JSON.stringify({ type: 'ui', state: s, label: lab }));
+  } catch {}
+}
+function reportCaption(text) { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'ui', caption: text || '' })); }
+setInterval(() => {                          // Pegel nur schicken, wenn Nova im Hintergrund ist (dann sieht man die Kugel)
+  if (!ws || ws.readyState !== 1 || (document.hasFocus() && !document.hidden)) return;
+  let lv = 0; try { lv = readLevel(); } catch {}
+  ws.send(JSON.stringify({ type: 'ui', level: Math.round(lv * 100) / 100 }));
+}, 80);
 function addMsg(kind, text, sources) {
   const d = document.createElement('div'); d.className = 'msg ' + kind; d.textContent = text;
   if (sources && sources.length) {
@@ -607,7 +630,8 @@ function connect() {
     switch (m.type) {
       case 'status': if (busy) setState('thinking', m.text); break;
       case 'tool': addMsg('tool', '⚙ ' + m.text); setState('thinking', 'arbeitet'); break;
-      case 'reply': addMsg('bot', m.text, m.sources); break;
+      case 'reply': addMsg('bot', m.text, m.sources); if (!m.partial) reportCaption(m.text); break;
+      case 'hotkey': if (m.action === 'listen') { ensureAudio(); toggleListening(); } break;
       case 'details': showDetails(m); break;
       case 'reminder': addMsg('reminder', '⏰ ' + m.text); ding(); break;
       case 'model': $('model').textContent = m.label || ''; $('model').style.display = m.label ? 'block' : 'none'; break;
@@ -648,6 +672,7 @@ function showConfirm(m) {
   pendingConfirm = m.id; confirmVoice = !!m.voice && (useWhisper() || !!SR);
   $('cTitle').textContent = m.title; $('cDetail').textContent = m.detail;
   $('confirm').style.display = 'flex';
+  reportCaption(m.title);
   if (!confirmVoice) ding();
   else if (!speaking) afterSpeech();                          // Frage schon gesprochen -> gleich zuhören
 }
@@ -677,6 +702,9 @@ $('yes').onclick = () => answerConfirm(true);
 $('no').onclick = () => answerConfirm(false);
 
 /* ================= Bedienung ================= */
+$('ovBtn').onclick = () => fetch('/overlay', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ on: true }) }).then(r => r.json()).then(r => { if (!r.ok) addMsg('error', r.error); });
+if (cfg.overlayAvailable) $('ovBtn').style.display = '';
 $('micBtn').onclick = () => { ensureAudio(); if (convo && listening && !cap?.speech) { endConvo(); return; } toggleListening(); };
 $('alwaysBtn').onclick = () => {
   alwaysOn = !alwaysOn; $('alwaysBtn').classList.toggle('on', alwaysOn);
@@ -845,6 +873,9 @@ function openSettings() {
   $('sSearchKey').value = ''; $('sSearchKey').placeholder = cfg.hasSearchKey ? 'gespeichert ✓ (leer lassen = behalten)' : 'Brave- oder Tavily-Key';
   $('sMaxSearch').value = cfg.WEB_SEARCH_MAX_USES || '3'; $('sCity').value = cfg.SEARCH_CITY || '';
   $('sMemory').checked = cfg.MEMORY_ENABLED !== '0'; $('sBargeIn').checked = cfg.BARGE_IN !== '0';
+  $('sOvAuto').checked = cfg.OVERLAY_AUTO !== '0'; $('sOvCorner').value = cfg.OVERLAY_CORNER || 'top_right';
+  $('sOvSize').value = ['140', '180', '240'].includes(cfg.OVERLAY_SIZE) ? cfg.OVERLAY_SIZE : '180';
+  $('sHotkeys').checked = cfg.HOTKEYS !== '0';
   $('sConvo').checked = cfg.CONVO_MODE !== '0'; $('sConvoTime').value = cfg.CONVO_TIMEOUT || '8';
   loadMemory();
   $('olNote').innerHTML = cfg.ollamaInstalled ? '✓ installiert' : '<a href="https://ollama.com/download" target="_blank">Ollama installieren ↗</a>';
@@ -974,6 +1005,8 @@ $('sSave').onclick = async () => {
     WEB_SEARCH_MAX_USES: $('sMaxSearch').value, SEARCH_CITY: $('sCity').value,
     MEMORY_ENABLED: $('sMemory').checked, BARGE_IN: $('sBargeIn').checked,
     CONVO_MODE: $('sConvo').checked, CONVO_TIMEOUT: $('sConvoTime').value,
+    OVERLAY_AUTO: $('sOvAuto').checked, OVERLAY_CORNER: $('sOvCorner').value, OVERLAY_SIZE: $('sOvSize').value,
+    HOTKEYS: $('sHotkeys').checked,
     MIC_DEVICE: $('sMic').value, CAM_DEVICE: $('sCam').value, WINDOW_MODE: $('sWin').value,
     STT_ENGINE: $('sStt').value.split(':')[0], STT_MODEL: $('sStt').value.split(':')[1] || cfg.STT_MODEL || 'small' };
   const oldWin = cfg.WINDOW_MODE;

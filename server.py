@@ -117,6 +117,10 @@ DEFAULTS = {
     "BARGE_IN": "1",                           # Nova verstummt, wenn du dazwischenredest
     "CONVO_MODE": "1",                         # nach der Antwort ohne Codewort weiter zuhören
     "CONVO_TIMEOUT": "8",                      # Sekunden Stille, bis das Gespräch endet
+    "OVERLAY_AUTO": "1",                       # Partikel-Kugel einblenden, wenn Nova im Hintergrund ist
+    "OVERLAY_SIZE": "180",
+    "OVERLAY_CORNER": "top_right",             # top_right | top_left | bottom_right | bottom_left
+    "HOTKEYS": "1",                            # Strg+Alt+N / Strg+Alt+Leertaste
     "TTS_VOICE": "de-DE-ConradNeural",
     "TTS_RATE": "+8%",
     "CONFIRM_COMMANDS": "1",
@@ -140,7 +144,8 @@ CLAUDE_SETTING_KEYS = ("CLAUDE_ROUTING", "CLAUDE_MODEL_FAST", "CLAUDE_MODEL_STRO
                        "CLAUDE_MAX_TOKENS_FAST", "CLAUDE_MAX_TOKENS_STRONG",
                        "CLAUDE_SEARCH", "CLAUDE_SEARCH_TOOL_FAST", "CLAUDE_SEARCH_TOOL_STRONG", "WEB_SEARCH_MAX_USES",
                        "CLAUDE_PRICE_SEARCH", "SEARCH_PROVIDER", "SEARCH_COUNTRY", "SEARCH_CITY",
-                       "ALLOW_CONSOLE", "PERSONALITY_FILE", "MEMORY_ENABLED", "BARGE_IN", "CONVO_MODE", "CONVO_TIMEOUT")
+                       "ALLOW_CONSOLE", "PERSONALITY_FILE", "MEMORY_ENABLED", "BARGE_IN", "CONVO_MODE", "CONVO_TIMEOUT",
+                       "OVERLAY_AUTO", "OVERLAY_SIZE", "OVERLAY_CORNER", "HOTKEYS")
 CLEARABLE_KEYS = ("CLAUDE_LIMIT_USD", "SEARCH_CITY", "PERSONALITY_FILE")      # dürfen leer gespeichert werden
 
 
@@ -308,6 +313,8 @@ def launch_window(port):
                 subprocess.Popen([exe, f"--app={url}", "--window-size=1280,800",
                                   "--no-first-run", "--no-default-browser-check",
                                   "--autoplay-policy=no-user-gesture-required",
+                                  "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
+                                  "--disable-backgrounding-occluded-windows",
                                   f"--user-data-dir={DATA_DIR / 'edge-profile'}"],
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 return
@@ -2037,6 +2044,7 @@ from contextlib import asynccontextmanager
 
 @asynccontextmanager
 async def lifespan(_app):
+    OVERLAY["loop"] = asyncio.get_running_loop()
     tasks = [asyncio.create_task(shutdown_watcher())]
     if not SELFTEST:
         tasks.append(asyncio.create_task(reminder_loop()))
@@ -2093,6 +2101,7 @@ def public_config():
         "MIC_DEVICE": cfg("MIC_DEVICE"), "CAM_DEVICE": cfg("CAM_DEVICE"),
         "STT_ENGINE": cfg("STT_ENGINE"), "STT_MODEL": cfg("STT_MODEL"), "WINDOW_MODE": cfg("WINDOW_MODE"),
         "appWindow": bool(WINDOW["win"]), "hasSearchKey": bool(os.getenv("SEARCH_API_KEY")),
+        "overlayAvailable": bool(OVERLAY["ov"]), "hotkeys": OVERLAY["ov"].hotkeys_ok if OVERLAY["ov"] else [],
         "personalityPath": str(personality_path()),
         "hasGeminiKey": bool(os.getenv("GEMINI_API_KEY")), "hasClaudeKey": bool(os.getenv("ANTHROPIC_API_KEY")),
         "ollamaInstalled": bool(ollama_installed()), "version": _bundled_text("version.txt", "dev"),
@@ -2155,7 +2164,7 @@ async def settings(req: Request):
     for k in CLEARABLE_KEYS:                         # leer = kein Limit / Standard
         if k in data:
             values[k] = str(data[k] or "").strip()
-    for k in ("ALLOW_CONSOLE", "MEMORY_ENABLED", "BARGE_IN", "CONVO_MODE"):
+    for k in ("ALLOW_CONSOLE", "MEMORY_ENABLED", "BARGE_IN", "CONVO_MODE", "OVERLAY_AUTO", "HOTKEYS"):
         if k in data:
             values[k] = "1" if data[k] in (True, "1", 1, "true") else "0"
     if "SEARCH_API_KEY" in data and str(data["SEARCH_API_KEY"]).strip():
@@ -2177,8 +2186,12 @@ async def settings(req: Request):
     if values.get("STT_ENGINE", "whisper") not in ("whisper", "browser") or \
             values.get("STT_MODEL", "small") not in STT_SIZES or values.get("WINDOW_MODE", "app") not in ("app", "edge"):
         return JSONResponse({"error": "ungültiger Wert"}, status_code=400)
+    if values.get("OVERLAY_CORNER", "top_right") not in ("top_right", "top_left", "bottom_right", "bottom_left"):
+        return JSONResponse({"error": "ungültige Ecke"}, status_code=400)
     save_settings(values)
     _gemini_model_cache.clear()
+    if OVERLAY["ov"]:
+        OVERLAY["ov"].configure(size=cfg("OVERLAY_SIZE"), corner=cfg("OVERLAY_CORNER"))
     if cfg("STT_ENGINE") == "whisper" and STT["name"] != cfg("STT_MODEL"):
         threading.Thread(target=stt_preload, daemon=True).start()
     return JSONResponse(public_config())
@@ -2206,6 +2219,75 @@ async def stt_job(msg, send):
 
 
 WINDOW = {"win": None}
+OVERLAY = {"ov": None, "forced": False, "loop": None}
+
+
+def overlay_hotkey(action):
+    """Läuft im Overlay-Thread, wenn ein globales Tastenkürzel gedrückt wurde."""
+    import overlay
+    if action == "toggle_window":
+        main = overlay.own_main_window(cfg("ASSISTANT_NAME"))
+        if not main:
+            return
+        if overlay.foreground_is_own() and not overlay.is_minimized(main):
+            overlay.minimize(main)
+        else:
+            OVERLAY["forced"] = False
+            overlay.bring_to_front(main)
+    elif action == "listen" and OVERLAY["loop"]:
+        for send in list(CLIENT_SENDS.values()):
+            asyncio.run_coroutine_threadsafe(send({"type": "hotkey", "action": "listen"}), OVERLAY["loop"])
+
+
+def overlay_watcher():
+    """Blendet die Kugel ein, sobald Nova nicht mehr im Vordergrund ist (oder das Overlay erzwungen wurde)."""
+    import overlay
+    ov = OVERLAY["ov"]
+    main = None
+    while True:
+        time.sleep(0.3)
+        try:
+            if not main or not overlay.own_main_window(cfg("ASSISTANT_NAME")):
+                main = overlay.own_main_window(cfg("ASSISTANT_NAME"))
+            if not main:
+                ov.show(OVERLAY["forced"])
+                continue
+            in_front = overlay.foreground_is_own() and not overlay.is_minimized(main)
+            if OVERLAY["forced"] and in_front and time.time() - OVERLAY.get("forced_at", 0) > 1.5:
+                OVERLAY["forced"] = False                     # Nova wieder vorne -> Overlay-Modus vorbei
+            ov.show(OVERLAY["forced"] or (cfg("OVERLAY_AUTO") == "1" and not in_front))
+        except Exception as e:
+            print("Overlay-Wächter:", e)
+            time.sleep(2)
+
+
+def start_overlay():
+    """Startet Overlay + Tastenkürzel (nur im eigenen Programmfenster unter Windows)."""
+    if not IS_WIN or OVERLAY["ov"]:
+        return
+    try:
+        import overlay
+        ov = overlay.Overlay(on_hotkey=overlay_hotkey, size=cfg("OVERLAY_SIZE"), corner=cfg("OVERLAY_CORNER"))
+        ov.start(hotkeys=cfg("HOTKEYS") == "1")
+        OVERLAY["ov"] = ov
+        threading.Thread(target=overlay_watcher, daemon=True, name="nova-overlay-watch").start()
+    except Exception as e:
+        print("Overlay nicht verfügbar:", repr(e))
+
+
+@app.post("/overlay")
+async def overlay_mode(req: Request):
+    """Overlay-Knopf: Nova wird zur kleinen Kugel über allen Programmen."""
+    on = bool((await req.json()).get("on", True))
+    if not OVERLAY["ov"]:
+        return JSONResponse({"ok": False, "error": "Das Overlay gibt es nur im eigenen Programmfenster unter Windows."})
+    OVERLAY["forced"], OVERLAY["forced_at"] = on, time.time()
+    if on:
+        import overlay
+        main = overlay.own_main_window(cfg("ASSISTANT_NAME"))
+        if main:
+            overlay.minimize(main)
+    return JSONResponse({"ok": True, "hotkeys": OVERLAY["ov"].hotkeys_ok})
 
 
 @app.post("/focus")
@@ -2316,6 +2398,11 @@ async def ws_endpoint(ws: WebSocket):
                 fut = pending.get(msg.get("id"))
                 if fut and not fut.done():
                     fut.set_result(bool(msg.get("ok")))
+            elif kind == "ui":
+                ov = OVERLAY["ov"]
+                if ov:
+                    ov.update(state=msg.get("state"), level=msg.get("level"), label=msg.get("label"),
+                              caption=msg.get("caption"))
             elif kind == "audio_in":
                 asyncio.create_task(stt_job(msg, send))
             elif kind == "stop":
@@ -2542,6 +2629,11 @@ def open_window(port, wait=True):
     launch_window(port)   # Nova beendet sich über shutdown_watcher, sobald das Fenster zu ist
 
 
+# Nova soll auch minimiert/im Hintergrund voll weiterlaufen (Zuhören, Sprechen, Timer)
+NO_THROTTLE = ("--disable-background-timer-throttling --disable-renderer-backgrounding "
+               "--disable-backgrounding-occluded-windows")
+
+
 def make_server(port):
     import uvicorn
     ucfg = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", log_config=None,
@@ -2560,7 +2652,7 @@ def run_app_window(port):
         return False
     os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
         "--disable-features=ElasticOverscroll --autoplay-policy=no-user-gesture-required "
-        "--use-fake-ui-for-media-stream")
+        "--use-fake-ui-for-media-stream " + NO_THROTTLE)
     if not wait_for_server(port):
         show_error("Nova", "Der Nova-Server ist nicht gestartet.\n\nDetails stehen in:\n" + str(DATA_DIR / "nova.log"))
         os._exit(1)
@@ -2569,6 +2661,7 @@ def run_app_window(port):
                                     min_size=(760, 520), background_color="#02030a")
         WINDOW["win"] = win
         LIFE["app_mode"] = True
+        start_overlay()
         webview.start(gui="edgechromium" if IS_WIN else None, private_mode=False,
                       storage_path=str(DATA_DIR / "webview"))
     except Exception as e:
@@ -2721,6 +2814,39 @@ def selftest():
             raise RuntimeError(err or "keine Treffer")
         return f"{len(res)} Treffer über {src}, z. B. {res[0]['url'][:60]}"
 
+    def overlay_check():
+        if not IS_WIN:
+            return "nur unter Windows"
+        import ctypes
+        import overlay
+        ov = overlay.Overlay(size=180, corner="top_right")
+        ov.update(state="speaking", level=0.6, label="spricht", caption="Discord ist offen. Willst du noch Musik dazu?")
+        ov.start(hotkeys=False)
+        ov.show(True)
+        time.sleep(2.0)
+        if not ov.ok or not ov.hwnd:
+            raise RuntimeError(ov.error or "Fenster nicht erstellt")
+        u32 = ctypes.windll.user32
+        u32.GetWindowLongW.restype = ctypes.c_long
+        ex = u32.GetWindowLongW(ov.hwnd, -20)
+        if not u32.IsWindowVisible(ov.hwnd):
+            raise RuntimeError("nicht sichtbar")
+        if not (ex & 0x20 and ex & 0x80000 and ex & 0x8):
+            raise RuntimeError(f"Stil falsch: {hex(ex)}")
+        x, y, w, h = ov._pos
+        from ctypes import wintypes
+        hit = u32.WindowFromPoint(wintypes.POINT(x + w // 2, y + h // 3))
+        if hit == ov.hwnd:
+            raise RuntimeError("Klicks gehen nicht durch")
+        try:
+            from PIL import ImageGrab
+            ImageGrab.grab(bbox=(max(0, x - 300), max(0, y - 20), x + w + 20, y + h + 20), all_screens=True).save(
+                DATA_DIR / "overlay_selftest.png")
+        except Exception as e:
+            print("Overlay-Foto:", e)
+        ov.show(False)
+        return f"sichtbar bei {x},{y} ({w}x{h}), durchklickbar, immer oben"
+
     check("Statische Dateien", static_files)
     check("Web-Server", server)
     check("Programmfenster-Bibliotheken", window_libs)
@@ -2733,6 +2859,7 @@ def selftest():
     check("Websuche ohne Key (DuckDuckGo/Lite/Bing)", search_check, required=False)
     check("Systeminfo & Programme", pc_info, required=False)
     check("Lautstärke auslesen", audio, required=False)
+    check("Overlay-Fenster (Kugel über allen Programmen)", overlay_check, required=False)
     report = f"Nova-Selbsttest {VERSION}\n" + "\n".join(results) + f"\nERGEBNIS: {'OK' if ok else 'FEHLER'}\n"
     print(report)
     (DATA_DIR / "selftest.txt").write_text(report, encoding="utf-8")
