@@ -116,6 +116,7 @@ DEFAULTS = {
     "MEMORY_ENABLED": "1",
     "BARGE_IN": "1",                           # Nova verstummt, wenn du dazwischenredest
     "CONVO_MODE": "1",                         # nach der Antwort ohne Codewort weiter zuhören
+    "WAKE_WORD": "1",                          # dauerhaft auf "Nova" lauschen (Codewort-Knopf)
     "CONVO_TIMEOUT": "8",                      # Sekunden Stille, bis das Gespräch endet
     "OVERLAY_AUTO": "1",                       # Partikel-Kugel einblenden, wenn Nova im Hintergrund ist
     "OVERLAY_SIZE": "180",
@@ -148,7 +149,8 @@ CLAUDE_SETTING_KEYS = ("CLAUDE_ROUTING", "CLAUDE_MODEL_FAST", "CLAUDE_MODEL_STRO
                        "CLAUDE_SEARCH", "CLAUDE_SEARCH_TOOL_FAST", "CLAUDE_SEARCH_TOOL_STRONG", "WEB_SEARCH_MAX_USES",
                        "CLAUDE_PRICE_SEARCH", "SEARCH_PROVIDER", "SEARCH_COUNTRY", "SEARCH_CITY",
                        "ALLOW_CONSOLE", "PERSONALITY_FILE", "MEMORY_ENABLED", "BARGE_IN", "CONVO_MODE", "CONVO_TIMEOUT",
-                       "OVERLAY_AUTO", "OVERLAY_SIZE", "OVERLAY_CORNER", "HOTKEYS", "STARTUP_ANIMATION", "GREETING")
+                       "OVERLAY_AUTO", "OVERLAY_SIZE", "OVERLAY_CORNER", "HOTKEYS", "STARTUP_ANIMATION", "GREETING",
+                       "WAKE_WORD")
 CLEARABLE_KEYS = ("CLAUDE_LIMIT_USD", "SEARCH_CITY", "PERSONALITY_FILE", "GREETING")      # dürfen leer gespeichert werden
 
 
@@ -2168,7 +2170,8 @@ async def settings(req: Request):
     for k in CLEARABLE_KEYS:                         # leer = kein Limit / Standard
         if k in data:
             values[k] = str(data[k] or "").strip()
-    for k in ("ALLOW_CONSOLE", "MEMORY_ENABLED", "BARGE_IN", "CONVO_MODE", "OVERLAY_AUTO", "HOTKEYS", "STARTUP_ANIMATION"):
+    for k in ("ALLOW_CONSOLE", "MEMORY_ENABLED", "BARGE_IN", "CONVO_MODE", "OVERLAY_AUTO", "HOTKEYS", "STARTUP_ANIMATION",
+              "WAKE_WORD"):
         if k in data:
             values[k] = "1" if data[k] in (True, "1", 1, "true") else "0"
     if "SEARCH_API_KEY" in data and str(data["SEARCH_API_KEY"]).strip():
@@ -2314,12 +2317,12 @@ def overlay_watcher():
             time.sleep(2)
 
 
-def play_intro_with_greeting():
-    """Startanimation abspielen; am Ende sagt Nova die Begrüßung (z. B. "Willkommen zu Hause, Sir.")."""
+def play_intro_with_greeting(greeting=True):
+    """Startanimation abspielen; beim Programmstart sagt Nova am Ende die Begrüßung ("Willkommen zu Hause, Sir.")."""
     ov = OVERLAY["ov"]
     if not ov or cfg("STARTUP_ANIMATION") != "1":
         return
-    ov.greeting = cfg("GREETING").strip()
+    ov.greeting = cfg("GREETING").strip() if greeting else ""
     ov.play_intro()
     if ov.greeting and OVERLAY["loop"]:
         asyncio.run_coroutine_threadsafe(greet(ov.greeting, ov.intro_t0), OVERLAY["loop"])
@@ -2380,7 +2383,7 @@ async def overlay_mode(req: Request):
     OVERLAY["forced"], OVERLAY["forced_at"] = on, time.time()
     save_settings({"LAST_MODE": "overlay" if on else "window"})
     if on:
-        play_intro_with_greeting()
+        play_intro_with_greeting(greeting=False)      # Begrüßung gibt's nur beim Programmstart
     if on:
         import overlay
         main = overlay.own_main_window(cfg("ASSISTANT_NAME"))

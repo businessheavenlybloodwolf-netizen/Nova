@@ -45,7 +45,9 @@ BEDIENUNG
 Fenster:      Nova ist ein eigenes Programmfenster. Fenster schließen = Nova beenden.
 Sprechen:     Leertaste oder "Sprechen" drücken, reden, kurz Pause machen -> Nova antwortet
               (Leertaste nochmal = "fertig gesprochen", sofort auswerten)
-Codewort:     "Codewort" an -> Nova hört dauerhaft zu und reagiert nur auf  "Nova, ..."
+Codewort:     Standardmäßig an (👂-Knopf): Nova hört dauerhaft zu und reagiert auf "Nova, ..."
+              (auch wenn die Erkennung "Noah", "Nowa" o. Ä. versteht). Was ohne Codewort gehört wurde,
+              steht kurz blass im Verlauf – so siehst du, was Nova verstanden hat.
 Schreiben:    Unten ins Textfeld tippen + Enter
 Stopp:        Esc oder "■ Stopp" bricht die laufende Aufgabe bzw. das Vorlesen ab
 Kamera:       "Kamera" an -> Handsteuerung der Partikel:

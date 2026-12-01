@@ -603,19 +603,53 @@ function handleFinal(text) {
     if (yes === null) { ding(); setTimeout(() => startListening(), 300); return; }
     answerConfirm(yes); return;
   }
-  const low = text.toLowerCase(), key = NAME.toLowerCase(), idx = low.indexOf(key);
+  const wake = findWake(text);
   if (alwaysOn && !convo) {
-    if (idx < 0) return;                       // Codewort fehlt -> ignorieren
-    text = text.slice(idx + key.length).replace(/^[\s,.!?]+/, '');
+    if (!wake) { heard(text); return; }        // Codewort fehlt -> ignorieren (aber zeigen, was gehört wurde)
+    text = wake.rest;
     startConvo();                              // ab jetzt ohne Codewort weiterreden
     if (!text) { ding(); setState('listening', listenLabel()); return; }   // nur Name gesagt -> "ich hör zu"
   } else {
-    if (idx >= 0 && idx < 3) text = text.slice(idx + key.length).replace(/^[\s,.!?]+/, '') || text;
+    if (wake && wake.at === 0) text = wake.rest || text;
     startConvo();
   }
   if (convo && isGoodbye(text)) convoEnding = true;   // Nova verabschiedet sich noch, dann Ende
   lastVoiceInput = true;
   sendUser(text);
+}
+/* ---- Codewort tolerant erkennen: die Spracherkennung schreibt "Nova" oft als "Noah", "Nowa", "No va" … ---- */
+const fold = t => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+function lev(a, b) {
+  const m = a.length, n = b.length, d = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)]);
+  for (let j = 1; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++)
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[m][n];
+}
+const WAKE_VARIANTS = { nova: ['noah', 'nowa', 'nofa', 'novah', 'nava', 'novo', 'nove', 'nover', 'nuova', 'nowah', 'novaa', 'mova', 'bova'] };
+function isWake(tok) {
+  const key = fold(NAME).replace(/[^a-z0-9]/g, '');
+  if (!tok || !key) return false;
+  if (tok === key || (WAKE_VARIANTS[key] || []).includes(tok)) return true;
+  return key.length >= 4 && tok.length >= 3 && lev(tok, key) <= 1;
+}
+function findWake(text) {
+  // Wörter mit Position; geprüft werden die ersten 5 Wörter (auch zwei zusammen: "No va")
+  const words = [...fold(text).matchAll(/[a-z0-9]+/g)].map(m => ({ w: m[0], end: m.index + m[0].length }));
+  for (let i = 0; i < Math.min(5, words.length); i++) {
+    const two = i + 1 < words.length ? words[i].w + words[i + 1].w : '';
+    let end = null;
+    if (isWake(words[i].w)) end = words[i].end;
+    else if (two && isWake(two)) end = words[i + 1].end;
+    if (end !== null) return { at: i, rest: text.slice(end).replace(/^[\s,.!?:;-]+/, '').trim() };
+  }
+  return null;
+}
+function heard(text) {                        // blass anzeigen, was ohne Codewort gehört wurde (verschwindet wieder)
+  const d = document.createElement('div'); d.className = 'msg tool'; d.style.opacity = '.35';
+  d.textContent = `👂 gehört: „${text}“ – kein „${NAME}“ erkannt`;
+  $('log').appendChild(d); $('log').scrollTop = 1e9;
+  setTimeout(() => d.remove(), 7000);
 }
 function ding() {
   ensureAudio(); const o = actx.createOscillator(), g = actx.createGain();
@@ -627,7 +661,11 @@ function ding() {
 let ws, updating = false;
 function connect() {
   ws = new WebSocket(`ws://${location.host}/ws`);
-  ws.onopen = () => { if (updating) { location.reload(); return; } setState('idle'); };
+  ws.onopen = () => {
+    if (updating) { location.reload(); return; }
+    setState('idle');
+    if (cfg.WAKE_WORD !== '0' && !alwaysOn) setWake(true, true);   // Codewort ist standardmäßig dauerhaft an
+  };
   ws.onclose = () => { setState('error', 'verbindung getrennt'); setTimeout(connect, 2000); };
   ws.onmessage = ev => {
     const m = JSON.parse(ev.data);
@@ -710,11 +748,16 @@ $('ovBtn').onclick = () => fetch('/overlay', { method: 'POST', headers: { 'Conte
   body: JSON.stringify({ on: true }) }).then(r => r.json()).then(r => { if (!r.ok) addMsg('error', r.error); });
 if (cfg.overlayAvailable) $('ovBtn').style.display = '';
 $('micBtn').onclick = () => { ensureAudio(); if (convo && listening && !cap?.speech) { endConvo(); return; } toggleListening(); };
-$('alwaysBtn').onclick = () => {
-  alwaysOn = !alwaysOn; $('alwaysBtn').classList.toggle('on', alwaysOn);
-  addMsg('tool', alwaysOn ? `Codewort aktiv – sag „${NAME}, …“` : 'Codewort aus');
+function setWake(on, silent) {
+  alwaysOn = on; $('alwaysBtn').classList.toggle('on', alwaysOn);
+  if (!silent) addMsg('tool', alwaysOn ? `Codewort aktiv – sag „${NAME}, …“` : 'Codewort aus');
   if (!alwaysOn) endConvo(true);
   alwaysOn ? startListening() : stopListening();
+}
+$('alwaysBtn').onclick = () => {
+  setWake(!alwaysOn);
+  fetch('/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' },     // Wahl merken
+    body: JSON.stringify({ WAKE_WORD: alwaysOn }) }).then(r => r.json()).then(c => { if (c && c.name) cfg = c; }).catch(() => {});
 };
 $('resetBtn').onclick = () => { stopSpeaking(); if (wsSend({ type: 'reset' })) { busy = false; $('log').innerHTML = ''; setState('idle'); } };
 $('stopBtn').onclick = () => stopAll();
