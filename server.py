@@ -223,11 +223,11 @@ def first_run_setup():
 
     tk.Label(root, text="Welches Gehirn soll Nova benutzen?", font=("Segoe UI", 14, "bold"),
              fg=fg, bg="#0b1020").pack(padx=24, pady=(20, 4), anchor="w")
-    tk.Label(root, text="Kannst du später jederzeit über ⚙ in Nova ändern.", font=("Segoe UI", 9),
+    tk.Label(root, text="Können Sie später jederzeit über ⚙ in Nova ändern.", font=("Segoe UI", 9),
              fg="#8899bb", bg="#0b1020").pack(padx=24, anchor="w")
 
     options = [
-        ("ollama", "Lokal mit Ollama", "Kostenlos, kein Key, läuft offline auf deinem PC.\n"
+        ("ollama", "Lokal mit Ollama", "Kostenlos, kein Key, läuft offline auf Ihrem PC.\n"
                                        "Braucht ca. 8 GB Grafikspeicher, etwas schwächer bei komplexen Aufgaben."),
         ("gemini", "Google Gemini", "Kostenloser Key von Google, sehr gut, kann Screenshots verstehen.\n"
                                     "Anfragen laufen über Google."),
@@ -1599,14 +1599,14 @@ async def claude_turn(client, role, text, history, send, ask, note=None):
         texts = [b.text for b in resp.content if b.type == "text" and b.text.strip()]
         uses = [b for b in resp.content if b.type == "tool_use"]
         if resp.stop_reason == "refusal":
-            return "Dabei kann ich dir leider nicht helfen."
+            return "Dabei kann ich Ihnen leider nicht helfen, Sir."
         if resp.stop_reason == "pause_turn":         # Websuche läuft bei Anthropic noch weiter -> fortsetzen
             continue
         if not uses:
             if not texts and resp.stop_reason == "max_tokens":
                 if role == "fast":
                     raise Escalate("Antwort zu lang für das schnelle Modell", done)
-                return "Die Antwort wurde zu lang, frag mich bitte etwas genauer."
+                return "Die Antwort wurde zu lang, Sir. Fragen Sie mich bitte etwas genauer."
             ctx["reply_spoken"] = bool(texts)        # wurde schon beim Streamen vorgelesen
             return "".join(b.text for b in resp.content if b.type == "text").strip() or "Erledigt."
         if texts:                                    # Zwischentext vor Werkzeugen ("Moment, ich schau nach")
@@ -1642,8 +1642,8 @@ async def run_claude(text, conv, send, ask):
     history = conv.claude_window()
     if only_override(text):
         conv.next_role = "fast" if re.search(OVERRIDE_FAST, text.lower()) else "strong"
-        return ("Alles klar, die nächste Frage beantworte ich gründlich mit dem starken Modell."
-                if conv.next_role == "strong" else "Alles klar, die nächste Frage beantworte ich schnell.")
+        return ("Sehr wohl, Sir. Die nächste Frage beantworte ich gründlich mit dem starken Modell."
+                if conv.next_role == "strong" else "Sehr wohl, Sir. Die nächste Frage beantworte ich schnell.")
     lim = limit_state()
     if lim["over"] and await ollama_usable():
         await send({"type": "model", "label": "🦙 Ollama (Limit)", "model": cfg("OLLAMA_MODEL")})
@@ -1656,10 +1656,10 @@ async def run_claude(text, conv, send, ask):
         reply = await claude_turn(client, role, text, history, send, ask)
     except Escalate as esc:
         if cfg("CLAUDE_ROUTING") == "fast":
-            return ("Das ist für das schnelle Modell zu schwierig. Stell das Routing in den Einstellungen auf "
-                    "automatisch, dann übernimmt das starke Modell solche Aufgaben.")
+            return ("Das ist für das schnelle Modell zu schwierig, Sir. Stellen Sie das Routing in den Einstellungen "
+                    "auf automatisch, dann übernimmt das starke Modell solche Aufgaben.")
         if limit_state()["over"]:
-            return "Das ist für das schnelle Modell zu schwierig, und dein Monatslimit ist erreicht."
+            return "Das ist für das schnelle Modell zu schwierig, und Ihr Monatslimit ist erreicht, Sir."
         print(f"Eskalation zu {cfg('CLAUDE_MODEL_STRONG')}: {esc.reason}")
         await send({"type": "tool", "text": f"zu schwierig für Haiku ({esc.reason}) – übernimmt Sonnet"})
         note = ("Ein schnelleres Modell ist an dieser Anfrage gescheitert. "
@@ -1723,17 +1723,17 @@ def claude_error_message(e):
     if code == 401:
         return "Der Claude-API-Key wurde abgelehnt – bitte über das Zahnrad prüfen."
     if code == 402 or "credit balance" in low or "billing" in low:
-        return "Dein Claude-Guthaben ist aufgebraucht. Lade es in der Anthropic-Konsole auf oder wechsle das Gehirn."
+        return "Ihr Claude-Guthaben ist aufgebraucht, Sir. Bitte laden Sie es in der Anthropic-Konsole auf oder wechseln Sie das Gehirn."
     if code == 403:
-        return "Dein Claude-Konto darf das gerade nicht. Schau bitte in der Anthropic-Konsole nach."
+        return "Ihr Claude-Konto darf das gerade nicht, Sir. Sehen Sie bitte in der Anthropic-Konsole nach."
     if code == 404:
-        return "Dieses Claude-Modell gibt es nicht – prüf bitte die Modellnamen in den Einstellungen."
+        return "Dieses Claude-Modell gibt es nicht, Sir. Bitte prüfen Sie die Modellnamen in den Einstellungen."
     if code == 429:
         if "spend" in low or not e.response.headers.get("retry-after"):
-            return "Das Ausgabenlimit deines Claude-Kontos ist erreicht. Das geht erst wieder, wenn es erhöht wird."
-        return "Ich habe gerade zu viele Anfragen geschickt. Warte kurz und frag dann nochmal."
+            return "Das Ausgabenlimit Ihres Claude-Kontos ist erreicht, Sir. Es geht erst weiter, wenn es erhöht wird."
+        return "Ich habe gerade zu viele Anfragen gestellt, Sir. Bitte warten Sie einen Moment und fragen Sie dann erneut."
     if code in (500, 502, 503, 504, 529):
-        return "Die Claude-Server sind gerade überlastet. Versuch es in ein, zwei Minuten nochmal."
+        return "Die Claude-Server sind gerade überlastet, Sir. Versuchen Sie es bitte in ein, zwei Minuten erneut."
     if code == 413:
         return "Die Anfrage war zu groß für Claude."
     return None
@@ -1820,7 +1820,7 @@ async def ollama_ready(send):
         except Exception:
             exe = ollama_installed()
             if not exe:
-                raise RuntimeError("Ollama ist nicht installiert. Hol es dir auf ollama.com/download "
+                raise RuntimeError("Ollama ist nicht installiert. Sie finden es auf ollama.com/download "
                                    "und starte Nova danach neu – oder wähle über ⚙ ein anderes Gehirn.")
             await send({"type": "status", "text": "starte Ollama"})
             subprocess.Popen([exe, "serve"], creationflags=0x08000000 if IS_WIN else 0,
@@ -1833,7 +1833,7 @@ async def ollama_ready(send):
                 except Exception:
                     pass
             else:
-                raise RuntimeError("Ollama startet nicht. Starte die Ollama-App einmal von Hand.")
+                raise RuntimeError("Ollama startet nicht. Bitte starten Sie die Ollama-App einmal von Hand.")
     names = {m["name"] for m in tags.get("models", [])}
     if model in names or f"{model}:latest" in names:
         return
@@ -2008,19 +2008,26 @@ def friendly_error(e):
     msg = claude_error_message(e)
     if msg:
         return msg
+    if getattr(e, "status_code", None) == 402 or "error code: 402" in str(e).lower():
+        if (cfg("PROVIDER") or "") == "gemini":
+            return ("Google verlangt eine Zahlung (Fehler 402), Sir: Für Ihren Gemini-Key ist die Abrechnung aktiv, "
+                    "aber es ist kein Guthaben vorhanden. Laden Sie in Google AI Studio unter Abrechnung auf – dann "
+                    "gelten auch die Credits Ihres Abos – oder nutzen Sie einen Key aus einem Projekt ohne Abrechnung "
+                    "für die kostenlose Stufe.")
+        return "Der KI-Anbieter verlangt eine Zahlung (Fehler 402), Sir. Bitte prüfen Sie Guthaben und Abrechnung."
     s = f"{type(e).__name__}: {e}"
     low = s.lower()
     if "401" in s or "authentication" in low or "api key not valid" in low or "api_key_invalid" in low:
-        return "Der API-Key wurde abgelehnt – bitte über ⚙ prüfen."
+        return "Der API-Key wurde abgelehnt, Sir. Bitte prüfen Sie ihn über das Zahnrad."
     if "429" in s or "rate" in low and "limit" in low or "quota" in low:
-        return "Limit erreicht (zu viele Anfragen). Kurz warten und nochmal versuchen."
+        return "Das Anfragelimit ist erreicht, Sir. Bitte warten Sie einen Moment und versuchen Sie es erneut."
     if is_overloaded(e):
-        return ("Die Server der KI sind gerade überlastet (Fehler 503). Das liegt nicht an dir – "
+        return ("Die Server der KI sind gerade überlastet (Fehler 503), Sir. Das liegt nicht an Ihnen – "
                 "versuch es in ein, zwei Minuten nochmal oder wechsle über ⚙ das Gehirn.")
     if "connect" in low and "11434" in low:
-        return "Ollama antwortet nicht. Läuft die Ollama-App?"
+        return "Ollama antwortet nicht, Sir. Läuft die Ollama-App?"
     if "does not support tools" in low:
-        return f"Das Modell {cfg('OLLAMA_MODEL')} kann keine Werkzeuge benutzen – wähle über ⚙ z. B. qwen3:8b."
+        return f"Das Modell {cfg('OLLAMA_MODEL')} kann keine Werkzeuge benutzen – bitte wählen Sie über ⚙ z. B. qwen3:8b."
     return s
 
 
@@ -2497,7 +2504,7 @@ async def ws_endpoint(ws: WebSocket):
                 speaker.cancel()
                 # verständlich ansagen statt abstürzen; technische Details stehen nur im Fenster
                 spoken = msg if (claude_error_message(e) or not re.match(r"^\w+(Error|Exception)\b", msg)) else \
-                    "Hoppla, da ist was schiefgegangen. Die Details stehen im Fenster."
+                    "Verzeihung, Sir, da ist etwas schiefgegangen. Die Details stehen im Fenster."
                 await speak(spoken, send)
             finally:
                 current["job"] = None
@@ -2956,7 +2963,7 @@ def selftest():
         import ctypes
         import overlay
         ov = overlay.Overlay(size=180, corner="top_right")
-        ov.update(state="speaking", level=0.6, label="spricht", caption="Discord ist offen. Willst du noch Musik dazu?")
+        ov.update(state="speaking", level=0.6, label="spricht", caption="Discord ist geöffnet, Sir. Wünschen Sie Musik dazu?")
         ov.version = VERSION
         ov.start(hotkeys=False)
         ov.show(True)

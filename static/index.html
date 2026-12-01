@@ -98,7 +98,7 @@
   <h3 id="cTitle" style="margin-top:0">Befehl ausführen?</h3>
   <pre id="cDetail"></pre>
   <div style="margin-top:14px"><button id="yes">Ja (Enter)</button><button id="no">Nein (Esc)</button>
-  <span style="font-size:12px;opacity:.6">…oder sag einfach „Ja“ oder „Nein“</span></div>
+  <span style="font-size:12px;opacity:.6">…oder sagen Sie einfach „Ja“ oder „Nein“</span></div>
 </div></div>
 
 <div id="settings"><div class="box">
@@ -166,7 +166,7 @@
   <span class="field">Mikrofon</span>
   <select id="sMic"></select>
   <div id="micMeter" style="height:4px;background:#ffffff14;border-radius:4px;margin-top:5px;overflow:hidden"><div id="micLevel" style="height:100%;width:0;background:var(--accent);transition:width .08s"></div></div>
-  <div style="font-size:11px;opacity:.6;margin-top:4px">Der Balken zeigt, ob das gewählte Mikrofon dich hört. (Nur bei der Edge-Spracherkennung nutzen ältere Edge-Versionen
+  <div style="font-size:11px;opacity:.6;margin-top:4px">Der Balken zeigt, ob das gewählte Mikrofon Sie hört. (Nur bei der Edge-Spracherkennung nutzen ältere Edge-Versionen
     trotzdem das Windows-Standardmikrofon: <a href="#" id="soundSettings">Windows-Soundeinstellungen ↗</a>)</div>
   <div class="row" style="gap:8px">
     <div style="flex:1"><span class="field">Rauschunterdrückung</span><select id="sNoise">
@@ -189,7 +189,7 @@
     <div style="flex:1"><span class="field">Suche bei Claude</span><select id="sClaudeSearch">
       <option value="server">Claude-Suchtool</option><option value="own">Eigene Suche</option></select></div>
     <div style="flex:1"><span class="field">Max. Suchen pro Frage</span><input type="text" id="sMaxSearch" inputmode="numeric"></div>
-    <div style="flex:1"><span class="field">Dein Ort (fürs Wetter)</span><input type="text" id="sCity" placeholder="z. B. Berlin"></div>
+    <div style="flex:1"><span class="field">Ihr Ort (fürs Wetter)</span><input type="text" id="sCity" placeholder="z. B. Berlin"></div>
   </div>
   <span class="field">PC-Steuerung &amp; Sicherheit</span>
   <div class="row" style="margin-top:0"><input type="checkbox" id="sConsole"> Freie Konsolen-Befehle erlauben (Nova erklärt sie und fragt immer vorher)</div>
@@ -211,7 +211,7 @@
   <div class="row" style="margin-top:6px">Begrüßung am Ende der Animation:
     <input type="text" id="sGreeting" style="flex:1" placeholder="leer = Nova bleibt still"></div>
   <div class="row"><input type="checkbox" id="sHotkeys"> Tastenkürzel: <b>Strg+Alt+N</b> Nova zeigen/verstecken, <b>Strg+Alt+Leertaste</b> sprechen (wirkt nach Neustart)</div>
-  <div class="row"><input type="checkbox" id="sBargeIn"> Unterbrechen erlauben (Nova verstummt, wenn du dazwischenredest)</div>
+  <div class="row"><input type="checkbox" id="sBargeIn"> Unterbrechen erlauben (Nova verstummt, wenn Sie dazwischenreden)</div>
   <span class="field">Updates</span>
   <div class="row" style="margin-top:0"><span id="verText"></span><button id="checkUpd" style="background:#ffffff14;color:inherit;border:1px solid #ffffff22;border-radius:8px;padding:5px 10px;cursor:pointer">Nach Updates suchen</button></div>
   <div id="updInfo"></div>
@@ -230,7 +230,7 @@ const IS_APP = new URLSearchParams(location.search).has('app');
 if (cfg.appWindow && !IS_APP) {
   // Altes Edge-Fenster aus einer früheren Version: Nova läuft jetzt als eigenes Programm.
   document.body.innerHTML = '<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;font-size:18px;line-height:1.6">' +
-    'Nova läuft jetzt als eigenes Programmfenster.<br>Dieses alte Fenster kannst du schließen.</div>';
+    'Nova läuft jetzt als eigenes Programmfenster.<br>Dieses alte Fenster können Sie schließen.</div>';
   setTimeout(() => window.close(), 1500);
   throw new Error('altes Fenster');
 }
@@ -604,11 +604,11 @@ function endConvo(silent) {
   if (!convo) return;
   convo = false; convoEnding = false;
   $('micBtn').classList.remove('convo');
-  if (!silent) addMsg('tool', alwaysOn ? `Gespräch beendet – sag „${NAME}“, wenn du wieder was willst` : 'Gespräch beendet');
+  if (!silent) addMsg('tool', alwaysOn ? `Gespräch beendet – sagen Sie „${NAME}“, wenn Sie wieder etwas brauchen` : 'Gespräch beendet');
   if (listening && !alwaysOn) { stopListening(); setState('idle'); }
   else if (listening) setState('listening', listenLabel());
 }
-const listenLabel = () => pendingConfirm ? 'ja oder nein?' : convo ? 'ich hör zu – rede einfach' : (alwaysOn ? `sag „${NAME}“…` : 'hört zu');
+const listenLabel = () => pendingConfirm ? 'ja oder nein?' : convo ? 'ich höre – sprechen Sie einfach' : (alwaysOn ? `„${NAME}“ sagen…` : 'hört zu');
 const isStopPhrase = t => /^\W*(hey\W+)?(nova\W+)?(stopp?|halt|hör (sofort |mal )?auf|aufhören|abbrechen|ruhe|sei (mal )?still|schluss|stop it|genug)\W*(nova)?\W*$/i.test(t);
 function parseYesNo(t) {
   const s = t.toLowerCase().replace(/^\W*(nova\W+)?/, '');
@@ -773,7 +773,7 @@ if (cfg.overlayAvailable) $('ovBtn').style.display = '';
 $('micBtn').onclick = () => { ensureAudio(); if (convo && listening && !cap?.speech) { endConvo(); return; } toggleListening(); };
 function setWake(on, silent) {
   alwaysOn = on; $('alwaysBtn').classList.toggle('on', alwaysOn);
-  if (!silent) addMsg('tool', alwaysOn ? `Codewort aktiv – sag „${NAME}, …“` : 'Codewort aus');
+  if (!silent) addMsg('tool', alwaysOn ? `Codewort aktiv – sagen Sie „${NAME}, …“` : 'Codewort aus');
   if (!alwaysOn) endConvo(true);
   alwaysOn ? startListening() : stopListening();
 }
@@ -957,7 +957,7 @@ function openSettings() {
 function loadMemory() {
   fetch('/memory').then(r => r.json()).then(m => {
     const box = $('memList'); box.innerHTML = '';
-    if (!m.items.length) { box.textContent = 'Nova hat sich noch nichts über dich gemerkt. Sag z. B. „Nova, merk dir, dass ich Max heiße“.'; return; }
+    if (!m.items.length) { box.textContent = 'Nova hat sich noch nichts über Sie gemerkt. Sagen Sie z. B. „Nova, merk dir, dass ich Max heiße“.'; return; }
     m.items.forEach(it => {
       const row = document.createElement('div'); row.className = 'mem';
       const t = document.createElement('span'); t.textContent = '• ' + it.fact;
@@ -1030,7 +1030,7 @@ function refreshUpdateInfo(check) {
     upd = u;
     $('verText').textContent = `Installiert: ${u.version}` + (u.latest ? ` · Neueste: ${u.latest}` : '');
     $('updInfo').textContent = u.available ? (u.canInstall ? 'Update verfügbar!' : 'Update verfügbar – nur die Nova.exe kann sich selbst aktualisieren.')
-                              : (u.error || (u.repo ? 'Du hast die neueste Version.' : ''));
+                              : (u.error || (u.repo ? 'Sie haben die neueste Version.' : ''));
     if (u.available && u.state === 'idle' && sessionStorageSafe('updDismissed') !== u.latest) {
       $('updText').textContent = `Update ${u.latest} verfügbar`;
       $('updBtn').textContent = u.canInstall ? 'Jetzt aktualisieren' : 'Auf GitHub ansehen';

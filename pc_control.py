@@ -346,7 +346,7 @@ def _volume_keys(action, level, step, err):
         pyautogui.press("volumeup", presses=max(0, int(level or 0)) // 2, interval=0.005)
         return f"Lautstärke ungefähr {level} %."
     pyautogui.press("volumeup" if action == "up" else "volumedown", presses=max(1, int(step or 10) // 2), interval=0.01)
-    return "Hab's lauter gemacht." if action == "up" else "Hab's leiser gemacht."
+    return "Lauter gestellt." if action == "up" else "Leiser gestellt."
 
 
 def media(action):
@@ -395,7 +395,7 @@ def power(action):
         return "Der PC fährt in 10 Sekunden herunter."
     if action == "logoff":
         _run(["shutdown", "/l"])
-        return "Du wirst abgemeldet."
+        return "Sie werden abgemeldet."
     if action == "cancel":
         code, _ = _run(["shutdown", "/a"])
         return "Herunterfahren abgebrochen." if code == 0 else "Es war nichts zum Abbrechen geplant."
