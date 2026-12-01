@@ -117,6 +117,8 @@ DEFAULTS = {
     "BARGE_IN": "1",                           # Nova verstummt, wenn du dazwischenredest
     "CONVO_MODE": "1",                         # nach der Antwort ohne Codewort weiter zuhören
     "WAKE_WORD": "1",                          # dauerhaft auf "Nova" lauschen (Codewort-Knopf)
+    "NOISE_REDUCTION": "normal",               # off | normal (Mikrofon-Filter) | strong (+ Rauschentfernung in Nova)
+    "MIC_GATE": "off",                         # Hintergrund ignorieren: off | medium | strong (nur nahe Stimme)
     "CONVO_TIMEOUT": "8",                      # Sekunden Stille, bis das Gespräch endet
     "OVERLAY_AUTO": "1",                       # Partikel-Kugel einblenden, wenn Nova im Hintergrund ist
     "OVERLAY_SIZE": "180",
@@ -150,7 +152,7 @@ CLAUDE_SETTING_KEYS = ("CLAUDE_ROUTING", "CLAUDE_MODEL_FAST", "CLAUDE_MODEL_STRO
                        "CLAUDE_PRICE_SEARCH", "SEARCH_PROVIDER", "SEARCH_COUNTRY", "SEARCH_CITY",
                        "ALLOW_CONSOLE", "PERSONALITY_FILE", "MEMORY_ENABLED", "BARGE_IN", "CONVO_MODE", "CONVO_TIMEOUT",
                        "OVERLAY_AUTO", "OVERLAY_SIZE", "OVERLAY_CORNER", "HOTKEYS", "STARTUP_ANIMATION", "GREETING",
-                       "WAKE_WORD")
+                       "WAKE_WORD", "NOISE_REDUCTION", "MIC_GATE")
 CLEARABLE_KEYS = ("CLAUDE_LIMIT_USD", "SEARCH_CITY", "PERSONALITY_FILE", "GREETING")      # dürfen leer gespeichert werden
 
 
@@ -1948,6 +1950,9 @@ def transcribe(pcm16: bytes) -> str:
     audio = np.frombuffer(pcm16, dtype=np.int16).astype(np.float32) / 32768.0
     if audio.size < 16000 * 0.3:
         return ""
+    if cfg("NOISE_REDUCTION") == "strong":                # gleichmäßiges Rauschen herausrechnen
+        from audio_clean import reduce_noise
+        audio = reduce_noise(audio, 2.0)
     model = stt_model()
     with _stt_lock:
         segs, _info = model.transcribe(audio, language="de", beam_size=2, vad_filter=True,
@@ -2193,6 +2198,9 @@ async def settings(req: Request):
     if values.get("STT_ENGINE", "whisper") not in ("whisper", "browser") or \
             values.get("STT_MODEL", "small") not in STT_SIZES or values.get("WINDOW_MODE", "app") not in ("app", "edge"):
         return JSONResponse({"error": "ungültiger Wert"}, status_code=400)
+    if values.get("NOISE_REDUCTION", "normal") not in ("off", "normal", "strong") or \
+            values.get("MIC_GATE", "off") not in ("off", "medium", "strong"):
+        return JSONResponse({"error": "ungültige Mikrofon-Einstellung"}, status_code=400)
     if values.get("OVERLAY_CORNER", "top_right") not in ("top_right", "top_left", "bottom_right", "bottom_left"):
         return JSONResponse({"error": "ungültige Ecke"}, status_code=400)
     if "AUTOSTART" in data:
@@ -2848,7 +2856,13 @@ def selftest():
         text = transcribe(bytes(pcm))
         if "spotify" not in text.lower():
             raise RuntimeError(f"falsch erkannt: {text!r}")
-        return f"erkannt: {text!r}"
+        # dieselbe Sprache mit kräftigem Lüfterrauschen + Rauschentfernung
+        clean = np.frombuffer(bytes(pcm), np.int16).astype(np.float32) / 32768
+        noisy = clean + np.random.default_rng(1).normal(0, np.abs(clean).mean() * 1.2, clean.size).astype(np.float32)
+        os.environ["NOISE_REDUCTION"] = "strong"
+        noisy_text = transcribe((np.clip(noisy, -1, 1) * 32767).astype(np.int16).tobytes())
+        os.environ["NOISE_REDUCTION"] = "normal"
+        return f"erkannt: {text!r} | mit Rauschen + Rauschentfernung: {noisy_text!r}"
 
     def bundled_libs():
         import send2trash  # noqa: F401
