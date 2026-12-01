@@ -2257,7 +2257,8 @@ def set_autostart(on):
             raise RuntimeError("Autostart geht nur mit der Nova.exe unter Windows.")
         return
     import winreg
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+    # CreateKeyEx legt den Run-Schlüssel an, falls es ihn (frisches Windows) noch nicht gibt
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE | winreg.KEY_QUERY_VALUE) as k:
         if on:
             winreg.SetValueEx(k, "Nova", 0, winreg.REG_SZ, autostart_command())
         else:

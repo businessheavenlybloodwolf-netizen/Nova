@@ -96,11 +96,13 @@ jobs:
             Shot "overlay_intro_desktop.png"
             Start-Sleep 3
             Add-Type -Name U -Namespace W -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern System.IntPtr FindWindow(string c, string t); [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);'
-            $h = [W.U]::FindWindow("NovaOverlayWindow", $null)
+            $h = [W.U]::FindWindow("NovaOverlayWindow", "Nova Overlay")
             Write-Host "Overlay-Fenster: $h sichtbar: $([W.U]::IsWindowVisible($h))"
             Shot "overlay_desktop.png"
           }
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force testbilder | Out-Null
+          Copy-Item "$d\*.png", "$d\selftest.txt", "$d\nova.log" testbilder -ErrorAction SilentlyContinue
           Get-Content "$d\nova.log" -Tail 25 -ErrorAction SilentlyContinue
           if (-not $ok) { Write-Host "Fenster hat sich nicht verbunden"; exit 1 }
           Write-Host "Programmfenster offen und mit Nova verbunden."
@@ -110,9 +112,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: nova-testbilder
-          path: |
-            ${{ env.APPDATA }}/Nova/*.png
-            ${{ env.APPDATA }}/Nova/selftest.txt
+          path: testbilder/
           retention-days: 7
 
       - name: Update-Neustart testen (wie alte und neue Versionen)
