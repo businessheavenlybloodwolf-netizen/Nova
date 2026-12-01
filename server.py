@@ -115,6 +115,8 @@ DEFAULTS = {
     "PERSONALITY_FILE": "",                    # leer = %APPDATA%\Nova\personality.txt
     "MEMORY_ENABLED": "1",
     "BARGE_IN": "1",                           # Nova verstummt, wenn du dazwischenredest
+    "CONVO_MODE": "1",                         # nach der Antwort ohne Codewort weiter zuhören
+    "CONVO_TIMEOUT": "8",                      # Sekunden Stille, bis das Gespräch endet
     "TTS_VOICE": "de-DE-ConradNeural",
     "TTS_RATE": "+8%",
     "CONFIRM_COMMANDS": "1",
@@ -138,7 +140,7 @@ CLAUDE_SETTING_KEYS = ("CLAUDE_ROUTING", "CLAUDE_MODEL_FAST", "CLAUDE_MODEL_STRO
                        "CLAUDE_MAX_TOKENS_FAST", "CLAUDE_MAX_TOKENS_STRONG",
                        "CLAUDE_SEARCH", "CLAUDE_SEARCH_TOOL_FAST", "CLAUDE_SEARCH_TOOL_STRONG", "WEB_SEARCH_MAX_USES",
                        "CLAUDE_PRICE_SEARCH", "SEARCH_PROVIDER", "SEARCH_COUNTRY", "SEARCH_CITY",
-                       "ALLOW_CONSOLE", "PERSONALITY_FILE", "MEMORY_ENABLED", "BARGE_IN")
+                       "ALLOW_CONSOLE", "PERSONALITY_FILE", "MEMORY_ENABLED", "BARGE_IN", "CONVO_MODE", "CONVO_TIMEOUT")
 CLEARABLE_KEYS = ("CLAUDE_LIMIT_USD", "SEARCH_CITY", "PERSONALITY_FILE")      # dürfen leer gespeichert werden
 
 
@@ -1048,6 +1050,7 @@ def system_prompt_parts(provider):
 Wenn etwas am PC erledigt werden soll, mach es mit den Werkzeugen, statt zu erklären, wie es geht. {see} {console}
 Lösch-, Überschreib- und Herunterfahr-Aktionen bestätigt das System automatisch beim Nutzer – ruf das Werkzeug einfach auf. Bei Nachrichten, E-Mails, Käufen oder Sicherheitseinstellungen fragst du vorher selbst nach.
 Für aktuelle Infos (Nachrichten, Wetter, Preise, Öffnungszeiten, Ergebnisse) suchst du im Web, liest bei Bedarf die besten Treffer und fasst in eigenen Worten zusammen. Gesprochen bleibst du dabei kurz (2-4 Sätze), ohne Links vorzulesen. Gibt es deutlich mehr Infos, frag "Soll ich dir mehr Details geben?" oder zeig sie mit show_details im Fenster.
+Ihr redet per Sprache hin und her wie in einem echten Gespräch: Nach deiner Antwort hört Nova automatisch weiter zu. Verabschiedet sich der Nutzer, verabschiede dich kurz und locker.
 Benutzerordner: {Path.home()}"""
     p = load_personality() + "\n\n" + rules
     if provider == "claude":
@@ -2152,7 +2155,7 @@ async def settings(req: Request):
     for k in CLEARABLE_KEYS:                         # leer = kein Limit / Standard
         if k in data:
             values[k] = str(data[k] or "").strip()
-    for k in ("ALLOW_CONSOLE", "MEMORY_ENABLED", "BARGE_IN"):
+    for k in ("ALLOW_CONSOLE", "MEMORY_ENABLED", "BARGE_IN", "CONVO_MODE"):
         if k in data:
             values[k] = "1" if data[k] in (True, "1", 1, "true") else "0"
     if "SEARCH_API_KEY" in data and str(data["SEARCH_API_KEY"]).strip():

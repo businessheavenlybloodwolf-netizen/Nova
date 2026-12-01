@@ -35,6 +35,7 @@
   #bar button{background:#ffffff0d;border:1px solid #ffffff1a;color:inherit;border-radius:999px;padding:9px 14px;font-size:14px;cursor:pointer;transition:.2s}
   #bar button:hover{background:#ffffff22}
   #bar button.on{background:var(--accent);color:#02030a;border-color:transparent}
+  #bar button.convo{box-shadow:0 0 0 2px var(--accent),0 0 18px var(--accent)}
   #text{background:transparent;border:none;outline:none;color:inherit;font-size:14px;width:260px;padding:0 10px}
   #cam{position:fixed;right:16px;bottom:16px;width:240px;height:180px;border-radius:14px;overflow:hidden;border:1px solid #ffffff1f;background:#000;display:none}
   #cam video,#cam canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
@@ -188,6 +189,8 @@
   <div class="row" style="margin-top:0;gap:14px"><button class="small" id="editPersona">Persönlichkeit bearbeiten ↗</button>
     <label><input type="checkbox" id="sMemory"> Gedächtnis an</label></div>
   <div id="memList" class="usage"></div>
+  <div class="row"><input type="checkbox" id="sConvo"> Gesprächsmodus: nach Novas Antwort ohne Codewort weiter zuhören –
+    Ende nach <input type="text" id="sConvoTime" inputmode="numeric" style="width:44px!important;padding:4px!important"> s Stille oder „tschüss“</div>
   <div class="row"><input type="checkbox" id="sBargeIn"> Unterbrechen erlauben (Nova verstummt, wenn du dazwischenredest)</div>
   <span class="field">Updates</span>
   <div class="row" style="margin-top:0"><span id="verText"></span><button id="checkUpd" style="background:#ffffff14;color:inherit;border:1px solid #ffffff22;border-radius:8px;padding:5px 10px;cursor:pointer">Nach Updates suchen</button></div>
@@ -349,7 +352,13 @@ function playNext() {
 function afterSpeech() {
   if (pendingConfirm && confirmVoice) { setState('thinking', 'wartet auf ja/nein'); startListening(); return; }
   if (busy) { setState('thinking'); return; }
-  setState('idle'); resumeIfAlways();
+  setState('idle');
+  if (convoEnding) endConvo();
+  else if (convo && lastVoiceInput) {
+    convoSince = performance.now();
+    if (!alwaysOn) { setTimeout(() => { if (convo && !busy && !speaking && !listening) startListening(); }, 250); return; }
+  }
+  resumeIfAlways();
 }
 function playAudioItem(b64) {
   ensureAudio();
@@ -436,7 +445,10 @@ function onFrame(buf) {
       if (overVoice && cfg.BARGE_IN !== '0') { bargeIn(cap); return; }
       if (cap.mode === 'listen') $('interim').textContent = '🎙 …';
     }
-    else if (cap.mode === 'listen' && !alwaysOn && !pendingConfirm && cap.t > 9000) { stopListening(); setState('idle'); }   // nichts gesagt
+    else if (cap.mode === 'listen' && !pendingConfirm) {
+      if (convo && cap.t > convoTimeout()) endConvo();                      // eine Weile still -> Gespräch vorbei
+      else if (!alwaysOn && !convo && cap.t > 9000) { stopListening(); setState('idle'); }   // nichts gesagt
+    }
     return;
   }
   cap.chunks.push(buf); cap.speechMs += ms;
@@ -484,7 +496,7 @@ async function startListeningWhisper() {
   finally { starting = false; }
   if (listening) return;
   cap = newCap(); listening = true;
-  setState('listening', alwaysOn ? `sag „${NAME}“…` : 'hört zu');
+  setState('listening', listenLabel());
 }
 async function startListening() {
   if (useWhisper()) return startListeningWhisper();
@@ -511,9 +523,13 @@ async function startListening() {
   rec.onend = () => {
     listening = false; $('interim').textContent = '';
     if (state === 'listening') setState('idle');
+    if (convo && !busy && !speaking) {                 // Edge-Erkennung: Gespräch fortsetzen oder beenden
+      if (performance.now() - convoSince > convoTimeout()) endConvo();
+      else if (!alwaysOn) setTimeout(() => { if (convo && !busy && !speaking && !listening) startListening(); }, 250);
+    }
     resumeIfAlways();
   };
-  try { track ? rec.start(track) : rec.start(); listening = true; setState('listening', alwaysOn ? `sag „${NAME}“…` : 'hört zu'); } catch {}
+  try { track ? rec.start(track) : rec.start(); listening = true; setState('listening', listenLabel()); } catch {}
 }
 function stopListening() {
   if (rec && listening) { try { rec.abort(); } catch {} }
@@ -524,6 +540,26 @@ function toggleListening() {
   listening ? stopListening() : startListening();
 }
 function resumeIfAlways() { if (alwaysOn && !busy && !speaking && !listening) setTimeout(() => { if (!listening && !busy && !speaking) startListening(); }, 350); }
+/* ---- Gesprächsmodus: einmal "Nova" (oder Mikro) – danach einfach hin und her reden ---- */
+let convo = false, convoEnding = false, convoSince = 0, lastVoiceInput = false;
+const convoOn = () => cfg.CONVO_MODE !== '0';
+const convoTimeout = () => Math.max(3, parseFloat(String(cfg.CONVO_TIMEOUT || '8').replace(',', '.')) || 8) * 1000;
+const isGoodbye = t => /\b(tschüss|tschüs|tschau|ciao|bis (später|dann|morgen|bald|gleich)|gute nacht|das war'?s|das wars|danke,? das (reicht|wars|war'?s)|schluss für heute|wir hören uns|mach'?s gut)\b/i.test(t);
+function startConvo() {
+  if (!convoOn()) return;
+  if (!convo) { convo = true; convoEnding = false; }
+  convoSince = performance.now();
+  $('micBtn').classList.add('convo');
+}
+function endConvo(silent) {
+  if (!convo) return;
+  convo = false; convoEnding = false;
+  $('micBtn').classList.remove('convo');
+  if (!silent) addMsg('tool', alwaysOn ? `Gespräch beendet – sag „${NAME}“, wenn du wieder was willst` : 'Gespräch beendet');
+  if (listening && !alwaysOn) { stopListening(); setState('idle'); }
+  else if (listening) setState('listening', listenLabel());
+}
+const listenLabel = () => convo ? 'ich hör zu – rede einfach' : (alwaysOn ? `sag „${NAME}“…` : 'hört zu');
 const isStopPhrase = t => /^\W*(hey\W+)?(nova\W+)?(stopp?|halt|hör (sofort |mal )?auf|aufhören|abbrechen|ruhe|sei (mal )?still|schluss|stop it|genug)\W*(nova)?\W*$/i.test(t);
 function parseYesNo(t) {
   const s = t.toLowerCase().replace(/^\W*(nova\W+)?/, '');
@@ -540,12 +576,18 @@ function handleFinal(text) {
     if (yes === null) { ding(); setTimeout(() => startListening(), 300); return; }
     answerConfirm(yes); return;
   }
-  if (alwaysOn) {
-    const low = text.toLowerCase(), key = NAME.toLowerCase(), idx = low.indexOf(key);
+  const low = text.toLowerCase(), key = NAME.toLowerCase(), idx = low.indexOf(key);
+  if (alwaysOn && !convo) {
     if (idx < 0) return;                       // Codewort fehlt -> ignorieren
     text = text.slice(idx + key.length).replace(/^[\s,.!?]+/, '');
-    if (!text) { ding(); return; }             // nur Name gesagt -> kurz bestätigen
+    startConvo();                              // ab jetzt ohne Codewort weiterreden
+    if (!text) { ding(); setState('listening', listenLabel()); return; }   // nur Name gesagt -> "ich hör zu"
+  } else {
+    if (idx >= 0 && idx < 3) text = text.slice(idx + key.length).replace(/^[\s,.!?]+/, '') || text;
+    startConvo();
   }
+  if (convo && isGoodbye(text)) convoEnding = true;   // Nova verabschiedet sich noch, dann Ende
+  lastVoiceInput = true;
   sendUser(text);
 }
 function ding() {
@@ -586,6 +628,7 @@ function wsSend(obj) {
   addMsg('error', 'Keine Verbindung zu Nova – einen Moment, ich verbinde neu…'); return false;
 }
 function stopAll() {
+  endConvo(true);
   const wasConfirm = pendingConfirm;
   if (pendingConfirm) { pendingConfirm = null; $('confirm').style.display = 'none'; }
   stopSpeaking();
@@ -634,15 +677,16 @@ $('yes').onclick = () => answerConfirm(true);
 $('no').onclick = () => answerConfirm(false);
 
 /* ================= Bedienung ================= */
-$('micBtn').onclick = () => { ensureAudio(); toggleListening(); };
+$('micBtn').onclick = () => { ensureAudio(); if (convo && listening && !cap?.speech) { endConvo(); return; } toggleListening(); };
 $('alwaysBtn').onclick = () => {
   alwaysOn = !alwaysOn; $('alwaysBtn').classList.toggle('on', alwaysOn);
   addMsg('tool', alwaysOn ? `Codewort aktiv – sag „${NAME}, …“` : 'Codewort aus');
+  if (!alwaysOn) endConvo(true);
   alwaysOn ? startListening() : stopListening();
 };
 $('resetBtn').onclick = () => { stopSpeaking(); if (wsSend({ type: 'reset' })) { busy = false; $('log').innerHTML = ''; setState('idle'); } };
 $('stopBtn').onclick = () => stopAll();
-$('text').addEventListener('keydown', e => { if (e.key === 'Enter') { sendUser(e.target.value); e.target.value = ''; } });
+$('text').addEventListener('keydown', e => { if (e.key === 'Enter') { lastVoiceInput = false; sendUser(e.target.value); e.target.value = ''; } });
 addEventListener('keydown', e => {
   if ($('settings').style.display === 'flex') { if (e.key === 'Escape') { stopMeter(); $('settings').style.display = 'none'; } return; }
   if (pendingConfirm) { if (e.key === 'Enter') answerConfirm(true); if (e.key === 'Escape') answerConfirm(false); return; }
@@ -801,6 +845,7 @@ function openSettings() {
   $('sSearchKey').value = ''; $('sSearchKey').placeholder = cfg.hasSearchKey ? 'gespeichert ✓ (leer lassen = behalten)' : 'Brave- oder Tavily-Key';
   $('sMaxSearch').value = cfg.WEB_SEARCH_MAX_USES || '3'; $('sCity').value = cfg.SEARCH_CITY || '';
   $('sMemory').checked = cfg.MEMORY_ENABLED !== '0'; $('sBargeIn').checked = cfg.BARGE_IN !== '0';
+  $('sConvo').checked = cfg.CONVO_MODE !== '0'; $('sConvoTime').value = cfg.CONVO_TIMEOUT || '8';
   loadMemory();
   $('olNote').innerHTML = cfg.ollamaInstalled ? '✓ installiert' : '<a href="https://ollama.com/download" target="_blank">Ollama installieren ↗</a>';
   $('settings').style.display = 'flex';
@@ -928,6 +973,7 @@ $('sSave').onclick = async () => {
     SEARCH_PROVIDER: $('sSearchProv').value, SEARCH_API_KEY: $('sSearchKey').value, CLAUDE_SEARCH: $('sClaudeSearch').value,
     WEB_SEARCH_MAX_USES: $('sMaxSearch').value, SEARCH_CITY: $('sCity').value,
     MEMORY_ENABLED: $('sMemory').checked, BARGE_IN: $('sBargeIn').checked,
+    CONVO_MODE: $('sConvo').checked, CONVO_TIMEOUT: $('sConvoTime').value,
     MIC_DEVICE: $('sMic').value, CAM_DEVICE: $('sCam').value, WINDOW_MODE: $('sWin').value,
     STT_ENGINE: $('sStt').value.split(':')[0], STT_MODEL: $('sStt').value.split(':')[1] || cfg.STT_MODEL || 'small' };
   const oldWin = cfg.WINDOW_MODE;

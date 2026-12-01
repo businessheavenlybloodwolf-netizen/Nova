@@ -73,6 +73,9 @@ Dateien:      "Such die Rechnung vom Dezember", "Zeig sie im Explorer", "Benenne
 Erinnerungen: "Erinnere mich in 20 Minuten an die Pizza", "Weck mich um 7:30", "Welche Timer laufen?"
 Gedächtnis:   "Nova, merk dir, dass ich Max heiße" / "Nova, vergiss das mit ..." / "Was weißt du über mich?"
               (Nova merkt sich auch von selbst Dinge, die du erzählst; ansehen/löschen unter ⚙)
+Gespräch:     Einmal "Nova, ..." sagen (oder Mikro/Leertaste) – danach einfach weiterreden, ohne "Nova".
+              Nova hört nach jeder Antwort automatisch zu. Ende: ein paar Sekunden still sein oder
+              "tschüss" / "danke, das war's" sagen. Der Mikro-Knopf leuchtet, solange das Gespräch läuft.
 Stopp:        "Nova, stopp" bricht alles sofort ab – auch während Nova sucht oder spricht.
 Unterbrechen: Einfach losreden, während Nova spricht – sie verstummt und hört zu (abschaltbar unter ⚙).
 
