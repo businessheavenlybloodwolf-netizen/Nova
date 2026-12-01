@@ -76,6 +76,12 @@ Gedächtnis:   "Nova, merk dir, dass ich Max heiße" / "Nova, vergiss das mit ..
 Gespräch:     Einmal "Nova, ..." sagen (oder Mikro/Leertaste) – danach einfach weiterreden, ohne "Nova".
               Nova hört nach jeder Antwort automatisch zu. Ende: ein paar Sekunden still sein oder
               "tschüss" / "danke, das war's" sagen. Der Mikro-Knopf leuchtet, solange das Gespräch läuft.
+Overlay:      Ist Nova im Hintergrund, schwebt oben rechts die Partikel-Kugel über allen Programmen
+              (Farbe = Zustand, darunter kurze Untertitel). Klicks gehen durch die Kugel hindurch.
+              "🫧 Overlay" = Nova nur noch als Kugel. Strg+Alt+N = Nova zeigen/verstecken,
+              Strg+Alt+Leertaste = sprechen – von überall. Wird Nova im Overlay-Modus beendet,
+              startet sie beim nächsten Mal wieder als Overlay (mit Cyber-Startanimation).
+Autostart:    ⚙ -> "Mit Windows starten".
 Stopp:        "Nova, stopp" bricht alles sofort ab – auch während Nova sucht oder spricht.
 Unterbrechen: Einfach losreden, während Nova spricht – sie verstummt und hört zu (abschaltbar unter ⚙).
 

@@ -121,6 +121,8 @@ DEFAULTS = {
     "OVERLAY_SIZE": "180",
     "OVERLAY_CORNER": "top_right",             # top_right | top_left | bottom_right | bottom_left
     "HOTKEYS": "1",                            # Strg+Alt+N / Strg+Alt+Leertaste
+    "STARTUP_ANIMATION": "1",                  # Cyber-Startanimation beim Öffnen und beim Overlay-Start
+    "LAST_MODE": "window",                     # window | overlay – so startet Nova beim nächsten Mal
     "TTS_VOICE": "de-DE-ConradNeural",
     "TTS_RATE": "+8%",
     "CONFIRM_COMMANDS": "1",
@@ -145,7 +147,7 @@ CLAUDE_SETTING_KEYS = ("CLAUDE_ROUTING", "CLAUDE_MODEL_FAST", "CLAUDE_MODEL_STRO
                        "CLAUDE_SEARCH", "CLAUDE_SEARCH_TOOL_FAST", "CLAUDE_SEARCH_TOOL_STRONG", "WEB_SEARCH_MAX_USES",
                        "CLAUDE_PRICE_SEARCH", "SEARCH_PROVIDER", "SEARCH_COUNTRY", "SEARCH_CITY",
                        "ALLOW_CONSOLE", "PERSONALITY_FILE", "MEMORY_ENABLED", "BARGE_IN", "CONVO_MODE", "CONVO_TIMEOUT",
-                       "OVERLAY_AUTO", "OVERLAY_SIZE", "OVERLAY_CORNER", "HOTKEYS")
+                       "OVERLAY_AUTO", "OVERLAY_SIZE", "OVERLAY_CORNER", "HOTKEYS", "STARTUP_ANIMATION")
 CLEARABLE_KEYS = ("CLAUDE_LIMIT_USD", "SEARCH_CITY", "PERSONALITY_FILE")      # dürfen leer gespeichert werden
 
 
@@ -2101,7 +2103,8 @@ def public_config():
         "MIC_DEVICE": cfg("MIC_DEVICE"), "CAM_DEVICE": cfg("CAM_DEVICE"),
         "STT_ENGINE": cfg("STT_ENGINE"), "STT_MODEL": cfg("STT_MODEL"), "WINDOW_MODE": cfg("WINDOW_MODE"),
         "appWindow": bool(WINDOW["win"]), "hasSearchKey": bool(os.getenv("SEARCH_API_KEY")),
-        "overlayAvailable": bool(OVERLAY["ov"]), "hotkeys": OVERLAY["ov"].hotkeys_ok if OVERLAY["ov"] else [],
+        "overlayAvailable": bool(OVERLAY["ov"]), "autostart": autostart_enabled(),
+        "autostartPossible": bool(FROZEN and IS_WIN), "hotkeys": OVERLAY["ov"].hotkeys_ok if OVERLAY["ov"] else [],
         "personalityPath": str(personality_path()),
         "hasGeminiKey": bool(os.getenv("GEMINI_API_KEY")), "hasClaudeKey": bool(os.getenv("ANTHROPIC_API_KEY")),
         "ollamaInstalled": bool(ollama_installed()), "version": _bundled_text("version.txt", "dev"),
@@ -2164,7 +2167,7 @@ async def settings(req: Request):
     for k in CLEARABLE_KEYS:                         # leer = kein Limit / Standard
         if k in data:
             values[k] = str(data[k] or "").strip()
-    for k in ("ALLOW_CONSOLE", "MEMORY_ENABLED", "BARGE_IN", "CONVO_MODE", "OVERLAY_AUTO", "HOTKEYS"):
+    for k in ("ALLOW_CONSOLE", "MEMORY_ENABLED", "BARGE_IN", "CONVO_MODE", "OVERLAY_AUTO", "HOTKEYS", "STARTUP_ANIMATION"):
         if k in data:
             values[k] = "1" if data[k] in (True, "1", 1, "true") else "0"
     if "SEARCH_API_KEY" in data and str(data["SEARCH_API_KEY"]).strip():
@@ -2188,6 +2191,11 @@ async def settings(req: Request):
         return JSONResponse({"error": "ungültiger Wert"}, status_code=400)
     if values.get("OVERLAY_CORNER", "top_right") not in ("top_right", "top_left", "bottom_right", "bottom_left"):
         return JSONResponse({"error": "ungültige Ecke"}, status_code=400)
+    if "AUTOSTART" in data:
+        try:
+            set_autostart(data["AUTOSTART"] in (True, "1", 1, "true"))
+        except Exception as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
     save_settings(values)
     _gemini_model_cache.clear()
     if OVERLAY["ov"]:
@@ -2222,6 +2230,43 @@ WINDOW = {"win": None}
 OVERLAY = {"ov": None, "forced": False, "loop": None}
 
 
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+
+def autostart_command():
+    return f'"{EXE_PATH}" --autostart'
+
+
+def autostart_enabled():
+    if not (IS_WIN and FROZEN):
+        return False
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+            val, _ = winreg.QueryValueEx(k, "Nova")
+        return str(EXE_PATH).lower() in str(val).lower()
+    except OSError:
+        return False
+
+
+def set_autostart(on):
+    """Trägt Nova in den Windows-Autostart ein (nur für den angemeldeten Benutzer, keine Admin-Rechte nötig)."""
+    if not (IS_WIN and FROZEN):
+        if on:
+            raise RuntimeError("Autostart geht nur mit der Nova.exe unter Windows.")
+        return
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+        if on:
+            winreg.SetValueEx(k, "Nova", 0, winreg.REG_SZ, autostart_command())
+        else:
+            try:
+                winreg.DeleteValue(k, "Nova")
+            except FileNotFoundError:
+                pass
+    log_action("autostart", {"an": bool(on)}, "ok")
+
+
 def overlay_hotkey(action):
     """Läuft im Overlay-Thread, wenn ein globales Tastenkürzel gedrückt wurde."""
     import overlay
@@ -2252,9 +2297,15 @@ def overlay_watcher():
             if not main:
                 ov.show(OVERLAY["forced"])
                 continue
+            if OVERLAY.get("start_as_overlay"):            # zuletzt im Overlay-Modus beendet -> so wieder starten
+                OVERLAY["start_as_overlay"] = False
+                OVERLAY["forced"], OVERLAY["forced_at"] = True, time.time()
+                overlay.minimize(main)
+                continue
             in_front = overlay.foreground_is_own() and not overlay.is_minimized(main)
             if OVERLAY["forced"] and in_front and time.time() - OVERLAY.get("forced_at", 0) > 1.5:
                 OVERLAY["forced"] = False                     # Nova wieder vorne -> Overlay-Modus vorbei
+                save_settings({"LAST_MODE": "window"})
             ov.show(OVERLAY["forced"] or (cfg("OVERLAY_AUTO") == "1" and not in_front))
         except Exception as e:
             print("Overlay-Wächter:", e)
@@ -2268,8 +2319,12 @@ def start_overlay():
     try:
         import overlay
         ov = overlay.Overlay(on_hotkey=overlay_hotkey, size=cfg("OVERLAY_SIZE"), corner=cfg("OVERLAY_CORNER"))
+        ov.version = VERSION if VERSION != "dev" else ""
         ov.start(hotkeys=cfg("HOTKEYS") == "1")
         OVERLAY["ov"] = ov
+        OVERLAY["start_as_overlay"] = cfg("LAST_MODE") == "overlay"
+        if cfg("STARTUP_ANIMATION") == "1":
+            ov.play_intro()
         threading.Thread(target=overlay_watcher, daemon=True, name="nova-overlay-watch").start()
     except Exception as e:
         print("Overlay nicht verfügbar:", repr(e))
@@ -2282,6 +2337,9 @@ async def overlay_mode(req: Request):
     if not OVERLAY["ov"]:
         return JSONResponse({"ok": False, "error": "Das Overlay gibt es nur im eigenen Programmfenster unter Windows."})
     OVERLAY["forced"], OVERLAY["forced_at"] = on, time.time()
+    save_settings({"LAST_MODE": "overlay" if on else "window"})
+    if on and cfg("STARTUP_ANIMATION") == "1":
+        OVERLAY["ov"].play_intro()
     if on:
         import overlay
         main = overlay.own_main_window(cfg("ASSISTANT_NAME"))
@@ -2821,9 +2879,17 @@ def selftest():
         import overlay
         ov = overlay.Overlay(size=180, corner="top_right")
         ov.update(state="speaking", level=0.6, label="spricht", caption="Discord ist offen. Willst du noch Musik dazu?")
+        ov.version = VERSION
         ov.start(hotkeys=False)
         ov.show(True)
-        time.sleep(2.0)
+        ov.play_intro()
+        time.sleep(1.9)
+        try:
+            from PIL import ImageGrab
+            ImageGrab.grab(all_screens=True).save(DATA_DIR / "overlay_intro_selftest.png")
+        except Exception as e:
+            print("Intro-Foto:", e)
+        time.sleep(2.6)
         if not ov.ok or not ov.hwnd:
             raise RuntimeError(ov.error or "Fenster nicht erstellt")
         u32 = ctypes.windll.user32
@@ -2860,6 +2926,18 @@ def selftest():
     check("Systeminfo & Programme", pc_info, required=False)
     check("Lautstärke auslesen", audio, required=False)
     check("Overlay-Fenster (Kugel über allen Programmen)", overlay_check, required=False)
+
+    def autostart_check():
+        if not (IS_WIN and FROZEN):
+            return "nur mit der Nova.exe unter Windows"
+        before = autostart_enabled()
+        set_autostart(True)
+        on = autostart_enabled()
+        set_autostart(before)
+        if not on or autostart_enabled() != before:
+            raise RuntimeError("Registry-Eintrag ließ sich nicht setzen/entfernen")
+        return "Eintrag setzen und entfernen ok"
+    check("Windows-Autostart", autostart_check, required=False)
     report = f"Nova-Selbsttest {VERSION}\n" + "\n".join(results) + f"\nERGEBNIS: {'OK' if ok else 'FEHLER'}\n"
     print(report)
     (DATA_DIR / "selftest.txt").write_text(report, encoding="utf-8")
