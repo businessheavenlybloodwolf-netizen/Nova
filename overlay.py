@@ -107,7 +107,7 @@ def render_frame(orb, dt, state, level, label="", caption="", font_path=None, bo
                 except Exception:
                     pass
             return ImageFont.load_default()
-        y = s - int(4 * scale)
+        y = s + int(4 * scale)
         if label:
             f = font(int(13 * scale))
             tw = dr.textlength(label.upper(), font=f)
