@@ -200,6 +200,8 @@
     <select id="sOvSize" style="width:auto"><option value="140">klein</option><option value="180">mittel</option><option value="240">groß</option></select></div>
   <div class="row" style="gap:14px"><label><input type="checkbox" id="sAnim"> Cyber-Startanimation</label>
     <label id="autoRow"><input type="checkbox" id="sAutostart"> Mit Windows starten</label></div>
+  <div class="row" style="margin-top:6px">Begrüßung am Ende der Animation:
+    <input type="text" id="sGreeting" style="flex:1" placeholder="leer = Nova bleibt still"></div>
   <div class="row"><input type="checkbox" id="sHotkeys"> Tastenkürzel: <b>Strg+Alt+N</b> Nova zeigen/verstecken, <b>Strg+Alt+Leertaste</b> sprechen (wirkt nach Neustart)</div>
   <div class="row"><input type="checkbox" id="sBargeIn"> Unterbrechen erlauben (Nova verstummt, wenn du dazwischenredest)</div>
   <span class="field">Updates</span>
@@ -878,7 +880,7 @@ function openSettings() {
   $('sOvAuto').checked = cfg.OVERLAY_AUTO !== '0'; $('sOvCorner').value = cfg.OVERLAY_CORNER || 'top_right';
   $('sOvSize').value = ['140', '180', '240'].includes(cfg.OVERLAY_SIZE) ? cfg.OVERLAY_SIZE : '180';
   $('sHotkeys').checked = cfg.HOTKEYS !== '0';
-  $('sAnim').checked = cfg.STARTUP_ANIMATION !== '0'; $('sAutostart').checked = !!cfg.autostart;
+  $('sAnim').checked = cfg.STARTUP_ANIMATION !== '0'; $('sGreeting').value = cfg.GREETING ?? ''; $('sAutostart').checked = !!cfg.autostart;
   $('autoRow').style.display = cfg.autostartPossible ? '' : 'none';
   $('sConvo').checked = cfg.CONVO_MODE !== '0'; $('sConvoTime').value = cfg.CONVO_TIMEOUT || '8';
   loadMemory();
@@ -1010,7 +1012,7 @@ $('sSave').onclick = async () => {
     MEMORY_ENABLED: $('sMemory').checked, BARGE_IN: $('sBargeIn').checked,
     CONVO_MODE: $('sConvo').checked, CONVO_TIMEOUT: $('sConvoTime').value,
     OVERLAY_AUTO: $('sOvAuto').checked, OVERLAY_CORNER: $('sOvCorner').value, OVERLAY_SIZE: $('sOvSize').value,
-    HOTKEYS: $('sHotkeys').checked, STARTUP_ANIMATION: $('sAnim').checked,
+    HOTKEYS: $('sHotkeys').checked, STARTUP_ANIMATION: $('sAnim').checked, GREETING: $('sGreeting').value,
     ...(cfg.autostartPossible ? { AUTOSTART: $('sAutostart').checked } : {}),
     MIC_DEVICE: $('sMic').value, CAM_DEVICE: $('sCam').value, WINDOW_MODE: $('sWin').value,
     STT_ENGINE: $('sStt').value.split(':')[0], STT_MODEL: $('sStt').value.split(':')[1] || cfg.STT_MODEL || 'small' };

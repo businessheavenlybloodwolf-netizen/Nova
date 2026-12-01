@@ -122,6 +122,7 @@ DEFAULTS = {
     "OVERLAY_CORNER": "top_right",             # top_right | top_left | bottom_right | bottom_left
     "HOTKEYS": "1",                            # Strg+Alt+N / Strg+Alt+Leertaste
     "STARTUP_ANIMATION": "1",                  # Cyber-Startanimation beim Öffnen und beim Overlay-Start
+    "GREETING": "Willkommen zu Hause, Sir.",   # sagt Nova am Ende der Startanimation (leer = still)
     "LAST_MODE": "window",                     # window | overlay – so startet Nova beim nächsten Mal
     "TTS_VOICE": "de-DE-ConradNeural",
     "TTS_RATE": "+8%",
@@ -147,8 +148,8 @@ CLAUDE_SETTING_KEYS = ("CLAUDE_ROUTING", "CLAUDE_MODEL_FAST", "CLAUDE_MODEL_STRO
                        "CLAUDE_SEARCH", "CLAUDE_SEARCH_TOOL_FAST", "CLAUDE_SEARCH_TOOL_STRONG", "WEB_SEARCH_MAX_USES",
                        "CLAUDE_PRICE_SEARCH", "SEARCH_PROVIDER", "SEARCH_COUNTRY", "SEARCH_CITY",
                        "ALLOW_CONSOLE", "PERSONALITY_FILE", "MEMORY_ENABLED", "BARGE_IN", "CONVO_MODE", "CONVO_TIMEOUT",
-                       "OVERLAY_AUTO", "OVERLAY_SIZE", "OVERLAY_CORNER", "HOTKEYS", "STARTUP_ANIMATION")
-CLEARABLE_KEYS = ("CLAUDE_LIMIT_USD", "SEARCH_CITY", "PERSONALITY_FILE")      # dürfen leer gespeichert werden
+                       "OVERLAY_AUTO", "OVERLAY_SIZE", "OVERLAY_CORNER", "HOTKEYS", "STARTUP_ANIMATION", "GREETING")
+CLEARABLE_KEYS = ("CLAUDE_LIMIT_USD", "SEARCH_CITY", "PERSONALITY_FILE", "GREETING")      # dürfen leer gespeichert werden
 
 
 def cfg(key):
@@ -2312,6 +2313,46 @@ def overlay_watcher():
             time.sleep(2)
 
 
+def play_intro_with_greeting():
+    """Startanimation abspielen; am Ende sagt Nova die Begrüßung (z. B. "Willkommen zu Hause, Sir.")."""
+    ov = OVERLAY["ov"]
+    if not ov or cfg("STARTUP_ANIMATION") != "1":
+        return
+    ov.greeting = cfg("GREETING").strip()
+    ov.play_intro()
+    if ov.greeting and OVERLAY["loop"]:
+        asyncio.run_coroutine_threadsafe(greet(ov.greeting, ov.intro_t0), OVERLAY["loop"])
+
+
+async def greet(text, t0):
+    import overlay
+    for _ in range(80):                       # beim Programmstart: warten, bis das Fenster verbunden ist
+        if CLIENT_SENDS:
+            break
+        await asyncio.sleep(0.25)
+    if not CLIENT_SENDS:
+        return
+    send = next(iter(CLIENT_SENDS.values()))
+    try:
+        data = await tts_bytes(speech.clean_for_speech(text))
+    except Exception as e:
+        print("Begrüßung ohne Stimme:", e)
+        data = None
+    wait = t0 + overlay.INTRO_SECONDS - 1.6 - time.time()  # passend zum Schriftzug am Ende der Animation
+    if wait > 0:
+        await asyncio.sleep(wait)
+    try:
+        if data:
+            await send({"type": "audio", "data": base64.b64encode(data).decode()})
+        else:
+            await send({"type": "noaudio", "text": text})
+        await send({"type": "done"})
+    except Exception:
+        pass
+    if OVERLAY["ov"]:
+        OVERLAY["ov"].update(caption=text)
+
+
 def start_overlay():
     """Startet Overlay + Tastenkürzel (nur im eigenen Programmfenster unter Windows)."""
     if not IS_WIN or OVERLAY["ov"]:
@@ -2323,8 +2364,7 @@ def start_overlay():
         ov.start(hotkeys=cfg("HOTKEYS") == "1")
         OVERLAY["ov"] = ov
         OVERLAY["start_as_overlay"] = cfg("LAST_MODE") == "overlay"
-        if cfg("STARTUP_ANIMATION") == "1":
-            ov.play_intro()
+        play_intro_with_greeting()
         threading.Thread(target=overlay_watcher, daemon=True, name="nova-overlay-watch").start()
     except Exception as e:
         print("Overlay nicht verfügbar:", repr(e))
@@ -2338,8 +2378,8 @@ async def overlay_mode(req: Request):
         return JSONResponse({"ok": False, "error": "Das Overlay gibt es nur im eigenen Programmfenster unter Windows."})
     OVERLAY["forced"], OVERLAY["forced_at"] = on, time.time()
     save_settings({"LAST_MODE": "overlay" if on else "window"})
-    if on and cfg("STARTUP_ANIMATION") == "1":
-        OVERLAY["ov"].play_intro()
+    if on:
+        play_intro_with_greeting()
     if on:
         import overlay
         main = overlay.own_main_window(cfg("ASSISTANT_NAME"))

@@ -150,13 +150,14 @@ def _wrap(text, font, dr, width):
 # --------------------------------------------------------------------------
 # Cyber-Startanimation (bildschirmfüllend)
 # --------------------------------------------------------------------------
-INTRO_SECONDS = 3.2
+INTRO_SECONDS = 4.0
 
 
 class IntroRenderer:
     """Scan-Strahl, HUD-Raster, Ecken-Klammern, getippter Glitch-Schriftzug und Partikel, die zur Kugel fliegen."""
-    def __init__(self, W, H, target, radius, version="", seed=3, scale=1.0):
+    def __init__(self, W, H, target, radius, version="", seed=3, scale=1.0, greeting=""):
         self.W, self.H, self.target, self.radius, self.version = W, H, target, radius, version
+        self.greeting = greeting.upper()
         self.sc = scale
         rng = np.random.default_rng(seed)
         n = 700
@@ -253,6 +254,11 @@ class IntroRenderer:
                 bw = int(sw * min(1, (t - 1.0) / 0.6))
                 by = y + int(178 * sc)
                 d.line(((W - sw) / 2, by, (W - sw) / 2 + bw, by), fill=cyan + (A(200),), width=max(1, int(2 * sc)))
+            if self.greeting and t > 2.0:                          # "WILLKOMMEN ZU HAUSE, SIR"
+                k = min(len(self.greeting), int((t - 2.0) / 0.035) + 1)
+                fg = self.font(int(30 * sc))
+                gw = d.textlength(self.greeting, font=fg)
+                d.text(((W - gw) / 2, y + int(205 * sc)), self.greeting[:k], font=fg, fill=(235, 250, 255, A(245)))
         # 5) Partikel fliegen von überall zur Kugel
         if t > 0.8:
             pt = np.clip((t - 0.8 - self.delay) / 1.4, 0, 1)
@@ -302,6 +308,7 @@ class Overlay:
         self.hotkeys_ok = []
         self.intro_t0 = None
         self.version = ""
+        self.greeting = ""
 
     # ---- von außen ----
     def start(self, hotkeys=True):
@@ -463,7 +470,7 @@ class Overlay:
                 cx, cy = x + w / 2, y + orb.size / 2
                 if intro_r is None or intro_r.W != rw:
                     intro_r = IntroRenderer(rw, rh, (cx * f, cy * f), orb.size * 0.30 * f, self.version,
-                                            scale=self._scale * f)
+                                            scale=self._scale * f, greeting=self.greeting)
                 frame = intro_r.render(t, color=tuple(orb.color))
                 if f != 1.0:
                     from PIL import Image
