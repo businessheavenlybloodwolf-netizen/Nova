@@ -51,6 +51,7 @@ PyInstaller.__main__.run([
     "--hidden-import", "speech",
     "--hidden-import", "overlay",
     "--hidden-import", "audio_clean",
+    "--hidden-import", "remote",
     "--exclude-module", "torch",
     "--exclude-module", "matplotlib",
     "server.py",

@@ -90,6 +90,18 @@ Autostart:    ⚙ -> "Mit Windows starten".
 Stopp:        "Nova, stopp" bricht alles sofort ab – auch während Nova sucht oder spricht.
 Unterbrechen: Einfach losreden, während Nova spricht – sie verstummt und hört zu (abschaltbar unter ⚙).
 
+NOVA AUF DEM HANDY (Android, auch unterwegs)
+--------------------------------------------
+Das Handy wird zur Fernbedienung für Nova auf Ihrem PC (der PC muss an sein).
+ 1. Am PC: Tailscale installieren (https://tailscale.com/download/windows) und anmelden (kostenlos).
+ 2. Am Handy: App "Tailscale" aus dem Play Store, mit DEMSELBEN Konto anmelden.
+ 3. In Nova am PC: ⚙ -> "Handy & unterwegs" -> "Handy-Zugriff aktivieren".
+    (Beim allerersten Mal bittet Tailscale ggf. per Link, HTTPS-Zertifikate einzuschalten – bestätigen
+    und erneut auf "Aktivieren" klicken.)
+ 4. QR-Code mit dem Handy scannen, PIN eingeben, im Chrome-Menü "Zum Startbildschirm hinzufügen".
+Nova ist dann nur für Ihre eigenen Tailscale-Geräte erreichbar (nicht öffentlich im Internet) und
+zusätzlich mit PIN geschützt. "Neue PIN" meldet alle Handys ab.
+
 PERSÖNLICHKEIT
 --------------
 Novas Art zu reden steht in %APPDATA%\Nova\personality.txt (⚙ -> "Persönlichkeit bearbeiten").

@@ -53,7 +53,7 @@ from pathlib import Path
 import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 FROZEN = getattr(sys, "frozen", False)                         # True, wenn als Nova.exe gestartet
@@ -117,6 +117,8 @@ DEFAULTS = {
     "BARGE_IN": "1",                           # Nova verstummt, wenn du dazwischenredest
     "CONVO_MODE": "1",                         # nach der Antwort ohne Codewort weiter zuhören
     "WAKE_WORD": "1",                          # dauerhaft auf "Nova" lauschen (Codewort-Knopf)
+    "REMOTE_ACCESS": "0",                      # Handy-Zugriff (auch unterwegs) über Tailscale
+    "REMOTE_PIN": "",
     "NOISE_REDUCTION": "normal",               # off | normal (Mikrofon-Filter) | strong (+ Rauschentfernung in Nova)
     "MIC_GATE": "off",                         # Hintergrund ignorieren: off | medium | strong (nur nahe Stimme)
     "CONVO_TIMEOUT": "8",                      # Sekunden Stille, bis das Gespräch endet
@@ -2122,6 +2124,136 @@ async def shutdown_watcher():
             os._exit(0)
 
 
+# --------------------------------------------------------------------------
+# Handy-Zugriff (Tailscale + PIN)
+# --------------------------------------------------------------------------
+import remote
+
+SESSIONS = remote.Sessions(DATA_DIR / "remote_sessions.json")
+OPEN_PATHS = ("/login", "/auth/pin", "/manifest.webmanifest", "/sw.js", "/static/icon-", "/favicon")
+
+
+def request_is_remote(req):
+    return remote.is_remote(req.headers.get("host"), req.headers)
+
+
+@app.middleware("http")
+async def remote_guard(request: Request, call_next):
+    """Vom Handy (nicht vom PC selbst) geht nur etwas mit eingeschaltetem Handy-Zugriff und PIN-Anmeldung."""
+    if request_is_remote(request):
+        path = request.url.path
+        if cfg("REMOTE_ACCESS") != "1":
+            return HTMLResponse(LOGIN_PAGE.replace("{BODY}", "<p>Der Handy-Zugriff ist in Nova ausgeschaltet.<br>"
+                                                   "Einschalten: am PC in Nova ⚙ → Handy &amp; unterwegs.</p>"), 403)
+        if not SESSIONS.valid(request.cookies.get(remote.Sessions.COOKIE)) and not path.startswith(OPEN_PATHS):
+            if path == "/":
+                return RedirectResponse("/login", 303)
+            return JSONResponse({"error": "Anmeldung nötig"}, 401)
+    return await call_next(request)
+
+
+LOGIN_PAGE = """<!doctype html><html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Nova – Anmelden</title>
+<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#02030a">
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#02030a;
+color:#d6e6ff;font-family:system-ui,sans-serif;text-align:center}.b{padding:28px;max-width:340px}
+h1{letter-spacing:.4em;font-weight:600;color:#3aa8ff}input{font-size:28px;letter-spacing:.4em;text-align:center;width:220px;
+padding:12px;border-radius:12px;border:1px solid #ffffff33;background:#0b1020;color:#fff}button{margin-top:18px;font-size:18px;
+padding:12px 34px;border:none;border-radius:12px;background:#3aa8ff;color:#02030a;font-weight:600}p{opacity:.8;line-height:1.5}
+.e{color:#ff6b80;min-height:1.5em}</style></head><body><div class="b"><h1>NOVA</h1>{BODY}</div></body></html>"""
+LOGIN_FORM = """<p>Bitte die PIN eingeben, die Nova am PC unter ⚙ → Handy &amp; unterwegs anzeigt.</p>
+<input id="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="6" autofocus>
+<div class="e" id="e"></div><button id="go">Anmelden</button>
+<script>
+const go = async () => {
+  const r = await fetch('/auth/pin', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({pin: document.getElementById('pin').value, device: navigator.userAgent})});
+  const j = await r.json(); if (j.ok) location.href = '/'; else document.getElementById('e').textContent = j.error;
+};
+document.getElementById('go').onclick = go;
+document.getElementById('pin').addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+</script>"""
+
+
+@app.get("/login")
+async def login_page():
+    return HTMLResponse(LOGIN_PAGE.replace("{BODY}", LOGIN_FORM))
+
+
+@app.post("/auth/pin")
+async def auth_pin(req: Request):
+    data = await req.json()
+    token, err = SESSIONS.login(data.get("pin", ""), cfg("REMOTE_PIN"), str(data.get("device", "")))
+    if not token:
+        log_action("handy-anmeldung", {"ok": False}, err)
+        return JSONResponse({"ok": False, "error": err})
+    log_action("handy-anmeldung", {"ok": True}, str(data.get("device", ""))[:80])
+    resp = JSONResponse({"ok": True})
+    resp.set_cookie(remote.Sessions.COOKIE, token, max_age=365 * 86400, httponly=True, secure=True, samesite="lax")
+    return resp
+
+
+@app.get("/remote/status")
+async def remote_status(req: Request):
+    st = await asyncio.to_thread(remote.tailscale_status)
+    local = not request_is_remote(req)
+    return JSONResponse({"enabled": cfg("REMOTE_ACCESS") == "1", "pin": cfg("REMOTE_PIN") if local else "",
+                         "devices": len(SESSIONS.tokens), "tailscale": st, "url": st.get("url", ""), "local": local})
+
+
+@app.post("/remote/enable")
+async def remote_enable(req: Request):
+    if request_is_remote(req):
+        return JSONResponse({"ok": False, "error": "Das geht nur am PC."}, 403)
+    on = bool((await req.json()).get("on"))
+    if not on:
+        save_settings({"REMOTE_ACCESS": "0"})
+        await asyncio.to_thread(remote.serve_off)
+        return JSONResponse({"ok": True, "enabled": False})
+    if not cfg("REMOTE_PIN"):
+        save_settings({"REMOTE_PIN": remote.new_pin()})
+    ok, info, link = await asyncio.to_thread(remote.serve_on, LIFE["port"])
+    if ok:
+        save_settings({"REMOTE_ACCESS": "1"})
+        log_action("handy-zugriff", {"an": True}, info)
+    return JSONResponse({"ok": ok, "enabled": ok, "url": info if ok else "", "error": "" if ok else info,
+                         "link": link, "pin": cfg("REMOTE_PIN")})
+
+
+@app.post("/remote/newpin")
+async def remote_newpin(req: Request):
+    if request_is_remote(req):
+        return JSONResponse({"ok": False, "error": "Das geht nur am PC."}, 403)
+    save_settings({"REMOTE_PIN": remote.new_pin()})
+    SESSIONS.logout_all()                       # alle Handys müssen sich neu anmelden
+    return JSONResponse({"ok": True, "pin": cfg("REMOTE_PIN")})
+
+
+@app.get("/manifest.webmanifest")
+async def manifest():
+    return JSONResponse({
+        "name": cfg("ASSISTANT_NAME"), "short_name": cfg("ASSISTANT_NAME"), "start_url": "/", "display": "standalone",
+        "background_color": "#02030a", "theme_color": "#02030a", "orientation": "portrait",
+        "icons": [{"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png"},
+                  {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}]},
+        media_type="application/manifest+json")
+
+
+@app.get("/sw.js")
+async def service_worker():
+    # Minimaler Service Worker – nötig, damit Android "Zum Startbildschirm hinzufügen" als App anbietet
+    return Response("self.addEventListener('install', e => self.skipWaiting());\n"
+                    "self.addEventListener('activate', e => self.clients.claim());\n"
+                    "self.addEventListener('fetch', () => {});\n", media_type="application/javascript")
+
+
+def remote_startup(port):
+    """Beim Start die Tailscale-Freigabe auf den aktuellen Port setzen (falls eingeschaltet)."""
+    if cfg("REMOTE_ACCESS") == "1":
+        ok, info, _ = remote.serve_on(port)
+        print("Handy-Zugriff:", info if ok else f"nicht aktiv – {info}")
+
+
 @app.get("/")
 async def index():
     return FileResponse(BASE / "static" / "index.html")
@@ -2521,6 +2653,10 @@ async def stt_status():
 
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
+    if remote.is_remote(ws.headers.get("host"), ws.headers) and (
+            cfg("REMOTE_ACCESS") != "1" or not SESSIONS.valid(ws.cookies.get(remote.Sessions.COOKIE))):
+        await ws.close(code=4401)
+        return
     await ws.accept()
     CLIENTS.add(ws)
     LIFE["seen_client"] = True
@@ -3131,6 +3267,7 @@ if __name__ == "__main__":
         print(f"Port {PORT} ist belegt – nutze {port}.")
 
     LIFE["port"] = port
+    threading.Thread(target=remote_startup, args=(port,), daemon=True).start()
     print(f"{cfg('ASSISTANT_NAME')} startet auf http://127.0.0.1:{port} – Gehirn: {PROVIDERS.get(cfg('PROVIDER'), '?')}")
     threading.Thread(target=stt_preload, daemon=True).start()
     want_window = os.getenv("OPEN_WINDOW", "1") == "1"

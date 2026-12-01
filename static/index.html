@@ -3,7 +3,10 @@
 <head>
 <meta charset="utf-8">
 <title>Nova</title>
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#02030a">
+<link rel="icon" href="/static/icon-192.png">
 <style>
   :root { --accent:#3aa8ff; }
   html,body{margin:0;height:100%;background:#02030a;overflow:hidden;font-family:"Segoe UI",system-ui,sans-serif;color:#d6e6ff}
@@ -31,6 +34,7 @@
   #details button,.small{background:#ffffff14;color:inherit;border:1px solid #ffffff22;border-radius:8px;padding:5px 10px;cursor:pointer;font-size:12px}
   .mem{display:flex;justify-content:space-between;gap:8px;padding:2px 0}
   .mem button{background:none;border:none;color:#ff6b80;cursor:pointer}
+  #qr{background:#fff;padding:8px;border-radius:8px;display:inline-block;line-height:0}
   #bar{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);display:flex;gap:8px;align-items:center;background:#0b1020cc;border:1px solid #ffffff14;padding:8px;border-radius:999px;backdrop-filter:blur(10px)}
   #bar button{background:#ffffff0d;border:1px solid #ffffff1a;color:inherit;border-radius:999px;padding:9px 14px;font-size:14px;cursor:pointer;transition:.2s}
   #bar button:hover{background:#ffffff22}
@@ -63,6 +67,23 @@
   #upd .x{background:transparent;color:inherit;padding:6px 8px}
   #updInfo{font-size:12px;opacity:.75;margin-top:6px}
   #sCancel{background:#ffffff14;color:inherit;border:none;border-radius:10px;padding:10px 18px;font-size:15px;cursor:pointer}
+  /* ---- Handy (Hochformat) ---- */
+  @media (max-width: 700px) {
+    #hint, #camBtn, #ovBtn, #cam { display: none !important }
+    #status { top: calc(10px + env(safe-area-inset-top)); font-size: 11px; letter-spacing: .25em; white-space: nowrap }
+    #model { top: calc(28px + env(safe-area-inset-top)) }
+    #log { left: 10px; right: 10px; width: auto; top: calc(48px + env(safe-area-inset-top)); max-height: 42vh }
+    .msg { font-size: 15px; max-width: 96% }
+    #interim { bottom: 150px; font-size: 19px; max-width: 92vw }
+    #bar { left: 8px; right: 8px; transform: none; bottom: calc(10px + env(safe-area-inset-bottom)); flex-wrap: wrap;
+           justify-content: center; border-radius: 22px; gap: 6px }
+    #bar button { padding: 12px 14px; font-size: 15px }
+    #micBtn { flex: 1 1 100%; padding: 18px !important; font-size: 18px !important }
+    #text { order: 10; flex: 1 1 100%; width: auto; padding: 10px; font-size: 16px; background: #ffffff0d; border-radius: 12px }
+    #settings .box, #confirm .box { width: 100vw; max-width: 100vw; max-height: 100vh; border-radius: 0; box-sizing: border-box }
+    #details { left: 8px; right: 8px; width: auto; top: auto; bottom: 170px; max-height: 50vh }
+    #upd { top: calc(46px + env(safe-area-inset-top)); left: 8px; right: 8px; transform: none; border-radius: 14px; flex-wrap: wrap }
+  }
 </style>
 </head>
 <body>
@@ -214,12 +235,28 @@
     eigene Sätze mit | trennen, Nova wählt zufällig · endet sie mit „?“, hört Nova danach auf Ihre Antwort.</div>
   <div class="row"><input type="checkbox" id="sHotkeys"> Tastenkürzel: <b>Strg+Alt+N</b> Nova zeigen/verstecken, <b>Strg+Alt+Leertaste</b> sprechen (wirkt nach Neustart)</div>
   <div class="row"><input type="checkbox" id="sBargeIn"> Unterbrechen erlauben (Nova verstummt, wenn Sie dazwischenreden)</div>
+  <span class="field">Handy &amp; unterwegs (Android)</span>
+  <div id="remoteBox" class="usage" style="margin-top:0">
+    <div class="row" style="margin-top:0;gap:10px;flex-wrap:wrap">
+      <button class="small" id="remoteOn">Handy-Zugriff aktivieren</button>
+      <button class="small" id="remoteOff" style="display:none">Ausschalten</button>
+      <button class="small" id="remotePin" style="display:none">Neue PIN (alle Handys abmelden)</button>
+    </div>
+    <div id="remoteInfo" style="margin-top:8px"></div>
+    <div id="remoteQr" style="margin-top:8px;display:none;gap:14px;align-items:center;flex-wrap:wrap">
+      <div id="qr"></div>
+      <div style="font-size:13px;line-height:1.6">1. Auf dem Handy die App <b>Tailscale</b> installieren und mit demselben Konto anmelden.<br>
+        2. QR-Code scannen (oder Adresse öffnen): <b id="remoteUrl"></b><br>3. PIN eingeben: <b id="remotePinText" style="letter-spacing:.2em"></b><br>
+        4. Im Chrome-Menü „Zum Startbildschirm hinzufügen“ – fertig, Nova ist eine App.</div>
+    </div>
+  </div>
   <span class="field">Updates</span>
   <div class="row" style="margin-top:0"><span id="verText"></span><button id="checkUpd" style="background:#ffffff14;color:inherit;border:1px solid #ffffff22;border-radius:8px;padding:5px 10px;cursor:pointer">Nach Updates suchen</button></div>
   <div id="updInfo"></div>
   <div style="margin-top:18px;display:flex;gap:8px"><button id="sSave">Speichern</button><button id="sCancel">Abbrechen</button></div>
 </div></div>
 
+<script src="/static/qrcode.js"></script>
 <script type="importmap">{"imports":{"three":"/static/three.module.min.js"}}</script>
 <script type="module">
 import * as THREE from 'three';
@@ -229,7 +266,9 @@ let cfg = await fetch('/config').then(r => r.json()).catch(() => ({ name: 'Nova'
 let NAME = cfg.name || 'Nova';
 document.title = NAME;
 const IS_APP = new URLSearchParams(location.search).has('app');
-if (cfg.appWindow && !IS_APP) {
+const IS_REMOTE = !['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);    // Nova auf dem Handy
+if ('serviceWorker' in navigator && IS_REMOTE) navigator.serviceWorker.register('/sw.js').catch(() => {});
+if (cfg.appWindow && !IS_APP && !IS_REMOTE) {
   // Altes Edge-Fenster aus einer früheren Version: Nova läuft jetzt als eigenes Programm.
   document.body.innerHTML = '<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;font-size:18px;line-height:1.6">' +
     'Nova läuft jetzt als eigenes Programmfenster.<br>Dieses alte Fenster können Sie schließen.</div>';
@@ -287,8 +326,10 @@ renderer.setSize(innerWidth, innerHeight);
 $('scene').appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 100);
-camera.position.z = 6;
+const fitCamera = () => { camera.position.z = innerWidth < innerHeight ? 6 * Math.min(2.2, innerHeight / innerWidth) * 0.8 : 6; };
+fitCamera();
 addEventListener('resize', () => {
+  fitCamera();
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
 });
@@ -684,11 +725,12 @@ function ding() {
 /* ================= WebSocket ================= */
 let ws, updating = false;
 function connect() {
-  ws = new WebSocket(`ws://${location.host}/ws`);
+  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
   ws.onopen = () => {
     if (updating) { location.reload(); return; }
     setState('idle');
-    if (cfg.WAKE_WORD !== '0' && !alwaysOn) setWake(true, true);   // Codewort ist standardmäßig dauerhaft an
+    // Codewort ist am PC standardmäßig dauerhaft an (auf dem Handy: Mikro-Knopf, spart Akku)
+    if (cfg.WAKE_WORD !== '0' && !alwaysOn && !IS_REMOTE) setWake(true, true);
   };
   ws.onclose = () => { setState('error', 'verbindung getrennt'); setTimeout(connect, 2000); };
   ws.onmessage = ev => {
@@ -774,7 +816,44 @@ $('no').onclick = () => answerConfirm(false);
 /* ================= Bedienung ================= */
 $('ovBtn').onclick = () => fetch('/overlay', { method: 'POST', headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({ on: true }) }).then(r => r.json()).then(r => { if (!r.ok) addMsg('error', r.error); });
-if (cfg.overlayAvailable) $('ovBtn').style.display = '';
+if (cfg.overlayAvailable && !IS_REMOTE) $('ovBtn').style.display = '';
+
+/* ---- Handy-Zugriff (Einstellungen) ---- */
+function showRemote(r) {
+  const on = r.enabled;
+  $('remoteOn').style.display = on ? 'none' : ''; $('remoteOff').style.display = on ? '' : 'none';
+  $('remotePin').style.display = on ? '' : 'none';
+  const ts = r.tailscale || {};
+  let info = '';
+  if (!r.local) info = 'Sie sind gerade vom Handy aus verbunden.';
+  else if (!ts.installed) info = 'Zuerst <a href="https://tailscale.com/download/windows" target="_blank">Tailscale für Windows installieren ↗</a> und anmelden – dann hier aktivieren.';
+  else if (!ts.running) info = 'Tailscale ist installiert, aber nicht angemeldet. Bitte die Tailscale-App öffnen und anmelden.';
+  else if (on) info = '✓ Handy-Zugriff ist aktiv' + (r.devices ? ` – ${r.devices} Gerät(e) angemeldet.` : '.');
+  else info = 'Tailscale ist bereit. Mit „Aktivieren“ ist Nova auf Ihren eigenen Geräten erreichbar – auch unterwegs.';
+  if (r.error) info = r.error + (r.link ? ` <a href="${r.link}" target="_blank">Hier freischalten ↗</a>` : '');
+  $('remoteInfo').innerHTML = info;
+  const url = r.url || ts.url;
+  if (on && url && r.local) {
+    $('remoteQr').style.display = 'flex'; $('remoteUrl').textContent = url; $('remotePinText').textContent = r.pin || '';
+    try { const q = qrcode(0, 'M'); q.addData(url); q.make(); $('qr').innerHTML = q.createSvgTag(4, 0); } catch {}
+  } else $('remoteQr').style.display = 'none';
+}
+function loadRemote() { fetch('/remote/status').then(r => r.json()).then(showRemote).catch(() => {}); }
+$('remoteOn').onclick = async () => {
+  $('remoteInfo').textContent = 'Richte Tailscale ein … (bis zu 30 Sekunden)';
+  const r = await fetch('/remote/enable', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ on: true }) }).then(r => r.json()).catch(e => ({ ok: false, error: String(e) }));
+  const st = await fetch('/remote/status').then(r => r.json()).catch(() => ({}));
+  showRemote({ ...st, ...r, local: true });
+};
+$('remoteOff').onclick = async () => {
+  await fetch('/remote/enable', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: false }) });
+  loadRemote();
+};
+$('remotePin').onclick = async () => {
+  if (!confirm('Neue PIN erzeugen? Alle Handys müssen sich danach neu anmelden.')) return;
+  await fetch('/remote/newpin', { method: 'POST' }); loadRemote();
+};
 $('micBtn').onclick = () => { ensureAudio(); if (convo && listening && !cap?.speech) { endConvo(); return; } toggleListening(); };
 function setWake(on, silent) {
   alwaysOn = on; $('alwaysBtn').classList.toggle('on', alwaysOn);
@@ -975,7 +1054,7 @@ function loadMemory() {
 }
 $('editPersona').onclick = () => fetch('/personality/open', { method: 'POST' }).then(r => r.json())
   .then(r => { if (!r.ok) alert('Konnte die Datei nicht öffnen: ' + r.error); });
-$('setBtn').onclick = () => { openSettings(); refreshUpdateInfo(false); fillDevices(); };
+$('setBtn').onclick = () => { openSettings(); refreshUpdateInfo(false); fillDevices(); loadRemote(); };
 
 /* ================= Geräteauswahl ================= */
 async function fillDevices() {
@@ -1036,7 +1115,7 @@ function refreshUpdateInfo(check) {
     $('verText').textContent = `Installiert: ${u.version}` + (u.latest ? ` · Neueste: ${u.latest}` : '');
     $('updInfo').textContent = u.available ? (u.canInstall ? 'Update verfügbar!' : 'Update verfügbar – nur die Nova.exe kann sich selbst aktualisieren.')
                               : (u.error || (u.repo ? 'Sie haben die neueste Version.' : ''));
-    if (u.available && u.state === 'idle' && sessionStorageSafe('updDismissed') !== u.latest) {
+    if (u.available && u.state === 'idle' && !IS_REMOTE && sessionStorageSafe('updDismissed') !== u.latest) {   // Updates am PC
       $('updText').textContent = `Update ${u.latest} verfügbar`;
       $('updBtn').textContent = u.canInstall ? 'Jetzt aktualisieren' : 'Auf GitHub ansehen';
       $('upd').style.display = 'flex';
