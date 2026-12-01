@@ -2713,10 +2713,10 @@ def selftest():
         return title
 
     def search_check():
-        res, src, err = web_tools.search("Wetter Berlin morgen", "duckduckgo")
+        res, src, err = web_tools.search("Wetter Berlin morgen", "auto", "")
         if err or not res:
             raise RuntimeError(err or "keine Treffer")
-        return f"{len(res)} Treffer, z. B. {res[0]['url'][:60]}"
+        return f"{len(res)} Treffer über {src}, z. B. {res[0]['url'][:60]}"
 
     check("Statische Dateien", static_files)
     check("Web-Server", server)
@@ -2727,7 +2727,7 @@ def selftest():
     check("Erinnerungen", reminders_check)
     check("Sprachausgabe-Text & Persönlichkeit", speech_check)
     check("Webseite lesen (web_fetch)", fetch_check)
-    check("Websuche DuckDuckGo", search_check, required=False)
+    check("Websuche ohne Key (DuckDuckGo/Lite/Bing)", search_check, required=False)
     check("Systeminfo & Programme", pc_info, required=False)
     check("Lautstärke auslesen", audio, required=False)
     report = f"Nova-Selbsttest {VERSION}\n" + "\n".join(results) + f"\nERGEBNIS: {'OK' if ok else 'FEHLER'}\n"

@@ -29,7 +29,8 @@ def search(query, provider="auto", api_key="", count=5, country="DE"):
     provider = (provider or "auto").lower()
     if provider == "auto":
         provider = guess_provider(api_key)
-    order = [provider] + (["duckduckgo"] if provider != "duckduckgo" else [])
+    keyless = ["duckduckgo", "ddg_lite", "bing"]          # ohne Key; wenn einer blockiert, den nächsten
+    order = [provider] + [k for k in keyless if k != provider]
     errors = []
     for p in order:
         try:
@@ -37,9 +38,15 @@ def search(query, provider="auto", api_key="", count=5, country="DE"):
                 res = _brave(query, api_key, count, country)
             elif p == "tavily":
                 res = _tavily(query, api_key, count, country)
+            elif p == "ddg_lite":
+                res = _ddg_lite(query, count, country)
+            elif p == "bing":
+                res = _bing(query, count, country)
             else:
                 p = "duckduckgo"
                 res = _duckduckgo(query, count, country)
+            if not res:
+                raise RuntimeError("keine Treffer")
             return res, p, None
         except Exception as e:                      # nächste Quelle versuchen
             errors.append(f"{p}: {type(e).__name__}: {e}")
@@ -87,6 +94,67 @@ def _duckduckgo(query, count, country):
     if not results and ("anomaly" in r.text.lower() or "captcha" in r.text.lower()):
         raise RuntimeError("DuckDuckGo blockiert gerade automatische Anfragen")
     return results[:count]
+
+
+def _ddg_lite(query, count, country):
+    region = {"DE": "de-de", "AT": "at-de", "CH": "ch-de"}.get(country.upper(), "wt-wt")
+    r = httpx.post("https://lite.duckduckgo.com/lite/", data={"q": query, "kl": region},
+                   headers={"User-Agent": UA, "Accept-Language": "de-DE,de;q=0.9"}, timeout=12, follow_redirects=True)
+    r.raise_for_status()
+    return parse_ddg_lite(r.text)[:count]
+
+
+def parse_ddg_lite(page):
+    results = []
+    links = list(re.finditer(r"<a[^>]+href=[\"']([^\"']+)[\"'][^>]*class=[\"']result-link[\"'][^>]*>(.*?)</a>", page, re.S))
+    links += list(re.finditer(r"<a[^>]+class=[\"']result-link[\"'][^>]*href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>", page, re.S))
+    links.sort(key=lambda m: m.start())
+    for i, m in enumerate(links):
+        end = links[i + 1].start() if i + 1 < len(links) else len(page)
+        sn = re.search(r"class=[\"']result-snippet[\"'][^>]*>(.*?)</td>", page[m.end():end], re.S)
+        url = _ddg_target(html.unescape(m.group(1)))
+        if url and "duckduckgo.com/y.js" not in url:
+            results.append({"title": _clean(_strip_tags(m.group(2))), "url": url,
+                            "snippet": _clean(_strip_tags(sn.group(1))) if sn else ""})
+    return results
+
+
+def _bing(query, count, country):
+    r = httpx.get("https://www.bing.com/search", params={"q": query, "setlang": "de", "cc": country.lower()},
+                  headers={"User-Agent": UA, "Accept-Language": "de-DE,de;q=0.9"}, timeout=12, follow_redirects=True)
+    r.raise_for_status()
+    return parse_bing(r.text)[:count]
+
+
+def parse_bing(page):
+    results = []
+    for m in re.finditer(r'<li class="b_algo"(.*?)</li>', page, re.S):
+        block = m.group(1)
+        a = re.search(r'<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', block, re.S)
+        if not a:
+            continue
+        sn = re.search(r'<p[^>]*>(.*?)</p>', block, re.S)
+        url = _bing_target(html.unescape(a.group(1)))
+        if url:
+            results.append({"title": _clean(_strip_tags(a.group(2))), "url": url,
+                            "snippet": _clean(_strip_tags(sn.group(1))) if sn else ""})
+    return results
+
+
+def _bing_target(href):
+    """Bing verpackt Links als /ck/a?...&u=a1<base64>; daraus die echte Adresse holen."""
+    import base64
+    u = urlparse(href)
+    if u.netloc.endswith("bing.com") and u.path.startswith("/ck/"):
+        enc = parse_qs(u.query).get("u", [""])[0]
+        if enc.startswith("a1"):
+            enc = enc[2:]
+            try:
+                return base64.urlsafe_b64decode(enc + "=" * (-len(enc) % 4)).decode("utf-8", "replace")
+            except Exception:
+                return ""
+        return ""
+    return href if u.scheme in ("http", "https") else ""
 
 
 def parse_duckduckgo(page):
