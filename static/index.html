@@ -8,6 +8,8 @@
   :root { --accent:#3aa8ff; }
   html,body{margin:0;height:100%;background:#02030a;overflow:hidden;font-family:"Segoe UI",system-ui,sans-serif;color:#d6e6ff}
   #scene{position:fixed;inset:0}
+  #model{position:fixed;top:38px;left:50%;transform:translateX(-50%);font-size:11px;opacity:.6;letter-spacing:.08em;display:none}
+  .usage{font-size:12px;opacity:.75;margin-top:6px;line-height:1.5}
   #status{position:fixed;top:18px;left:50%;transform:translateX(-50%);font-size:12px;letter-spacing:.35em;text-transform:uppercase;color:var(--accent);opacity:.9;transition:color .4s}
   #interim{position:fixed;bottom:96px;left:50%;transform:translateX(-50%);font-size:22px;max-width:70vw;text-align:center;opacity:.85;text-shadow:0 0 18px #000}
   #log{position:fixed;left:16px;top:16px;width:min(400px,36vw);max-height:calc(100vh - 140px);overflow-y:auto;display:flex;flex-direction:column;gap:6px;mask-image:linear-gradient(to bottom,transparent,#000 40px)}
@@ -53,6 +55,7 @@
 <body>
 <div id="scene"></div>
 <div id="status">verbinde…</div>
+<div id="model" title="Welches Claude-Modell gerade antwortet"></div>
 <div id="log"></div>
 <div id="upd"><span id="updText"></span><button id="updBtn">Jetzt aktualisieren</button><button class="x" id="updX" title="Später">✕</button></div>
 <div id="interim"></div>
@@ -101,8 +104,26 @@
     <small>Am stärksten bei PC-Aufgaben, kostet API-Guthaben. <a href="https://console.anthropic.com/settings/keys" target="_blank">Key holen ↗</a></small>
     <div class="pfields">
       <span class="field">API-Key</span><input type="password" id="sClaudeKey">
-      <span class="field">Modell</span>
-      <select id="sClaudeModel"><option value="claude-haiku-5-5">Haiku 5.5 – schnell &amp; günstig</option><option value="claude-sonnet-5-5">Sonnet 5.5 – empfohlen</option><option value="claude-opus-5-5">Opus 5.5 – am stärksten</option></select>
+      <span class="field">Modellwahl</span>
+      <select id="sClaudeRouting">
+        <option value="auto">Automatisch – Haiku, bei schwierigen Aufgaben Sonnet (empfohlen)</option>
+        <option value="fast">Immer das schnelle Modell</option>
+        <option value="strong">Immer das starke Modell</option>
+      </select>
+      <div class="row" style="gap:8px">
+        <div style="flex:1"><span class="field">Schnelles Modell</span><input type="text" id="sClaudeFast"></div>
+        <div style="flex:1"><span class="field">Starkes Modell</span><input type="text" id="sClaudeStrong"></div>
+      </div>
+      <div class="row" style="gap:8px">
+        <div style="flex:1"><span class="field">Preis schnell ($/1 Mio.: In/Out/Cache lesen/schreiben)</span><input type="text" id="sPriceFast"></div>
+        <div style="flex:1"><span class="field">Preis stark</span><input type="text" id="sPriceStrong"></div>
+      </div>
+      <div class="row" style="gap:8px">
+        <div style="flex:1"><span class="field">Verlauf (letzte Nachrichten)</span><input type="text" id="sClaudeHistory" inputmode="numeric"></div>
+        <div style="flex:1"><span class="field">Monatslimit in $ (leer = keins)</span><input type="text" id="sClaudeLimit" inputmode="decimal" placeholder="z. B. 10"></div>
+      </div>
+      <div class="row"><input type="checkbox" id="sClaudeSummary"> Ältere Nachrichten kurz zusammenfassen (mit Haiku)</div>
+      <div class="usage" id="usageInfo"></div>
     </div></label>
   <span class="field">Name / Codewort</span><input type="text" id="sName">
   <span class="field">Stimme</span>
@@ -446,6 +467,7 @@ function connect() {
       case 'status': if (busy) setState('thinking', m.text); break;
       case 'tool': addMsg('tool', '⚙ ' + m.text); setState('thinking', 'arbeitet'); break;
       case 'reply': addMsg('bot', m.text); break;
+      case 'model': $('model').textContent = m.label || ''; $('model').style.display = m.label ? 'block' : 'none'; break;
       case 'audio': playAudio(m.data); break;
       case 'noaudio': speakFallback(m.text); break;
       case 'done': busy = false; if (!speaking) { setState('idle'); resumeIfAlways(); } break;
@@ -633,7 +655,18 @@ function openSettings() {
   $('sOllamaModel').value = cfg.OLLAMA_MODEL || 'qwen3:8b';
   $('sOllamaVision').checked = !!cfg.OLLAMA_VISION;
   $('sGeminiModel').value = cfg.GEMINI_MODEL || 'auto';
-  $('sClaudeModel').value = cfg.CLAUDE_MODEL || 'claude-sonnet-5-5';
+  $('sClaudeRouting').value = cfg.CLAUDE_ROUTING || 'auto';
+  $('sClaudeFast').value = cfg.CLAUDE_MODEL_FAST || 'claude-haiku-5-5';
+  $('sClaudeStrong').value = cfg.CLAUDE_MODEL_STRONG || 'claude-sonnet-5-5';
+  $('sPriceFast').value = cfg.CLAUDE_PRICE_FAST || ''; $('sPriceStrong').value = cfg.CLAUDE_PRICE_STRONG || '';
+  $('sClaudeHistory').value = cfg.CLAUDE_HISTORY || '10'; $('sClaudeLimit').value = cfg.CLAUDE_LIMIT_USD || '';
+  $('sClaudeSummary').checked = cfg.CLAUDE_SUMMARY !== '0';
+  fetch('/usage').then(r => r.json()).then(u => {
+    const money = v => v.toFixed(v < 0.01 && v > 0 ? 4 : 2).replace('.', ',') + ' $';
+    const rows = Object.entries(u.by_model).map(([m, x]) => `${u.labels[m] || m}: ${x.requests} Aufrufe, ${money(x.usd)}`);
+    $('usageInfo').innerHTML = `<b>Verbrauch ${u.month}:</b> ${money(u.usd)}` + (u.limit ? ` von ${money(u.limit)} (${u.pct.toFixed(0)} %)` : '') +
+      (rows.length ? '<br>' + rows.join(' · ') : '');
+  }).catch(() => {});
   $('sGeminiKey').value = ''; $('sClaudeKey').value = '';
   $('sGeminiKey').placeholder = cfg.hasGeminiKey ? 'gespeichert ✓ (leer lassen = behalten)' : 'AIza…';
   $('sClaudeKey').placeholder = cfg.hasClaudeKey ? 'gespeichert ✓ (leer lassen = behalten)' : 'sk-ant-…';
@@ -740,7 +773,11 @@ $('sSave').onclick = async () => {
   if (provider === 'gemini' && !cfg.hasGeminiKey && !$('sGeminiKey').value.trim()) return alert('Bitte Gemini-API-Key eintragen.');
   if (provider === 'claude' && !cfg.hasClaudeKey && !$('sClaudeKey').value.trim()) return alert('Bitte Claude-API-Key eintragen.');
   const body = { PROVIDER: provider, OLLAMA_MODEL: $('sOllamaModel').value, OLLAMA_VISION: $('sOllamaVision').checked,
-    GEMINI_MODEL: $('sGeminiModel').value || 'auto', CLAUDE_MODEL: $('sClaudeModel').value,
+    GEMINI_MODEL: $('sGeminiModel').value || 'auto', CLAUDE_ROUTING: $('sClaudeRouting').value,
+    CLAUDE_MODEL_FAST: $('sClaudeFast').value, CLAUDE_MODEL_STRONG: $('sClaudeStrong').value,
+    CLAUDE_PRICE_FAST: $('sPriceFast').value, CLAUDE_PRICE_STRONG: $('sPriceStrong').value,
+    CLAUDE_HISTORY: $('sClaudeHistory').value, CLAUDE_LIMIT_USD: $('sClaudeLimit').value,
+    CLAUDE_SUMMARY: $('sClaudeSummary').checked ? '1' : '0',
     GEMINI_API_KEY: $('sGeminiKey').value, ANTHROPIC_API_KEY: $('sClaudeKey').value,
     ASSISTANT_NAME: $('sName').value, TTS_VOICE: $('sVoice').value, CONFIRM_COMMANDS: $('sConfirm').checked,
     MIC_DEVICE: $('sMic').value, CAM_DEVICE: $('sCam').value, WINDOW_MODE: $('sWin').value,

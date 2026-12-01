@@ -84,7 +84,21 @@ DEFAULTS = {
     "OLLAMA_MODEL": "qwen3:8b",
     "OLLAMA_VISION": "0",
     "GEMINI_MODEL": "auto",
-    "CLAUDE_MODEL": "claude-sonnet-5-5",
+    "CLAUDE_MODEL": "claude-sonnet-5-5",       # alt, nur noch für ältere .env-Dateien
+    # Claude: automatisches Modell-Routing
+    "CLAUDE_ROUTING": "auto",                  # auto | fast | strong
+    "CLAUDE_MODEL_FAST": "claude-haiku-5-5",
+    "CLAUDE_MODEL_STRONG": "claude-sonnet-5-5",
+    "CLAUDE_MAX_TOKENS_FAST": "1024",
+    "CLAUDE_MAX_TOKENS_STRONG": "4096",
+    "CLAUDE_EFFORT_FAST": "low",
+    "CLAUDE_EFFORT_STRONG": "medium",
+    "CLAUDE_HISTORY": "10",                    # so viele letzte Nachrichten gehen mit
+    "CLAUDE_SUMMARY": "1",                     # ältere Nachrichten von Haiku zusammenfassen lassen
+    "CLAUDE_LIMIT_USD": "",                    # Monatslimit in Dollar, leer = kein Limit
+    # Preise in USD pro 1 Mio. Tokens: Input / Output / Cache-Lesen / Cache-Schreiben (5 Min.)
+    "CLAUDE_PRICE_FAST": "0.10/0.50/0.01/0.125",
+    "CLAUDE_PRICE_STRONG": "2.00/10.00/0.10/2.50",
     "TTS_VOICE": "de-DE-ConradNeural",
     "TTS_RATE": "+8%",
     "CONFIRM_COMMANDS": "1",
@@ -101,6 +115,11 @@ WOCHENTAGE = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samsta
 def now_de():
     n = datetime.now()
     return f"{WOCHENTAGE[n.weekday()]}, {n:%d.%m.%Y %H:%M}"
+
+
+CLAUDE_SETTING_KEYS = ("CLAUDE_ROUTING", "CLAUDE_MODEL_FAST", "CLAUDE_MODEL_STRONG", "CLAUDE_HISTORY",
+                       "CLAUDE_SUMMARY", "CLAUDE_LIMIT_USD", "CLAUDE_PRICE_FAST", "CLAUDE_PRICE_STRONG",
+                       "CLAUDE_MAX_TOKENS_FAST", "CLAUDE_MAX_TOKENS_STRONG")
 
 
 def cfg(key):
@@ -585,6 +604,13 @@ async def speak(text, send):
 # Gehirn: gemeinsame Hilfen
 # --------------------------------------------------------------------------
 def system_prompt(provider):
+    static, dynamic = system_prompt_parts(provider)
+    return static + "\n\n" + dynamic
+
+
+def system_prompt_parts(provider):
+    """(fester Teil, wechselnder Teil). Der feste Teil ändert sich nie und kann bei Claude gecacht werden;
+    die Uhrzeit steht im wechselnden Teil, sonst wäre der Cache jede Minute ungültig."""
     os_name = "Windows" if IS_WIN else platform.system()
     vision = provider != "ollama" or cfg("OLLAMA_VISION") == "1"
     ui_hint = ("- Aufgaben in Fenstern: erst 'screenshot', dann 'mouse'/'type_text'/'press_keys', zum Prüfen noch einmal 'screenshot'.\n"
@@ -602,11 +628,14 @@ Wenn der Nutzer etwas am PC erledigt haben will, tu es mit den Werkzeugen, statt
 - Systemfragen: system_info oder run_command.
 Vor allem, was sich nicht rückgängig machen lässt (Dateien löschen, herunterfahren/neu starten, Nachrichten oder E-Mails senden, Käufe, Sicherheitseinstellungen ändern), fragst du zuerst nach und wartest auf ein Ja.
 Sag nach einer Aktion kurz, was du gemacht hast.
-
-Aktuelle Zeit: {now_de()} Uhr. Benutzerordner: {Path.home()}"""
+Benutzerordner: {Path.home()}"""
+    if provider == "claude":
+        p += ("\nIst eine Aufgabe für dich zu schwierig (tiefere Recherche, Programmieren, ausführliche Analyse), "
+              "rufe 'schwierige_aufgabe' auf, statt zu raten.")
+    dynamic = f"Aktuelle Zeit: {now_de()} Uhr."
     if provider == "ollama" and cfg("OLLAMA_MODEL").startswith("qwen3"):
-        p += "\n/no_think"
-    return p
+        dynamic += "\n/no_think"
+    return p, dynamic
 
 
 def active_tools(provider):
@@ -624,11 +653,32 @@ class Conversation:
     def __init__(self):
         self.provider = None
         self.msgs = []
+        self.summary = ""          # Claude: Zusammenfassung älterer Nachrichten
+        self.next_role = None      # Claude: "denk gründlich nach" ohne Frage -> gilt für die nächste
 
     def for_provider(self, provider):
         if provider != self.provider:
-            self.provider, self.msgs = provider, []
+            self.provider, self.msgs, self.summary = provider, [], ""
         return self.msgs
+
+    def claude_window(self):
+        """Claude bekommt nur die letzten N Nachrichten (Frage + Endantwort, ohne Werkzeug-Details)
+        und davor ggf. die Zusammenfassung."""
+        window = self.msgs[-claude_history_limit():]
+        while window and window[0]["role"] != "user":
+            window = window[1:]
+        if self.summary:
+            window = [{"role": "user", "content": f"[Zusammenfassung des bisherigen Gesprächs: {self.summary}]"},
+                      {"role": "assistant", "content": "Alles klar."}] + window
+        return window
+
+    def add_claude_exchange(self, text, reply):
+        """Speichert Frage + Antwort; was aus dem Fenster fällt, wird zurückgegeben (für die Zusammenfassung)."""
+        self.msgs += [{"role": "user", "content": text}, {"role": "assistant", "content": reply}]
+        n = claude_history_limit()
+        old = self.msgs[:-n] if len(self.msgs) > n else []
+        self.msgs = self.msgs[-n:]
+        return old
 
 
 def trim_history(h, is_start, max_len=40):
@@ -652,55 +702,460 @@ def anthropic_client():
     return _anthropic_clients[key]
 
 
-def claude_strip_old_images(history):
-    seen = False
-    for msg in reversed(history):
-        if msg["role"] != "user" or isinstance(msg["content"], str):
-            continue
-        for block in msg["content"]:
-            if block.get("type") == "tool_result" and isinstance(block.get("content"), list):
-                if any(c.get("type") == "image" for c in block["content"]):
-                    if seen:
-                        block["content"] = [c for c in block["content"] if c.get("type") != "image"] + \
-                                           [{"type": "text", "text": "[älterer Screenshot entfernt]"}]
-                    seen = True
+# Zusätzliches Werkzeug nur für Claude: Haiku kann damit an Sonnet abgeben.
+ESCALATE_TOOL = {
+    "name": "schwierige_aufgabe",
+    "description": "Gibt die Anfrage an ein stärkeres Modell ab. Nur aufrufen, wenn die Aufgabe für dich zu "
+                   "komplex ist (z. B. gründliche Recherche, Code schreiben, ausführliche Analyse). "
+                   "Ist schon das starke Modell aktiv, löse die Aufgabe selbst.",
+    "input_schema": {"type": "object", "properties": {
+        "grund": {"type": "string", "description": "Kurz, warum die Aufgabe zu schwierig ist"}}},
+}
+CLAUDE_TOOLS = TOOLS + [ESCALATE_TOOL]
+
+# Begriffe, bei denen Nova direkt das starke Modell nimmt
+STRONG_KEYWORDS = [          # (Suchmuster, Name fürs Log)
+    (r"recherch", "recherchieren"), (r"vergleich", "vergleichen"), (r"analys", "analysieren"),
+    (r"programmier", "programmieren"), (r"\bdebug", "debuggen"), (r"\bcode\b", "Code"), (r"\bskript", "Skript"),
+    (r"\berklär\w*\b.{0,40}\bausführlich|\bausführlich\w*\b.{0,40}\berklär", "ausführlich erklären"),
+    (r"\bplan(e|en|ung|st|t)?\b", "planen"), (r"\btabelle", "Tabelle"),
+]
+OVERRIDE_STRONG = (r"denk\w*\s+(mal\s+)?(gründlich|genau|ausführlich|richtig)\s+nach"
+                   r"|(nutz|nimm|verwende|benutz)\w*\s+(das\s+|dein\s+)?stark\w*\s+modell|\bstarkes\s+modell"
+                   r"|\b(nimm|nutz|mit)\w*\s+sonnet\b")
+OVERRIDE_FAST = (r"^\W*(nova\W+)?(mach\s+)?schnell\b"
+                 r"|(nutz|nimm|verwende|benutz)\w*\s+(das\s+)?schnell\w*\s+modell|\b(nimm|nutz|mit)\w*\s+haiku\b")
 
 
-async def run_claude(text, history, send, ask):
-    client = anthropic_client()
-    history.append({"role": "user", "content": text})
+def claude_role_model(role):
+    return cfg("CLAUDE_MODEL_STRONG") if role == "strong" else cfg("CLAUDE_MODEL_FAST")
+
+
+def model_label(model):
+    m = (model or "").lower()
+    for key, label in (("haiku", "⚡ Haiku"), ("sonnet", "🧠 Sonnet"), ("opus", "🧠 Opus"), ("fable", "🧠 Fable")):
+        if key in m:
+            return label
+    return model
+
+
+def route_request(text, conv=None):
+    """Welches Modell beantwortet die Anfrage? -> (rolle, grund). rolle = 'fast' oder 'strong'."""
+    low = text.lower()
+    if limit_state()["over"]:
+        return "fast", "Monatslimit erreicht"
+    mode = cfg("CLAUDE_ROUTING")
+    if mode in ("fast", "strong"):
+        return mode, "fest eingestellt"
+    if re.search(OVERRIDE_STRONG, low):
+        return "strong", "auf Wunsch gründlich"
+    if re.search(OVERRIDE_FAST, low):
+        return "fast", "auf Wunsch schnell"
+    if conv is not None and conv.next_role:
+        role, conv.next_role = conv.next_role, None
+        return role, "vorher angesagt"
+    for pattern, name in STRONG_KEYWORDS:
+        if re.search(pattern, low):
+            return "strong", f"Stichwort „{name}“"
+    return "fast", "Standard"
+
+
+def only_override(text):
+    """Bestand die Anfrage nur aus 'denk gründlich nach' / 'schnell'? Dann gilt es für die nächste Frage."""
+    rest = re.sub(OVERRIDE_STRONG + "|" + OVERRIDE_FAST, " ", text.lower())
+    rest = re.sub(r"\b(nova|bitte|mal|jetzt|ab jetzt|okay|ok|und|für|die|nächste|frage)\b", " ", rest)
+    return not re.search(r"\w", rest)
+
+
+# ---------- Kosten-Tracking ----------
+USAGE_FILE = DATA_DIR / "claude_usage.jsonl"
+_usage_month = {"month": None, "by_model": {}, "warned80": None, "warned100": None}
+
+
+def model_prices(model, role=None):
+    """USD pro 1 Mio. Tokens: (input, output, cache_read, cache_write)."""
+    if role is None:
+        role = "strong" if model == cfg("CLAUDE_MODEL_STRONG") else "fast"
+    raw = cfg("CLAUDE_PRICE_STRONG" if role == "strong" else "CLAUDE_PRICE_FAST")
+    try:
+        nums = [float(x.replace(",", ".")) for x in raw.split("/") if x.strip()]
+    except ValueError:
+        nums = []
+    if not nums:
+        nums = [float(x) for x in DEFAULTS["CLAUDE_PRICE_STRONG" if role == "strong" else "CLAUDE_PRICE_FAST"].split("/")]
+    inp = nums[0]
+    out = nums[1] if len(nums) > 1 else inp * 5
+    cread = nums[2] if len(nums) > 2 else inp * 0.1
+    cwrite = nums[3] if len(nums) > 3 else inp * 1.25
+    return inp, out, cread, cwrite
+
+
+def usage_cost(model, u, role=None):
+    inp, out, cread, cwrite = model_prices(model, role)
+    return (u["input"] * inp + u["output"] * out + u["cache_read"] * cread + u["cache_write"] * cwrite) / 1e6
+
+
+def _month_key(ts=None):
+    return datetime.fromtimestamp(ts or time.time()).strftime("%Y-%m")
+
+
+def _load_month():
+    """Summen des aktuellen Monats aus der Datei (einmal pro Monat bzw. beim Start)."""
+    month = _month_key()
+    if _usage_month["month"] == month:
+        return _usage_month["by_model"]
+    by_model = {}
+    try:
+        with open(USAGE_FILE, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if r.get("month") != month:
+                    continue
+                _add_usage(by_model, r)
+    except FileNotFoundError:
+        pass
+    _usage_month.update(month=month, by_model=by_model)
+    return by_model
+
+
+def _add_usage(by_model, r):
+    m = by_model.setdefault(r["model"], {"requests": 0, "input": 0, "output": 0, "cache_read": 0,
+                                         "cache_write": 0, "usd": 0.0})
+    m["requests"] += 1
+    for k in ("input", "output", "cache_read", "cache_write"):
+        m[k] += int(r.get(k, 0))
+    m["usd"] += float(r.get("usd", 0))
+
+
+def record_usage(model, usage, role, purpose="antwort"):
+    """Speichert Tokens + Kosten einer API-Antwort (eine Zeile pro Aufruf) und gibt die Kosten zurück."""
+    u = {"input": getattr(usage, "input_tokens", 0) or 0, "output": getattr(usage, "output_tokens", 0) or 0,
+         "cache_read": getattr(usage, "cache_read_input_tokens", 0) or 0,
+         "cache_write": getattr(usage, "cache_creation_input_tokens", 0) or 0}
+    usd = usage_cost(model, u, role)
+    rec = {"ts": round(time.time()), "month": _month_key(), "model": model, "role": role, "purpose": purpose,
+           **u, "usd": round(usd, 6)}
+    by_model = _load_month()
+    _add_usage(by_model, rec)
+    try:
+        with open(USAGE_FILE, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec) + "\n")
+    except OSError as e:
+        print("Kosten konnten nicht gespeichert werden:", e)
+    return usd
+
+
+def month_usage():
+    by_model = _load_month()
+    total = sum(m["usd"] for m in by_model.values())
+    return {"month": _usage_month["month"], "by_model": by_model, "usd": total,
+            "tokens": sum(m["input"] + m["output"] + m["cache_read"] + m["cache_write"] for m in by_model.values())}
+
+
+def limit_usd():
+    try:
+        v = float(cfg("CLAUDE_LIMIT_USD").replace(",", "."))
+        return v if v > 0 else 0.0
+    except ValueError:
+        return 0.0
+
+
+def limit_state():
+    lim = limit_usd()
+    used = month_usage()["usd"] if lim else 0.0
+    return {"limit": lim, "used": used, "pct": used / lim * 100 if lim else 0.0,
+            "warn": bool(lim) and used >= 0.8 * lim, "over": bool(lim) and used >= lim}
+
+
+def fmt_usd(v):
+    return f"{v:.2f}".replace(".", ",") if v >= 0.01 or v == 0 else f"{v:.4f}".replace(".", ",")
+
+
+def fmt_tokens(n):
+    if n >= 1_000_000:
+        return f"{n / 1e6:.1f}".replace(".", ",") + " Millionen"
+    if n >= 1000:
+        return f"{n / 1000:.0f} tausend"
+    return str(n)
+
+
+def usage_report():
+    """Antwort auf 'Wie viel hab ich diesen Monat verbraucht?' – ohne KI, also kostenlos."""
+    mu = month_usage()
+    if not mu["by_model"]:
+        return "Diesen Monat hast du noch nichts mit Claude verbraucht."
+    parts = []
+    for model, m in sorted(mu["by_model"].items(), key=lambda kv: -kv[1]["usd"]):
+        name = model_label(model).split(" ", 1)[-1]
+        tokens = m["input"] + m["output"] + m["cache_read"] + m["cache_write"]
+        parts.append(f"{name} {m['requests']} Aufrufe mit {fmt_tokens(tokens)} Tokens für {fmt_usd(m['usd'])} Dollar")
+    text = f"Diesen Monat hast du mit Claude {fmt_usd(mu['usd'])} Dollar verbraucht. " + ", ".join(parts) + "."
+    lim = limit_state()
+    if lim["limit"]:
+        text += f" Das sind {lim['pct']:.0f} Prozent von deinem Limit über {fmt_usd(lim['limit'])} Dollar."
+    return text
+
+
+USAGE_QUESTION = (r"(wie\s*viel|was|wieviel).{0,50}\b(verbraucht|ausgegeben|gekostet|verbrauch)\b.{0,40}"
+                  r"|\b(api|token|claude)[- ]?(kosten|verbrauch)\b")
+
+
+def is_usage_question(text):
+    low = text.lower()
+    return bool(re.search(USAGE_QUESTION, low)) and bool(
+        re.search(r"\b(ich|hab|habe|mich|mir|monat|tokens?|api|claude|wir)\b", low))
+
+
+async def ollama_usable():
+    """Ist Ollama eingerichtet (läuft und das Modell ist schon da)? Dann darf es nach dem Limit übernehmen."""
+    if not ollama_installed():
+        return False
+    try:
+        async with httpx.AsyncClient(timeout=2) as h:
+            names = {m["name"] for m in (await h.get(f"{OLLAMA_URL}/api/tags")).json().get("models", [])}
+    except Exception:
+        return False
+    model = cfg("OLLAMA_MODEL")
+    return model in names or f"{model}:latest" in names
+
+
+# ---------- Claude-Aufruf ----------
+def claude_history_limit():
+    try:
+        return max(2, min(100, int(cfg("CLAUDE_HISTORY"))))
+    except ValueError:
+        return 10
+
+
+def claude_request_parts():
+    """Systemprompt und Werkzeuge mit Cache-Markierungen (bleiben in jeder Anfrage byte-gleich)."""
+    static, dynamic = system_prompt_parts("claude")
+    tools = [dict(t) for t in CLAUDE_TOOLS]
+    tools[-1]["cache_control"] = {"type": "ephemeral"}
+    system = [{"type": "text", "text": static, "cache_control": {"type": "ephemeral"}},
+              {"type": "text", "text": dynamic}]
+    return system, tools
+
+
+class Escalate(Exception):
+    """Haiku schafft es nicht -> dieselbe Anfrage mit dem starken Modell."""
+    def __init__(self, reason, done=()):
+        super().__init__(reason)
+        self.reason, self.done = reason, list(done)
+
+
+def tool_call_problem(name, inp):
+    """Fehlerhafter Werkzeugaufruf (unbekannt / Pflichtangaben fehlen)? -> Beschreibung, sonst None."""
+    tool = next((t for t in CLAUDE_TOOLS if t["name"] == name), None)
+    if not tool:
+        return f"unbekanntes Werkzeug {name}"
+    if not isinstance(inp, dict):
+        return f"ungültige Angaben für {name}"
+    missing = [k for k in tool["input_schema"].get("required", []) if inp.get(k) in (None, "")]
+    return f"{name} ohne {', '.join(missing)}" if missing else None
+
+
+def tool_failed(out):
+    s = out if isinstance(out, str) else ""
+    return (s.startswith(("Fehler", "Unbekanntes Werkzeug", "Fehlende Angabe"))
+            or bool(re.match(r"Exit-Code [1-9]", s)) or "nicht gefunden" in s[:200])
+
+
+_CLAUDE_COMPAT = {"on": False}
+
+
+def is_optional_feature_rejected(e):
+    """400 wegen fallbacks / Beta / top-level cache_control (nicht wegen Guthaben o. Ä.)?"""
+    try:
+        import anthropic
+    except ImportError:
+        return False
+    low = str(e).lower()
+    return isinstance(e, anthropic.BadRequestError) and "credit" not in low and any(
+        w in low for w in ("fallback", "beta", "cache_control", "extra inputs", "unexpected"))
+
+
+async def claude_call(client, role, model, system, tools, messages, send):
+    """Ein Aufruf an die Claude-API (mit Wiederholung bei Überlastung). Zählt die Kosten mit."""
+    kw = dict(model=model, system=system, tools=tools, messages=messages,
+              max_tokens=int(cfg("CLAUDE_MAX_TOKENS_STRONG" if role == "strong" else "CLAUDE_MAX_TOKENS_FAST") or 1024),
+              output_config={"effort": cfg("CLAUDE_EFFORT_STRONG" if role == "strong" else "CLAUDE_EFFORT_FAST")},
+              cache_control={"type": "ephemeral"})      # Verlauf im Werkzeug-Ablauf mitcachen
+    for attempt in range(3):
+        try:
+            if _CLAUDE_COMPAT["on"]:
+                kw.pop("cache_control", None)
+            if role == "strong" and "sonnet-5-5" in model and not _CLAUDE_COMPAT["on"]:
+                # Lehnt Sonnet 5.5 aus Sicherheitsgründen ab, übernimmt serverseitig ein passendes Modell
+                resp = await client.beta.messages.create(betas=["server-side-fallback-2026-07-01"],
+                                                         fallbacks="default", **kw)
+            else:
+                resp = await client.messages.create(**kw)
+            break
+        except Exception as e:
+            if is_optional_feature_rejected(e) and not _CLAUDE_COMPAT["on"]:
+                # Fallback/Verlaufs-Cache nicht akzeptiert -> ab jetzt ohne diese Extras weitermachen
+                print("Claude: Zusatzoptionen abgelehnt, nutze einfachen Modus:", repr(e)[:300])
+                _CLAUDE_COMPAT["on"] = True
+                continue
+            if attempt == 2 or not is_overloaded(e):
+                raise
+            await send({"type": "status", "text": "server überlastet – versuche erneut"})
+            await asyncio.sleep(2 * (attempt + 1))
+    usd = record_usage(model, resp.usage, role)
+    u = resp.usage
+    print(f"Claude {model}: in {u.input_tokens}, out {u.output_tokens}, "
+          f"cache lesen {getattr(u, 'cache_read_input_tokens', 0) or 0}, "
+          f"cache schreiben {getattr(u, 'cache_creation_input_tokens', 0) or 0} -> {usd:.5f} $")
+    return resp
+
+
+async def claude_turn(client, role, text, history, send, ask, note=None):
+    """Eine Anfrage mit einem Modell, inkl. Werkzeug-Schleife. Wirft Escalate, wenn Haiku nicht weiterkommt."""
+    model = claude_role_model(role)
+    system, tools = claude_request_parts()          # pro Anfrage einmal – innerhalb bleibt alles gleich
+    user_text = text if not note else f"{text}\n\n[Hinweis von Nova: {note}]"
+    msgs = list(history) + [{"role": "user", "content": user_text}]
+    await send({"type": "model", "label": model_label(model), "model": model})
+    done, fails = [], 0
     for _ in range(MAX_STEPS):
-        for attempt in range(3):
-            try:
-                resp = await client.messages.create(model=cfg("CLAUDE_MODEL"), max_tokens=1500,
-                                                    system=system_prompt("claude"), tools=TOOLS, messages=history)
-                break
-            except Exception as e:
-                if attempt == 2 or not is_overloaded(e):
-                    raise
-                await send({"type": "status", "text": "server überlastet – versuche erneut"})
-                await asyncio.sleep(2 * (attempt + 1))
-        blocks, texts, uses = [], [], []
-        for b in resp.content:
-            if b.type == "text" and b.text.strip():
-                blocks.append({"type": "text", "text": b.text})
-                texts.append(b.text)
-            elif b.type == "tool_use":
-                blocks.append({"type": "tool_use", "id": b.id, "name": b.name, "input": b.input})
-                uses.append(b)
-        reply = " ".join(texts).strip() or "Erledigt."
-        history.append({"role": "assistant", "content": blocks or [{"type": "text", "text": reply}]})
+        resp = await claude_call(client, role, model, system, tools, msgs, send)
+        # Antwort unverändert zurückgeben (inkl. Denk-Blöcken) – nötig für Werkzeug-Schleifen
+        msgs.append({"role": "assistant", "content": [b.to_dict() for b in resp.content]})
+        texts = [b.text for b in resp.content if b.type == "text" and b.text.strip()]
+        uses = [b for b in resp.content if b.type == "tool_use"]
+        if resp.stop_reason == "refusal":
+            return "Dabei kann ich dir leider nicht helfen."
         if not uses:
-            return reply
+            if not texts and resp.stop_reason == "max_tokens":
+                if role == "fast":
+                    raise Escalate("Antwort zu lang für das schnelle Modell", done)
+                return "Die Antwort wurde zu lang, frag mich bitte etwas genauer."
+            return " ".join(texts).strip() or "Erledigt."
         results = []
         for u in uses:
-            out = await run_tool(u.name, u.input, send, ask)
+            if u.name == ESCALATE_TOOL["name"]:
+                if role == "fast":
+                    raise Escalate((u.input or {}).get("grund") or "Haiku hält die Aufgabe für zu schwierig", done)
+                results.append({"type": "tool_result", "tool_use_id": u.id,
+                                "content": "Du bist bereits das starke Modell – löse die Aufgabe selbst."})
+                continue
+            problem = tool_call_problem(u.name, u.input)
+            if problem and role == "fast":
+                raise Escalate(f"fehlerhafter Werkzeugaufruf: {problem}", done)
+            out = (f"Fehler: {problem}" if problem else await run_tool(u.name, u.input, send, ask))
+            if tool_failed(out):
+                fails += 1
+                if fails >= 2 and role == "fast":
+                    raise Escalate("zwei Werkzeugfehler hintereinander", done)
+            else:
+                fails = 0
+                if not (isinstance(out, str) and "abgelehnt" in out):
+                    done.append(describe(u.name, u.input))
             results.append({"type": "tool_result", "tool_use_id": u.id, "content": out})
-        history.append({"role": "user", "content": results})
-        claude_strip_old_images(history)
+        msgs.append({"role": "user", "content": results})
         await send({"type": "status", "text": "denkt nach"})
-    history.append({"role": "assistant", "content": [{"type": "text", "text": "Abgebrochen."}]})
     return "Das hat zu viele Schritte gebraucht, ich habe abgebrochen."
+
+
+async def run_claude(text, conv, send, ask):
+    """Claude mit automatischem Routing: Haiku als Standard, Sonnet für schwierige Aufgaben."""
+    history = conv.claude_window()
+    if only_override(text):
+        conv.next_role = "fast" if re.search(OVERRIDE_FAST, text.lower()) else "strong"
+        return ("Alles klar, die nächste Frage beantworte ich gründlich mit dem starken Modell."
+                if conv.next_role == "strong" else "Alles klar, die nächste Frage beantworte ich schnell.")
+    lim = limit_state()
+    if lim["over"] and await ollama_usable():
+        await send({"type": "model", "label": "🦙 Ollama (Limit)", "model": cfg("OLLAMA_MODEL")})
+        await send({"type": "tool", "text": "Claude-Monatslimit erreicht – antworte mit Ollama"})
+        return await run_openai_style("ollama", text, [], send, ask)
+    client = anthropic_client()
+    role, why = route_request(text, conv)
+    print(f"Routing: {role} ({why})")
+    try:
+        reply = await claude_turn(client, role, text, history, send, ask)
+    except Escalate as esc:
+        if cfg("CLAUDE_ROUTING") == "fast":
+            return ("Das ist für das schnelle Modell zu schwierig. Stell das Routing in den Einstellungen auf "
+                    "automatisch, dann übernimmt das starke Modell solche Aufgaben.")
+        if limit_state()["over"]:
+            return "Das ist für das schnelle Modell zu schwierig, und dein Monatslimit ist erreicht."
+        print(f"Eskalation zu {cfg('CLAUDE_MODEL_STRONG')}: {esc.reason}")
+        await send({"type": "tool", "text": f"zu schwierig für Haiku ({esc.reason}) – übernimmt Sonnet"})
+        note = ("Ein schnelleres Modell ist an dieser Anfrage gescheitert. "
+                + (f"Bereits erledigt: {'; '.join(esc.done)}. Wiederhole erledigte Schritte nicht. " if esc.done else ""))
+        reply = await claude_turn(client, "strong", text, history, send, ask, note=note.strip())
+    return reply + limit_notice()
+
+
+def limit_notice():
+    """Einmal pro Monat ansagen, wenn 80 % bzw. 100 % des Limits erreicht sind."""
+    lim = limit_state()
+    month = _month_key()
+    if lim["over"] and _usage_month["warned100"] != month:
+        _usage_month["warned100"] = _usage_month["warned80"] = month
+        return (f" Übrigens: Dein Claude-Monatslimit von {fmt_usd(lim['limit'])} Dollar ist erreicht. "
+                "Ab jetzt nehme ich nur noch das günstige Modell" + (" oder Ollama." if ollama_installed() else "."))
+    if lim["warn"] and _usage_month["warned80"] != month:
+        _usage_month["warned80"] = month
+        return f" Übrigens: Du hast schon {lim['pct']:.0f} Prozent deines Claude-Monatslimits verbraucht."
+    return ""
+
+
+async def summarize_old(conv, old):
+    """Verdichtet herausgefallene Nachrichten mit dem schnellen Modell zu einer kurzen Zusammenfassung."""
+    if not old or cfg("CLAUDE_SUMMARY") != "1" or limit_state()["over"]:
+        return
+    model = cfg("CLAUDE_MODEL_FAST")
+    lines = "\n".join(f"{'Nutzer' if m['role'] == 'user' else 'Nova'}: {m['content'][:600]}" for m in old)
+    prompt = ("Fasse das bisherige Gespräch zwischen Nutzer und Sprachassistent in höchstens 5 kurzen Sätzen "
+              "auf Deutsch zusammen. Behalte Namen, Vorlieben, offene Aufgaben und wichtige Fakten.\n\n"
+              + (f"Bisherige Zusammenfassung: {conv.summary}\n\n" if conv.summary else "")
+              + f"Neue Nachrichten:\n{lines}")
+    try:
+        resp = await anthropic_client().messages.create(
+            model=model, max_tokens=600, output_config={"effort": "low"},
+            messages=[{"role": "user", "content": prompt}])
+        record_usage(model, resp.usage, "fast", purpose="zusammenfassung")
+        text = " ".join(b.text for b in resp.content if b.type == "text").strip()
+        if text:
+            conv.summary = text[:1500]
+    except Exception as e:
+        print("Zusammenfassung fehlgeschlagen:", repr(e))
+
+
+def claude_error_message(e):
+    """Verständliche Sprachmeldung für Claude-API-Fehler (oder None, wenn es keiner ist)."""
+    try:
+        import anthropic
+    except ImportError:
+        return None
+    if isinstance(e, anthropic.APIConnectionError):
+        return "Ich erreiche die Claude-Server gerade nicht. Ist das Internet da?"
+    if not isinstance(e, anthropic.APIStatusError):
+        return None
+    code, low = e.status_code, str(e).lower()
+    if code == 401:
+        return "Der Claude-API-Key wurde abgelehnt – bitte über das Zahnrad prüfen."
+    if code == 402 or "credit balance" in low or "billing" in low:
+        return "Dein Claude-Guthaben ist aufgebraucht. Lade es in der Anthropic-Konsole auf oder wechsle das Gehirn."
+    if code == 403:
+        return "Dein Claude-Konto darf das gerade nicht. Schau bitte in der Anthropic-Konsole nach."
+    if code == 404:
+        return "Dieses Claude-Modell gibt es nicht – prüf bitte die Modellnamen in den Einstellungen."
+    if code == 429:
+        if "spend" in low or not e.response.headers.get("retry-after"):
+            return "Das Ausgabenlimit deines Claude-Kontos ist erreicht. Das geht erst wieder, wenn es erhöht wird."
+        return "Ich habe gerade zu viele Anfragen geschickt. Warte kurz und frag dann nochmal."
+    if code in (500, 502, 503, 504, 529):
+        return "Die Claude-Server sind gerade überlastet. Versuch es in ein, zwei Minuten nochmal."
+    if code == 413:
+        return "Die Anfrage war zu groß für Claude."
+    return None
 
 
 # --------------------------------------------------------------------------
@@ -959,6 +1414,9 @@ async def run_tool(name, inp, send, ask):
 
 
 def friendly_error(e):
+    msg = claude_error_message(e)
+    if msg:
+        return msg
     s = f"{type(e).__name__}: {e}"
     low = s.lower()
     if "401" in s or "authentication" in low or "api key not valid" in low or "api_key_invalid" in low:
@@ -978,20 +1436,28 @@ def friendly_error(e):
 async def handle(text, conv, send, ask):
     provider = cfg("PROVIDER") or "ollama"
     history = conv.for_provider(provider)
+    if is_usage_question(text):                 # "Wie viel hab ich diesen Monat verbraucht?" – ohne KI
+        reply = usage_report()
+        await send({"type": "reply", "text": reply})
+        await speak(reply, send)
+        return
     snap = len(history)
     await send({"type": "status", "text": "denkt nach"})
+    if provider != "claude":
+        await send({"type": "model", "label": None})
     try:
         if provider == "claude":
-            reply = await run_claude(text, history, send, ask)
+            reply = await run_claude(text, conv, send, ask)
+            old = conv.add_claude_exchange(text, reply)
+            if old:
+                asyncio.create_task(summarize_old(conv, old))
         else:
             reply = await run_openai_style(provider, text, history, send, ask)
     except BaseException:              # auch bei Abbruch (Stopp) den halben Verlauf verwerfen
         del history[snap:]
         raise
     finally:
-        if provider == "claude":
-            trim_history(history, lambda m: m["role"] == "user" and isinstance(m["content"], str))
-        else:
+        if provider != "claude":
             trim_history(history, lambda m: m["role"] == "user" and isinstance(m["content"], str)
                          and not m["content"].startswith("["))
     await send({"type": "reply", "text": reply})
@@ -1048,11 +1514,13 @@ async def index():
 
 def public_config():
     p = cfg("PROVIDER") or "ollama"
-    model = {"ollama": cfg("OLLAMA_MODEL"), "gemini": cfg("GEMINI_MODEL"), "claude": cfg("CLAUDE_MODEL")}[p]
+    model = {"ollama": cfg("OLLAMA_MODEL"), "gemini": cfg("GEMINI_MODEL"),
+             "claude": f"{cfg('CLAUDE_MODEL_FAST')} / {cfg('CLAUDE_MODEL_STRONG')}"}[p]
     return {
         "name": cfg("ASSISTANT_NAME"), "provider": p, "providerLabel": PROVIDERS.get(p, p), "model": model,
         "OLLAMA_MODEL": cfg("OLLAMA_MODEL"), "OLLAMA_VISION": cfg("OLLAMA_VISION") == "1",
         "GEMINI_MODEL": cfg("GEMINI_MODEL"), "CLAUDE_MODEL": cfg("CLAUDE_MODEL"),
+        **{k: cfg(k) for k in CLAUDE_SETTING_KEYS},
         "TTS_VOICE": cfg("TTS_VOICE"), "CONFIRM_COMMANDS": cfg("CONFIRM_COMMANDS") == "1",
         "MIC_DEVICE": cfg("MIC_DEVICE"), "CAM_DEVICE": cfg("CAM_DEVICE"),
         "STT_ENGINE": cfg("STT_ENGINE"), "STT_MODEL": cfg("STT_MODEL"), "WINDOW_MODE": cfg("WINDOW_MODE"),
@@ -1069,6 +1537,13 @@ async def ping():
                          "opening": time.time() - LIFE["window_opened"] < 30})
 
 
+@app.get("/usage")
+async def usage():
+    mu, lim = month_usage(), limit_state()
+    return JSONResponse({**mu, "limit": lim["limit"], "pct": lim["pct"],
+                         "labels": {m: model_label(m) for m in mu["by_model"]}})
+
+
 @app.get("/config")
 async def config():
     return JSONResponse(public_config())
@@ -1078,8 +1553,12 @@ async def config():
 async def settings(req: Request):
     data = await req.json()
     allowed = {"PROVIDER", "OLLAMA_MODEL", "GEMINI_MODEL", "CLAUDE_MODEL", "TTS_VOICE", "ASSISTANT_NAME",
-               "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "STT_ENGINE", "STT_MODEL", "WINDOW_MODE"}
+               "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "STT_ENGINE", "STT_MODEL", "WINDOW_MODE"} | set(CLAUDE_SETTING_KEYS)
     values = {k: str(v).strip() for k, v in data.items() if k in allowed and str(v).strip()}
+    if "CLAUDE_LIMIT_USD" in data:                   # leer = kein Limit
+        values["CLAUDE_LIMIT_USD"] = str(data["CLAUDE_LIMIT_USD"] or "").strip()
+    if values.get("CLAUDE_ROUTING", "auto") not in ("auto", "fast", "strong"):
+        return JSONResponse({"error": "ungültiges Routing"}, status_code=400)
     for k in ("MIC_DEVICE", "CAM_DEVICE"):          # leer = Windows-Standardgerät
         if k in data:
             values[k] = re.sub(r"[\r\n]", " ", str(data[k] or "")).strip()
@@ -1176,6 +1655,7 @@ async def ws_endpoint(ws: WebSocket):
             item = await queue.get()
             if item is None:                       # "neues Gespräch" – erst nach laufender Anfrage leeren
                 conv.msgs.clear()
+                conv.summary, conv.next_role = "", None
                 continue
             job = asyncio.create_task(handle(item, conv, send, ask))
             current["job"] = job
@@ -1187,7 +1667,10 @@ async def ws_endpoint(ws: WebSocket):
                 await send({"type": "stopped"})
             except Exception as e:
                 print("Fehler:", repr(e))
-                await send({"type": "error", "text": friendly_error(e)})
+                msg = friendly_error(e)
+                await send({"type": "error", "text": msg})
+                if claude_error_message(e):            # verständliche Claude-Fehler auch ansagen
+                    await speak(msg, send)
             finally:
                 current["job"] = None
 

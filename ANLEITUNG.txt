@@ -30,6 +30,13 @@ Beim ersten Start fragt Nova, welche KI sie benutzen soll:
 
  [3] Claude  – am stärksten, kostet API-Guthaben (nicht im Claude-Abo enthalten)
      - Key holen: https://console.anthropic.com -> API Keys
+     - Spart automatisch: Nova nimmt das günstige Haiku und wechselt nur bei schwierigen Aufgaben
+       (recherchieren, vergleichen, analysieren, Code, debuggen, planen, Tabellen, "erklär ausführlich")
+       oder wenn Haiku nicht weiterkommt zu Sonnet. Oben in Nova steht, wer gerade antwortet.
+     - "Nova, denk gründlich nach ..." / "nutz das starke Modell" = Sonnet,  "Nova, schnell ..." = Haiku
+     - "Nova, wie viel hab ich diesen Monat verbraucht?" -> Tokens und Kosten des Monats (kostenlos)
+     - Monatslimit, Modelle, Preise und Verlauf-Länge: ⚙ -> Claude.
+       Kostenprotokoll: %APPDATA%\Nova\claude_usage.jsonl
 
 Wechseln kannst du jederzeit über das ⚙-Symbol unten in Nova.
 
