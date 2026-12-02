@@ -34,7 +34,7 @@
   #details button,.small{background:#ffffff14;color:inherit;border:1px solid #ffffff22;border-radius:8px;padding:5px 10px;cursor:pointer;font-size:12px}
   .mem{display:flex;justify-content:space-between;gap:8px;padding:2px 0}
   .mem button{background:none;border:none;color:#ff6b80;cursor:pointer}
-  #qr,#qr2{background:#fff;padding:8px;border-radius:8px;display:inline-block;line-height:0}
+  #qr,#qr2,#qr3{background:#fff;padding:8px;border-radius:8px;display:inline-block;line-height:0}
   #bar{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);display:flex;gap:8px;align-items:center;background:#0b1020cc;border:1px solid #ffffff14;padding:8px;border-radius:999px;backdrop-filter:blur(10px)}
   #bar button{background:#ffffff0d;border:1px solid #ffffff1a;color:inherit;border-radius:999px;padding:9px 14px;font-size:14px;cursor:pointer;transition:.2s}
   #bar button:hover{background:#ffffff22}
@@ -252,12 +252,18 @@
     <div id="phoneInfo" style="margin-top:8px;font-size:13px"></div>
     <div id="phoneQr" style="margin-top:8px;display:none;gap:14px;align-items:center;flex-wrap:wrap">
       <div id="qr2" style="flex:none"></div>
-      <div style="font-size:13px;line-height:1.6">1. Handy ins <b>selbe WLAN</b> wie den PC.<br>
-        2. QR-Code mit der Handy-Kamera scannen – die Nova-App öffnet sich und koppelt sich.<br>
-        3. Fragt Chrome nach <b>„Geräte im lokalen Netzwerk“</b>: erlauben.<br>
-        4. Im Chrome-Menü <b>„Zum Startbildschirm hinzufügen“</b>.<br>
+      <div style="font-size:13px;line-height:1.6"><b>Mit der Nova-App (APK):</b> App öffnen → „QR-Code vom PC scannen“ → diesen Code scannen.<br>
+        <b>Ohne App (im Browser):</b> diesen Code mit der Kamera scannen, „Geräte im lokalen Netzwerk“ erlauben,
+        im Chrome-Menü „Zum Startbildschirm hinzufügen“.<br>
+        <button class="small" id="phoneCopy" style="margin-top:4px">Kopplungslink kopieren</button><br>
         <span style="opacity:.7">Fragt Windows beim ersten Mal nach der Firewall: „Zugriff zulassen“ (privates Netzwerk).</span></div>
     </div>
+  </div>
+  <div id="apkBox" class="usage" style="margin-top:6px;display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+    <div id="qr3" style="flex:none"></div>
+    <div style="font-size:13px;line-height:1.6"><b>Nova-App für Android (APK) herunterladen</b><br>
+      Code mit der Handy-Kamera scannen → <span id="apkName">Nova.apk</span> herunterladen → öffnen → installieren.<br>
+      <span style="opacity:.7">Android fragt einmalig, ob Chrome Apps installieren darf: „Zulassen“. Updates meldet die App selbst.</span></div>
   </div>
   <span class="field">Handy über Tailscale (optional, PC-Steuerung auch unterwegs)</span>
   <div id="remoteBox" class="usage" style="margin-top:0">
@@ -860,6 +866,11 @@ function showPhone(r) {
   else info = 'Noch nicht gekoppelt.';
   $('phoneInfo').textContent = info;
   const url = r.pair_url || r.local_url;
+  window._pairUrl = url;
+  if (r.apk_url && !IS_REMOTE) {
+    try { const q = qrcode(0, 'M'); q.addData(r.apk_url); q.make(); $('qr3').innerHTML = q.createSvgTag(3, 0); } catch {}
+    $('apkBox').style.display = 'flex';
+  } else $('apkBox').style.display = 'none';
   if (on && url && !IS_REMOTE) {
     $('phoneQr').style.display = 'flex';
     try { const q = qrcode(0, 'M'); q.addData(url); q.make(); $('qr2').innerHTML = q.createSvgTag(4, 0); } catch {}
@@ -874,6 +885,11 @@ $('phoneNew').onclick = () => { if (confirm('Neu koppeln? Bereits gekoppelte Han
 $('phoneShare').onchange = $('phoneRelay').onchange = () => {
   if ($('phoneOff').style.display === 'none') return;
   phoneEnable(phoneOpts()).then(() => { if ($('phoneRelay').checked) $('phoneInfo').textContent += ' – Bitte den QR-Code auf dem Handy neu scannen.'; });
+};
+$('phoneCopy').onclick = async () => {
+  try { await navigator.clipboard.writeText(window._pairUrl || ''); $('phoneCopy').textContent = '✓ kopiert'; }
+  catch { prompt('Kopplungslink:', window._pairUrl || ''); }
+  setTimeout(() => { $('phoneCopy').textContent = 'Kopplungslink kopieren'; }, 2000);
 };
 $('phoneOff').onclick = async () => { await fetch('/handy/disable', { method: 'POST' }); loadPhone(); };
 

@@ -1,0 +1,19 @@
+{
+  "name": "nova-android",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Nova als Android-App (APK) – baut die Handy-App aus ../mobile mit Capacitor",
+  "scripts": {
+    "prepare-www": "node prepare.js",
+    "sync": "npx cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.0.0",
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/cli": "^9.0.0",
+    "@capacitor/core": "^9.0.0",
+    "@capacitor-community/speech-recognition": "^8.0.0",
+    "@capacitor-community/text-to-speech": "^8.0.2",
+    "@capacitor-mlkit/barcode-scanning": "^8.2.2"
+  }
+}

@@ -29,6 +29,8 @@ jobs:
   build:
     if: "!contains(github.event.head_commit.message, '[skip release]')"
     runs-on: windows-latest
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -169,3 +171,52 @@ jobs:
       - name: Nova.exe an manuelles Release anhängen
         if: github.event_name == 'release'
         run: gh release upload "${{ steps.ver.outputs.tag }}" dist/Nova.exe --clobber
+
+  # Handy-App als Android-APK (Capacitor) – wird an dasselbe Release gehängt
+  android:
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Android-Projekt erzeugen
+        working-directory: android-app
+        run: |
+          npm install --no-audit --no-fund
+          node prepare.js "${{ needs.build.outputs.tag }}"
+          npx cap add android
+          python3 -m pip install --quiet pillow
+          python3 patch-android.py "${{ needs.build.outputs.tag }}"
+          npx cap sync android
+
+      - name: APK bauen
+        working-directory: android-app/android
+        run: |
+          mkdir -p ~/.android
+          cp ../nova-debug.keystore ~/.android/debug.keystore   # immer dieselbe Signatur -> Updates installieren sich drüber
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/Nova.apk"
+          ls -la "$GITHUB_WORKSPACE/Nova.apk"
+
+      - name: APK als Test-Build speichern
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nova-apk
+          path: Nova.apk
+          retention-days: 7
+
+      - name: APK ans Release hängen
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || github.event_name == 'release'
+        run: gh release upload "${{ needs.build.outputs.tag }}" Nova.apk --clobber

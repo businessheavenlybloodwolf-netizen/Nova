@@ -2625,6 +2625,7 @@ def phone_pair_info():
     return {"enabled": cfg("PHONE_LAN") == "1", "running": PHONE["server"] is not None, "ip": ip, "port": port,
             "lan_url": base, "app_url": app_url, "pair_url": (app_url + "#pair=" + payload) if app_url else "",
             "local_url": (base + "/phone/app/#pair=" + payload) if base else "",
+            "apk_url": f"https://github.com/{UPDATE_REPO}/releases/latest/download/Nova.apk" if "/" in (UPDATE_REPO or "") else "",
             "share_key": cfg("PHONE_SHARE_KEY") == "1", "relay": cfg("RELAY") == "1",
             "relay_status": RELAY["r"].status if RELAY["r"] else "aus", "relay_url": cfg("RELAY_URL"),
             "last_seen": int(PHONE["last_seen"]) if PHONE["last_seen"] else 0}

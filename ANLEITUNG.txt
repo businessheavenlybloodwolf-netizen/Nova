@@ -94,6 +94,12 @@ Unterbrechen: Einfach losreden, während Nova spricht – sie verstummt und hör
 
 NOVA-APP FÜRS HANDY (Android) – ohne Zusatzprogramm
 ---------------------------------------------------
+Installieren (APK): am PC in Nova ⚙ -> "Handy-App" den Code "Nova-App herunterladen" mit der Handy-Kamera
+scannen (oder auf GitHub unter Releases die Datei Nova.apk laden), Datei öffnen, installieren. Android fragt
+einmalig, ob Chrome Apps installieren darf -> "Zulassen". Neue Versionen meldet die App selbst.
+Koppeln mit der App: "Handy koppeln" am PC, dann in der App "QR-Code vom PC scannen".
+(Alternativ läuft die App auch ohne Installation im Browser, siehe unten.)
+
 Unterwegs denkt die App selbst (Claude direkt vom Handy, Websuche, Gedächtnis, Erinnerungen).
 Zu Hause im selben WLAN antwortet automatisch Nova vom PC – mit PC-Steuerung und ihrer Stimme.
  1. In Nova am PC: ⚙ -> "Handy-App" -> "Handy koppeln". (Windows fragt evtl. nach der Firewall:

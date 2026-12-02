@@ -4,7 +4,13 @@
  * Im Heimnetz: verbindet sich mit Nova auf dem PC (PC-Steuerung, Gedächtnis, PC-Stimme).
  */
 const $ = id => document.getElementById(id);
-const APP_VERSION = '1.0';
+const APP_VERSION = '1.1';
+// Läuft die App als installierte Android-App (APK)? Dann native Spracherkennung, Sprachausgabe und QR-Scanner.
+const CAP = window.Capacitor;
+const NATIVE = !!(CAP && CAP.isNativePlatform && CAP.isNativePlatform());
+const plugin = name => (NATIVE && CAP.registerPlugin ? CAP.registerPlugin(name) : null);
+const SpeechRec = plugin('SpeechRecognition'), NativeTTS = plugin('TextToSpeech'), Scanner = plugin('BarcodeScanner');
+let APP_BUILD = '', relayKey = null;
 
 /* ================= Speicher ================= */
 const store = {
@@ -21,9 +27,10 @@ let pc = store.get('pc', null);                  // { u: 'http://192.168.x.x:877
 const saveCfg = () => store.set('settings', cfg);
 
 /* ================= Kopplung per QR-Link (#pair=…) ================= */
-function readPairing() {
-  const m = location.hash.match(/pair=([A-Za-z0-9_-]+)/);
+function readPairing(text) {
+  const m = (text ?? location.hash).match(/pair=([A-Za-z0-9_-]+)/);
   if (!m) return false;
+  let ok = false;
   try {
     const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
     const json = new TextDecoder().decode(Uint8Array.from(atob(b64 + '==='.slice((b64.length + 3) % 4)), c => c.charCodeAt(0)));
@@ -31,11 +38,12 @@ function readPairing() {
     if (p.u && p.t) {
       pc = { u: p.u.replace(/\/$/, ''), t: p.t, n: p.n || 'Nova' };
       if (p.r && p.k) Object.assign(pc, { r: p.r, k: p.k, s: (p.s || 'https://ntfy.sh').replace(/\/$/, '') });
-      store.set('pc', pc);
+      store.set('pc', pc); ok = true;
     }
   } catch (e) { console.warn('Kopplung unlesbar', e); }
-  history.replaceState(null, '', location.pathname + location.search);
-  return !!pc;
+  if (text === undefined) history.replaceState(null, '', location.pathname + location.search);
+  relayKey = null;
+  return ok;
 }
 const justPaired = readPairing();
 const SERVED_BY_PC = !!pc && location.origin === pc.u;           // App kommt direkt vom PC (Ausweichweg)
@@ -113,14 +121,27 @@ requestAnimationFrame(draw);
 /* ================= Sprachausgabe ================= */
 const synth = window.speechSynthesis;
 let voices = [];
+let nativeVoices = [];
+async function loadNativeVoices() {
+  try {
+    const all = (await NativeTTS.getSupportedVoices()).voices || [];
+    nativeVoices = all.map((v, i) => ({ ...v, index: i })).filter(v => (v.lang || '').toLowerCase().startsWith('de'));
+  } catch { nativeVoices = []; }
+  const sel = $('sVoice'); sel.innerHTML = '';
+  const o = document.createElement('option'); o.value = ''; o.textContent = 'Standard (deutsche Android-Stimme)'; sel.append(o);
+  for (const v of nativeVoices) { const x = document.createElement('option'); x.value = String(v.index); x.textContent = v.name || v.voiceURI; sel.append(x); }
+  sel.value = cfg.voice || '';
+}
 function loadVoices() {
+  if (NATIVE) return loadNativeVoices();
   voices = (synth ? synth.getVoices() : []).filter(v => v.lang && v.lang.toLowerCase().startsWith('de'));
   const sel = $('sVoice'); sel.innerHTML = '';
   const o = document.createElement('option'); o.value = ''; o.textContent = 'Automatisch (beste deutsche Stimme)'; sel.append(o);
   for (const v of voices) { const x = document.createElement('option'); x.value = v.name; x.textContent = v.name; sel.append(x); }
   sel.value = cfg.voice || '';
 }
-if (synth) { loadVoices(); synth.onvoiceschanged = loadVoices; }
+if (NATIVE) loadVoices();
+else if (synth) { loadVoices(); synth.onvoiceschanged = loadVoices; }
 function bestVoice() {
   if (cfg.voice) { const v = voices.find(x => x.name === cfg.voice); if (v) return v; }
   const rank = v => (/neural|natural|online/i.test(v.name) ? 0 : /google/i.test(v.name) ? 1 : 2) + (/male|männ|conrad|stefan|klaus/i.test(v.name) ? -0.5 : 0);
@@ -149,6 +170,12 @@ function nextSpeech() {
     a.play().catch(() => { currentAudio = null; nextSpeech(); });
     return;
   }
+  if (NATIVE) {                                     // Android-Sprachausgabe
+    const opts = { text: it.text, lang: 'de-DE', rate: 1.0, pitch: 0.95, volume: 1.0, category: 'playback' };
+    if (cfg.voice !== '' && cfg.voice != null && !isNaN(+cfg.voice)) opts.voice = +cfg.voice;
+    NativeTTS.speak(opts).catch(() => {}).then(() => { if (it.gen === speechGen) nextSpeech(); });
+    return;
+  }
   if (!synth) return nextSpeech();
   const u = new SpeechSynthesisUtterance(it.text);
   const v = bestVoice(); if (v) u.voice = v;
@@ -159,6 +186,7 @@ function nextSpeech() {
 function stopSpeech() {
   speechGen++; speakQ.length = 0; onSpeechDone = null;
   try { synth && synth.cancel(); } catch {}
+  if (NATIVE) NativeTTS.stop().catch(() => {});
   if (currentAudio) { try { currentAudio.pause(); } catch {} currentAudio = null; }
   speaking = false;
 }
@@ -183,7 +211,33 @@ class Splitter {
 /* ================= Spracherkennung ================= */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null, listening = false, convoUntil = 0;
+async function listenNative(auto) {
+  if (listening) { try { await SpeechRec.stop(); } catch {} return; }
+  stopSpeech();
+  try {
+    const p = await SpeechRec.requestPermissions();
+    if (p && p.speechRecognition && p.speechRecognition !== 'granted') {
+      hint('Bitte das Mikrofon für Nova erlauben (Android-Einstellungen → Apps → Nova → Berechtigungen).'); return;
+    }
+  } catch {}
+  listening = true; setState('listening'); hint(auto ? 'Ich höre weiter zu …' : 'Ich höre …');
+  let text = '';
+  try {
+    const r = await SpeechRec.start({ language: 'de-DE', maxResults: 1, partialResults: false, popup: false });
+    text = ((r && r.matches && r.matches[0]) || '').trim();
+  } catch (e) {
+    const m = String((e && e.message) || e);
+    if (!/no match|not understand|no speech|timeout|didn.t|^\d+$|client/i.test(m)) hint('Spracherkennung: ' + m);
+  }
+  listening = false;
+  if (text) { hint(''); submit(text, true); } else { setState('idle'); hint(''); }
+}
+function stopListening() {
+  if (!listening) return;
+  if (NATIVE) SpeechRec.stop().catch(() => {}); else try { rec.abort(); } catch {}
+}
 function listen(auto = false) {
+  if (NATIVE) return listenNative(auto);
   if (!SR) { hint('Spracherkennung fehlt – bitte das Mikrofon der Tastatur benutzen.'); $('text').focus(); return; }
   if (!window.isSecureContext) { hint('Mikrofon nur über die Nova-App-Adresse (https) – hier bitte das Mikrofon der Tastatur nutzen.'); $('text').focus(); return; }
   if (listening) { try { rec.stop(); } catch {} return; }
@@ -540,7 +594,6 @@ function confirmPc(e) {
 const hasRelay = () => !!(pc && pc.r && pc.k && window.crypto && crypto.subtle);
 const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const unb64u = s => { s = s.replace(/-/g, '+').replace(/_/g, '/'); return Uint8Array.from(atob(s + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0)); };
-let relayKey = null;
 async function rKey() { if (!relayKey) relayKey = await crypto.subtle.importKey('raw', unb64u(pc.k), 'AES-GCM', false, ['encrypt', 'decrypt']); return relayKey; }
 const topicPc = () => `nova-${pc.r}-pc`, topicPh = () => `nova-${pc.r}-ph`;
 async function seal(obj, topic) {
@@ -656,7 +709,7 @@ function stopAll() {
   stopSpeech();
   if (abortCtl) abortCtl.abort();
   if (pcBusy) { pcAbort = true; pcFetch('/phone/stop', { method: 'POST' }).catch(() => {}); }
-  if (listening) try { rec.abort(); } catch {}
+  stopListening();
   setState('idle'); hint('');
 }
 $('mic').onclick = () => { if (state === 'thinking' || state === 'speaking') stopAll(); else listen(false); };
@@ -667,11 +720,13 @@ $('text').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventD
 function applyName() { $('title').textContent = (cfg.name || 'Nova').toUpperCase(); document.title = cfg.name || 'Nova'; }
 function renderPc() {
   const box = $('pcInfo'), btns = $('pcButtons'); btns.innerHTML = '';
+  const mk = (label, fn, sec = true) => { const b = document.createElement('button'); b.className = 'btn' + (sec ? ' sec' : ''); b.textContent = label; b.onclick = fn; btns.append(b); };
+  if (NATIVE) mk('📷 QR-Code vom PC scannen', scanPairing, !!pc);
+  mk('Kopplungslink einfügen', pastePairing);
   if (!pc) { box.textContent = 'Noch nicht mit dem PC gekoppelt.'; return; }
   box.textContent = `Gekoppelt mit ${pc.n || 'Nova'} (${pc.u}) – im Heimnetz: ${pcState || 'wird geprüft …'}` + (hasRelay() ? ' · Fernverbindung: eingerichtet' : '');
-  const mk = (label, fn, sec = true) => { const b = document.createElement('button'); b.className = 'btn' + (sec ? ' sec' : ''); b.textContent = label; b.onclick = fn; btns.append(b); };
   mk('Verbindung testen', async () => { box.textContent = 'Prüfe …'; await checkPc(); if (pcOnline) await syncFromPc(false); renderPc(); }, false);
-  if (!SERVED_BY_PC && pcState.startsWith('nicht erreichbar')) {
+  if (!SERVED_BY_PC && !NATIVE && pcState.startsWith('nicht erreichbar')) {
     mk('Ausweichweg: App direkt vom PC öffnen', () => {
       const p = btoa(JSON.stringify({ u: pc.u, t: pc.t, n: pc.n })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
       location.href = pc.u + '/phone/app/#pair=' + p;
@@ -689,7 +744,7 @@ $('setBtn').onclick = () => {
   $('sConvo').checked = !!cfg.convo; $('sUsePc').checked = !!cfg.usePc; $('sPers').value = cfg.personality;
   $('sVoice').value = cfg.voice || '';
   const u = usage(); $('usage').textContent = `Diesen Monat unterwegs: $${u.usd.toFixed(3)} (${u.calls} Anfragen). Kosten im Heimnetz zählt Nova am PC.`;
-  $('ver').textContent = `Nova Handy-App ${APP_VERSION}` + (SERVED_BY_PC ? ' · direkt vom PC geladen' : '');
+  $('ver').textContent = `Nova Handy-App ${APP_VERSION}` + (NATIVE ? ` · Android-App ${APP_BUILD}` : '') + (SERVED_BY_PC ? ' · direkt vom PC geladen' : '');
   renderPc(); renderNotes();
   $('settings').style.display = 'block';
 };
@@ -708,13 +763,68 @@ $('sReset').onclick = () => {
 
 /* ================= Start ================= */
 applyName(); showMode();
-if (!SR || !window.isSecureContext) hint(SERVED_BY_PC ? 'Direkt vom PC geladen: zum Sprechen das Mikrofon der Tastatur nutzen.' : '');
+if (!NATIVE && (!SR || !window.isSecureContext)) hint(SERVED_BY_PC ? 'Direkt vom PC geladen: zum Sprechen das Mikrofon der Tastatur nutzen.' : '');
 (async () => {
   await checkPc();
   if (pc && (justPaired || pcOnline)) await syncFromPc(justPaired);
   else if (pc && hasRelay() && !cfg.key) relaySync().catch(() => {});
-  if (!pc && !cfg.key) addMsg('tool', 'Willkommen! Koppeln Sie die App einmal zu Hause: am PC in Nova ⚙ → „Handy-App“ → QR-Code scannen.');
+  if (!pc && !cfg.key) {
+    const m = addMsg('tool', NATIVE ? 'Willkommen! Zum Koppeln am PC in Nova ⚙ → „Handy-App“ öffnen und hier tippen, um den QR-Code zu scannen.'
+      : 'Willkommen! Koppeln Sie die App einmal zu Hause: am PC in Nova ⚙ → „Handy-App“ → QR-Code scannen.');
+    if (NATIVE) { m.style.cursor = 'pointer'; m.style.opacity = '1'; m.onclick = scanPairing; }
+  }
 })();
 setInterval(() => { if (!document.hidden && !pcBusy) checkPc(); }, 20000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) checkPc(); else if (listening) try { rec.abort(); } catch {} });
-if ('serviceWorker' in navigator && window.isSecureContext && !SERVED_BY_PC) navigator.serviceWorker.register('sw.js').catch(() => {});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkPc(); else stopListening(); });
+if (!NATIVE && 'serviceWorker' in navigator && window.isSecureContext && !SERVED_BY_PC) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+/* ================= QR-Code scannen / Link einfügen ================= */
+async function afterPairing() {
+  addMsg('tool', '🔗 Kopplungsdaten übernommen – verbinde …');
+  await checkPc(); await syncFromPc(true); showMode();
+  if ($('settings').style.display === 'block') renderPc();
+}
+async function scanPairing() {
+  if (!Scanner) return pastePairing();
+  try {
+    const { available } = await Scanner.isGoogleBarcodeScannerModuleAvailable();
+    if (!available) {
+      addMsg('tool', 'Lade den QR-Scanner von Google (einmalig) …');
+      await Scanner.installGoogleBarcodeScannerModule();
+      for (let i = 0; i < 40 && !(await Scanner.isGoogleBarcodeScannerModuleAvailable()).available; i++) await new Promise(r => setTimeout(r, 1000));
+    }
+    const { barcodes } = await Scanner.scan({ formats: ['QR_CODE'] });
+    const raw = barcodes && barcodes[0] && barcodes[0].rawValue;
+    if (!raw) return;
+    if (readPairing(raw)) await afterPairing(); else addMsg('err', 'Das ist kein Nova-Kopplungscode.');
+  } catch (e) {
+    const m = String((e && e.message) || e);
+    if (!/cancel/i.test(m)) { addMsg('err', 'QR-Scanner: ' + m + ' – Sie können den Kopplungslink auch einfügen.'); }
+  }
+}
+async function pastePairing() {
+  let t = '';
+  try { t = await navigator.clipboard.readText(); } catch {}
+  if (!/pair=/.test(t)) t = prompt('Kopplungslink einfügen (am PC unter ⚙ → Handy-App: Rechtsklick auf den QR-Code bzw. „Link kopieren“):', '') || '';
+  if (!t) return;
+  if (readPairing(t)) await afterPairing(); else addMsg('err', 'Das ist kein Nova-Kopplungslink.');
+}
+
+/* ================= App-Update (nur APK) ================= */
+const newer = (a, b) => { const x = (a.match(/\d+/g) || []).map(Number), y = (b.match(/\d+/g) || []).map(Number);
+  for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+async function checkAppUpdate() {
+  if (!NATIVE) return;
+  try {
+    const v = await (await fetch('version.json')).json();
+    APP_BUILD = v.version || '';
+    if (!v.repo || !/^v\d/.test(APP_BUILD)) return;
+    const j = await (await fetch(`https://api.github.com/repos/${v.repo}/releases/latest`)).json();
+    const apk = (j.assets || []).find(a => /\.apk$/i.test(a.name));
+    if (!apk || !j.tag_name || !newer(j.tag_name, APP_BUILD)) return;
+    const m = addMsg('tool', `⬆ Neue App-Version ${j.tag_name} – hier tippen zum Herunterladen und Installieren.`);
+    m.style.cursor = 'pointer'; m.style.opacity = '1'; m.style.color = '#9dffd0';
+    m.onclick = () => { location.href = apk.browser_download_url; };      // öffnet den Browser-Download
+  } catch {}
+}
+checkAppUpdate();

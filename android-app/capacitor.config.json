@@ -1,0 +1,13 @@
+{
+  "appId": "de.nova.assistent",
+  "appName": "Nova",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#02030a"
+  }
+}
