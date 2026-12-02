@@ -129,7 +129,12 @@ async function loadNativeVoices() {
   } catch { nativeVoices = []; }
   const sel = $('sVoice'); sel.innerHTML = '';
   const o = document.createElement('option'); o.value = ''; o.textContent = 'Standard (deutsche Android-Stimme)'; sel.append(o);
-  for (const v of nativeVoices) { const x = document.createElement('option'); x.value = String(v.index); x.textContent = v.name || v.voiceURI; sel.append(x); }
+  let n = 0;
+  for (const v of nativeVoices) {
+    const x = document.createElement('option'); x.value = String(v.index); n++;
+    x.textContent = `Stimme ${n}` + (/network/.test(v.voiceURI || '') ? ' (online, natürlicher)' : ' (offline)') + (v.voiceURI ? ` · ${v.voiceURI}` : '');
+    sel.append(x);
+  }
   sel.value = cfg.voice || '';
 }
 function loadVoices() {
