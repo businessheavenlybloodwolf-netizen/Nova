@@ -35,6 +35,7 @@
   .mem{display:flex;justify-content:space-between;gap:8px;padding:2px 0}
   .mem button{background:none;border:none;color:#ff6b80;cursor:pointer}
   #qr,#qr2,#qr3{background:#fff;padding:8px;border-radius:8px;display:inline-block;line-height:0}
+  #qr2 svg{width:230px;height:230px;display:block} #qr3 svg{width:150px;height:150px;display:block}
   #bar{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);display:flex;gap:8px;align-items:center;background:#0b1020cc;border:1px solid #ffffff14;padding:8px;border-radius:999px;backdrop-filter:blur(10px)}
   #bar button{background:#ffffff0d;border:1px solid #ffffff1a;color:inherit;border-radius:999px;padding:9px 14px;font-size:14px;cursor:pointer;transition:.2s}
   #bar button:hover{background:#ffffff22}
@@ -250,9 +251,9 @@
       <label style="font-size:13px;display:flex;gap:6px;align-items:center" title="Für unterwegs oder wenn Handy und PC in verschiedenen Netzen sind: über einen Vermittlungsdienst (ntfy.sh), Ende-zu-Ende verschlüsselt"><input type="checkbox" id="phoneRelay"> PC-Steuerung auch aus anderen Netzen (verschlüsselte Fernverbindung)</label>
     </div>
     <div id="phoneInfo" style="margin-top:8px;font-size:13px"></div>
-    <div id="phoneQr" style="margin-top:8px;display:none;gap:14px;align-items:center;flex-wrap:wrap">
+    <div id="phoneQr" style="margin-top:8px;display:none;gap:14px;align-items:center;flex-wrap:nowrap">
       <div id="qr2" style="flex:none"></div>
-      <div style="font-size:13px;line-height:1.6"><b>Mit der Nova-App (APK):</b> App öffnen → „QR-Code vom PC scannen“ → diesen Code scannen.<br>
+      <div style="font-size:13px;line-height:1.6;flex:1;min-width:240px"><b>Mit der Nova-App (APK):</b> App öffnen → „QR-Code vom PC scannen“ → diesen Code scannen.<br>
         <b>Ohne App (im Browser):</b> diesen Code mit der Kamera scannen, „Geräte im lokalen Netzwerk“ erlauben,
         im Chrome-Menü „Zum Startbildschirm hinzufügen“.<br>
         <button class="small" id="phoneCopy" style="margin-top:4px">Kopplungslink kopieren</button><br>
@@ -261,7 +262,7 @@
   </div>
   <div id="apkBox" class="usage" style="margin-top:6px;display:flex;gap:14px;align-items:center;flex-wrap:wrap">
     <div id="qr3" style="flex:none"></div>
-    <div style="font-size:13px;line-height:1.6"><b>Nova-App für Android (APK) herunterladen</b><br>
+    <div style="font-size:13px;line-height:1.6;flex:1;min-width:240px"><b>Nova-App für Android (APK) herunterladen</b><br>
       Code mit der Handy-Kamera scannen → <span id="apkName">Nova.apk</span> herunterladen → öffnen → installieren.<br>
       <span style="opacity:.7">Android fragt einmalig, ob Chrome Apps installieren darf: „Zulassen“. Updates meldet die App selbst.</span></div>
   </div>
