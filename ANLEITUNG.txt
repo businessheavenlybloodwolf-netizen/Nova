@@ -92,8 +92,23 @@ Leistung:     ⚙ -> "Grafik / Leistung": Hoch, Normal (Standard) oder Sparsam (
 Stopp:        "Nova, stopp" bricht alles sofort ab – auch während Nova sucht oder spricht.
 Unterbrechen: Einfach losreden, während Nova spricht – sie verstummt und hört zu (abschaltbar unter ⚙).
 
-NOVA AUF DEM HANDY (Android, auch unterwegs)
---------------------------------------------
+NOVA-APP FÜRS HANDY (Android) – ohne Zusatzprogramm
+---------------------------------------------------
+Unterwegs denkt die App selbst (Claude direkt vom Handy, Websuche, Gedächtnis, Erinnerungen).
+Zu Hause im selben WLAN antwortet automatisch Nova vom PC – mit PC-Steuerung und ihrer Stimme.
+ 1. In Nova am PC: ⚙ -> "Handy-App" -> "Handy koppeln". (Windows fragt evtl. nach der Firewall:
+    "Zugriff zulassen" für private Netzwerke.)
+ 2. Handy ins selbe WLAN, QR-Code mit der Kamera scannen. Die App öffnet sich und übernimmt Name,
+    Persönlichkeit, Gedächtnis und – wenn angehakt – den Claude-Key.
+ 3. Fragt Chrome nach "Geräte im lokalen Netzwerk": erlauben.
+ 4. Chrome-Menü -> "Zum Startbildschirm hinzufügen".
+Oben in der App steht, wer antwortet: "PC verbunden" (zu Hause) oder "Unterwegs" (App selbst).
+Den PC steuern geht nur zu Hause. "Neu koppeln" am PC trennt alle bisherigen Handys.
+Klappt die Verbindung zu Hause nicht: in der App ⚙ -> "Ausweichweg: App direkt vom PC öffnen"
+(dann zum Sprechen das Mikrofon der Tastatur benutzen).
+
+NOVA AUF DEM HANDY ÜBER TAILSCALE (optional, PC-Steuerung auch unterwegs)
+------------------------------------------------------------------------
 Das Handy wird zur Fernbedienung für Nova auf Ihrem PC (der PC muss an sein).
  1. Am PC: Tailscale installieren (https://tailscale.com/download/windows) und anmelden (kostenlos).
  2. Am Handy: App "Tailscale" aus dem Play Store, mit DEMSELBEN Konto anmelden.

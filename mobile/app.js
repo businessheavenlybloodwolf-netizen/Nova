@@ -1,0 +1,598 @@
+/*
+ * Nova – Handy-App
+ * Unterwegs: denkt selbst mit Claude (direkt vom Handy, eigener API-Key).
+ * Im Heimnetz: verbindet sich mit Nova auf dem PC (PC-Steuerung, Gedächtnis, PC-Stimme).
+ */
+const $ = id => document.getElementById(id);
+const APP_VERSION = '1.0';
+
+/* ================= Speicher ================= */
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('nova.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('nova.' + k, JSON.stringify(v)); } catch {} },
+};
+const DEFAULTS = {
+  key: '', name: 'Nova', city: '', limit: '', voice: '', convo: true, usePc: true, personality: '', pcPersonality: '',
+  memory: '', fast: 'claude-haiku-5-5', strong: 'claude-sonnet-5-5',
+  price_fast: '0.10/0.50/0.01/0.125', price_strong: '2.00/10.00/0.10/2.50',
+};
+let cfg = { ...DEFAULTS, ...store.get('settings', {}) };
+let pc = store.get('pc', null);                  // { u: 'http://192.168.x.x:8770', t: token, n: name }
+const saveCfg = () => store.set('settings', cfg);
+
+/* ================= Kopplung per QR-Link (#pair=…) ================= */
+function readPairing() {
+  const m = location.hash.match(/pair=([A-Za-z0-9_-]+)/);
+  if (!m) return false;
+  try {
+    const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
+    const json = new TextDecoder().decode(Uint8Array.from(atob(b64 + '==='.slice((b64.length + 3) % 4)), c => c.charCodeAt(0)));
+    const p = JSON.parse(json);
+    if (p.u && p.t) { pc = { u: p.u.replace(/\/$/, ''), t: p.t, n: p.n || 'Nova' }; store.set('pc', pc); }
+  } catch (e) { console.warn('Kopplung unlesbar', e); }
+  history.replaceState(null, '', location.pathname + location.search);
+  return !!pc;
+}
+const justPaired = readPairing();
+const SERVED_BY_PC = !!pc && location.origin === pc.u;           // App kommt direkt vom PC (Ausweichweg)
+
+/* ================= Oberfläche ================= */
+let state = 'idle';
+const COLORS = { idle: [58, 168, 255], listening: [61, 255, 168], thinking: [179, 107, 255], speaking: [255, 154, 61], error: [255, 61, 90] };
+const LABELS = { idle: '', listening: 'hört zu', thinking: 'denkt nach', speaking: 'spricht', error: 'Fehler' };
+function setState(s, label) {
+  state = s;
+  $('status').textContent = label ?? LABELS[s] ?? '';
+  $('mic').classList.toggle('on', s === 'listening');
+  $('mic').classList.toggle('stop', s === 'thinking' || s === 'speaking');
+  $('mic').textContent = (s === 'thinking' || s === 'speaking') ? '■' : '🎙';
+}
+function addMsg(kind, text, sources) {
+  const d = document.createElement('div');
+  d.className = 'msg ' + kind; d.textContent = text;
+  if (sources && sources.length) {
+    const s = document.createElement('span'); s.className = 'src'; s.append('Quellen: ');
+    for (const q of sources.slice(0, 5)) {
+      const a = document.createElement('a'); a.href = q.url; a.target = '_blank'; a.rel = 'noopener';
+      try { a.textContent = new URL(q.url).hostname.replace(/^www\./, ''); } catch { a.textContent = q.url; }
+      s.append(a);
+    }
+    d.append(s);
+  }
+  $('log').append(d);
+  while ($('log').children.length > 60) $('log').firstChild.remove();
+  $('log').scrollTop = 1e9;
+  return d;
+}
+const hint = t => { $('hint').textContent = t || ''; };
+
+/* ================= Partikel-Kugel (2D, sparsam) ================= */
+const cv = $('orb'), ctx = cv.getContext('2d');
+const N = 900, pts = [];
+for (let i = 0; i < N; i++) {
+  const y = 1 - (i + 0.5) / N * 2, r = Math.sqrt(1 - y * y), th = i * 2.399963229728653;
+  pts.push([Math.cos(th) * r, y, Math.sin(th) * r, 0.82 + Math.random() ** 2 * 0.45, 0.4 + Math.random() * 0.6]);
+}
+let col = [...COLORS.idle], t0 = performance.now(), level = 0, lastFrame = 0;
+function resize() { const dpr = Math.min(devicePixelRatio || 1, 2); cv.width = innerWidth * dpr; cv.height = innerHeight * dpr; }
+addEventListener('resize', resize); resize();
+function draw(now) {
+  requestAnimationFrame(draw);
+  if (document.hidden || now - lastFrame < 1000 / 40) return;      // max. 40 Bilder/s – schont den Akku
+  lastFrame = now;
+  const t = (now - t0) / 1000, W = cv.width, H = cv.height;
+  const target = COLORS[state] || COLORS.idle;
+  for (let k = 0; k < 3; k++) col[k] += (target[k] - col[k]) * 0.08;
+  const want = state === 'speaking' ? 0.35 + 0.25 * Math.abs(Math.sin(t * 9)) : state === 'listening' ? 0.18 : 0;
+  level += (want - level) * 0.15;
+  ctx.clearRect(0, 0, W, H);
+  ctx.globalCompositeOperation = 'lighter';
+  const R = Math.min(W, H * 0.62) * 0.27, cx = W / 2, cy = H * 0.29;
+  const spin = 0.15 + (state === 'thinking' ? 1.2 : 0) + level * 0.6, a = t * spin, cs = Math.cos(a), sn = Math.sin(a);
+  const pulse = state === 'thinking' ? 0.06 * Math.sin(t * 7) : state === 'listening' ? 0.03 * Math.sin(t * 3) : 0;
+  const [r, g, b] = col.map(Math.round), dot = Math.max(1.6, R / 60);
+  const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 1.35);          // weicher Leuchtschein
+  glow.addColorStop(0, `rgba(${r},${g},${b},${(0.16 + level * 0.25).toFixed(2)})`); glow.addColorStop(1, `rgba(${r},${g},${b},0)`);
+  ctx.fillStyle = glow; ctx.fillRect(cx - R * 1.4, cy - R * 1.4, R * 2.8, R * 2.8);
+  for (const [dx, dy, dz, sh, br] of pts) {
+    const x = dx * cs - dz * sn, z = dx * sn + dz * cs;
+    const wob = 1 + pulse + level * Math.sin(dx * 5 + t * 5) * Math.cos(dy * 4 - t * 4) + 0.03 * Math.sin(dz * 9 + t * 2);
+    const rr = R * sh * wob, p = 1 / (1 - z * 0.18);
+    const alpha = Math.min(1, br * (0.5 + 0.5 * (z + 1) / 2));
+    ctx.fillStyle = `rgba(${r},${g},${b},${alpha.toFixed(2)})`;
+    ctx.fillRect(cx + x * rr * p - dot / 2, cy - dy * rr * p - dot / 2, dot, dot);
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+requestAnimationFrame(draw);
+
+/* ================= Sprachausgabe ================= */
+const synth = window.speechSynthesis;
+let voices = [];
+function loadVoices() {
+  voices = (synth ? synth.getVoices() : []).filter(v => v.lang && v.lang.toLowerCase().startsWith('de'));
+  const sel = $('sVoice'); sel.innerHTML = '';
+  const o = document.createElement('option'); o.value = ''; o.textContent = 'Automatisch (beste deutsche Stimme)'; sel.append(o);
+  for (const v of voices) { const x = document.createElement('option'); x.value = v.name; x.textContent = v.name; sel.append(x); }
+  sel.value = cfg.voice || '';
+}
+if (synth) { loadVoices(); synth.onvoiceschanged = loadVoices; }
+function bestVoice() {
+  if (cfg.voice) { const v = voices.find(x => x.name === cfg.voice); if (v) return v; }
+  const rank = v => (/neural|natural|online/i.test(v.name) ? 0 : /google/i.test(v.name) ? 1 : 2) + (/male|männ|conrad|stefan|klaus/i.test(v.name) ? -0.5 : 0);
+  return [...voices].sort((a, b) => rank(a) - rank(b))[0] || null;
+}
+function cleanForSpeech(t) {
+  return (t || '').replace(/```[\s\S]*?```/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/https?:\/\/\S+/g, '')
+    .replace(/[*_#>`|~]/g, '').replace(/\p{Extended_Pictographic}/gu, '')
+    .replace(/(\d)\.(\d)/g, '$1,$2').replace(/°\s?C\b/g, ' Grad').replace(/°/g, ' Grad').replace(/%/g, ' Prozent')
+    .replace(/\bz\.\s?B\./g, 'zum Beispiel').replace(/\bca\./g, 'circa').replace(/\s+/g, ' ').trim();
+}
+// Warteschlange: Sätze (Handy-Stimme) oder MP3-Teile (Stimme vom PC) nacheinander abspielen
+const speakQ = [];
+let speaking = false, speechGen = 0, currentAudio = null, onSpeechDone = null;
+function enqueueSpeech(item) { speakQ.push({ ...item, gen: speechGen }); if (!speaking) nextSpeech(); }
+function sayText(t) { const c = cleanForSpeech(t); if (/\w/.test(c)) enqueueSpeech({ text: c }); }
+function nextSpeech() {
+  const it = speakQ.shift();
+  if (!it) { speaking = false; if (onSpeechDone) { const f = onSpeechDone; onSpeechDone = null; f(); } return; }
+  if (it.gen !== speechGen) return nextSpeech();
+  speaking = true;
+  if (state !== 'speaking') setState('speaking');
+  if (it.mp3) {
+    const a = new Audio('data:audio/mpeg;base64,' + it.mp3); currentAudio = a;
+    a.onended = a.onerror = () => { currentAudio = null; nextSpeech(); };
+    a.play().catch(() => { currentAudio = null; nextSpeech(); });
+    return;
+  }
+  if (!synth) return nextSpeech();
+  const u = new SpeechSynthesisUtterance(it.text);
+  const v = bestVoice(); if (v) u.voice = v;
+  u.lang = 'de-DE'; u.rate = 1.03;
+  u.onend = u.onerror = () => nextSpeech();
+  synth.speak(u);
+}
+function stopSpeech() {
+  speechGen++; speakQ.length = 0; onSpeechDone = null;
+  try { synth && synth.cancel(); } catch {}
+  if (currentAudio) { try { currentAudio.pause(); } catch {} currentAudio = null; }
+  speaking = false;
+}
+const whenSpoken = () => new Promise(res => { if (!speaking && !speakQ.length) res(); else onSpeechDone = res; });
+
+// Satzweise teilen (Streaming): Sprechen beginnt schon beim ersten Satz
+class Splitter {
+  constructor() { this.buf = ''; }
+  feed(t) {
+    this.buf += t; const out = []; let m;
+    const re = /[.!?…]+["'»“)]*(?=\s)|\n{2,}/g; let start = 0;
+    while ((m = re.exec(this.buf))) {
+      const piece = this.buf.slice(start, m.index + m[0].length).trim();
+      if (piece.length < 12 || /(\b(z|d|u|bzw|ca|usw|ggf|evtl|inkl|Nr|Dr|St)\.|\b\d{1,2}\.)$/i.test(piece)) continue;
+      out.push(piece); start = m.index + m[0].length;
+    }
+    this.buf = this.buf.slice(start); return out;
+  }
+  flush() { const r = this.buf.trim(); this.buf = ''; return r ? [r] : []; }
+}
+
+/* ================= Spracherkennung ================= */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, listening = false, convoUntil = 0;
+function listen(auto = false) {
+  if (!SR) { hint('Spracherkennung fehlt – bitte das Mikrofon der Tastatur benutzen.'); $('text').focus(); return; }
+  if (!window.isSecureContext) { hint('Mikrofon nur über die Nova-App-Adresse (https) – hier bitte das Mikrofon der Tastatur nutzen.'); $('text').focus(); return; }
+  if (listening) { try { rec.stop(); } catch {} return; }
+  stopSpeech();
+  rec = new SR(); rec.lang = 'de-DE'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
+  let final = '', got = false;
+  rec.onstart = () => { listening = true; setState('listening'); hint(auto ? 'Ich höre weiter zu …' : ''); };
+  rec.onresult = e => {
+    let interim = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      if (e.results[i].isFinal) final += e.results[i][0].transcript; else interim += e.results[i][0].transcript;
+    }
+    got = true; $('text').value = (final + interim).trim();
+  };
+  rec.onerror = e => {
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') hint('Mikrofon nicht erlaubt – bitte in den Browser-Einstellungen zulassen.');
+    else if (e.error === 'network') hint('Spracherkennung braucht Internet.');
+    else if (e.error !== 'no-speech' && e.error !== 'aborted') hint('Spracherkennung: ' + e.error);
+  };
+  rec.onend = () => {
+    listening = false;
+    const text = (final || (got ? $('text').value : '')).trim();
+    $('text').value = '';
+    if (text) { hint(''); submit(text, true); }
+    else { setState('idle'); if (auto) hint(''); }
+  };
+  try { rec.start(); } catch (e) { listening = false; hint('Mikrofon startet nicht: ' + e.message); }
+}
+const ENDINGS = /^(danke|danke schön|vielen dank|tschüss|ciao|bis später|das war'?s|nichts|nein danke|ok danke|gute nacht)[.! ]*$/i;
+async function afterAnswer(voice, userText) {
+  await whenSpoken();
+  if (state !== 'listening') setState('idle');
+  // Gespräch: nach einer gesprochenen Antwort einmal automatisch weiter zuhören
+  if (voice && cfg.convo && !ENDINGS.test(userText.trim()) && !document.hidden) setTimeout(() => { if (state === 'idle' && !listening) listen(true); }, 350);
+}
+
+/* ================= Kosten ================= */
+function priceOf(model) {
+  const p = (model === cfg.strong ? cfg.price_strong : cfg.price_fast).split('/').map(Number);
+  return { in: p[0] || 0, out: p[1] || 0, cr: p[2] || 0, cw: p[3] || 0 };
+}
+function monthKey() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; }
+function usage() { const u = store.get('usage', {}); return u.month === monthKey() ? u : { month: monthKey(), usd: 0, calls: 0 }; }
+function addUsage(model, u) {
+  if (!u) return;
+  const p = priceOf(model);
+  const usd = ((u.input_tokens || 0) * p.in + (u.output_tokens || 0) * p.out + (u.cache_read_input_tokens || 0) * p.cr
+    + (u.cache_creation_input_tokens || 0) * p.cw) / 1e6 + ((u.server_tool_use && u.server_tool_use.web_search_requests) || 0) * 0.01;
+  const cur = usage(); cur.usd += usd; cur.calls += 1; store.set('usage', cur); showCost();
+}
+function showCost() { const u = usage(); $('cost').textContent = u.usd ? `$${u.usd.toFixed(u.usd < 1 ? 3 : 2)}` : ''; }
+showCost();
+
+/* ================= Gedächtnis (Handy) ================= */
+const notes = () => store.get('notes', []);
+function renderNotes() {
+  const n = notes(), box = $('notes'); box.innerHTML = '';
+  if (!n.length && !cfg.memory) { box.textContent = 'Noch nichts gemerkt. Sagen Sie z. B. „Merk dir, dass …“.'; return; }
+  if (cfg.memory) { const p = document.createElement('div'); p.textContent = 'Vom PC übernommen: ' + cfg.memory.slice(0, 300) + (cfg.memory.length > 300 ? ' …' : ''); box.append(p); }
+  n.forEach((f, i) => {
+    const row = document.createElement('div'); row.style.margin = '4px 0';
+    const x = document.createElement('button'); x.className = 'btn sec'; x.style.cssText = 'padding:2px 8px;margin:0 6px 0 0'; x.textContent = '✕';
+    x.onclick = () => { const a = notes(); a.splice(i, 1); store.set('notes', a); renderNotes(); };
+    row.append(x, f); box.append(row);
+  });
+}
+
+/* ================= Gehirn unterwegs: Claude direkt ================= */
+const STRONG = /\b(recherchier|ausführlich|gründlich|genau erklär|erklär mir genau|analysier|vergleich|programmier|code\b|skript|aufsatz|bewerbung|denk (genau|gut) nach|überleg (genau|gut))/i;
+let conv = [];                       // [{role, content: string}] – nur Text zwischen den Runden
+let abortCtl = null;
+
+function personalityText() {
+  const raw = cfg.personality || cfg.pcPersonality || DEFAULT_PERSONALITY;
+  return raw.split('\n').filter(l => !l.trim().startsWith('#')).join('\n').replaceAll('{name}', cfg.name || 'Nova').trim();
+}
+let DEFAULT_PERSONALITY = 'Du bist {name}, ein persönlicher Assistent im Stil eines höflichen britischen Butlers. Du siezt den Nutzer und nennst ihn "Sir". Antworte knapp, präzise und mit trockenem Humor, ohne Markdown, Aufzählungen oder Emojis – alles wird laut vorgelesen.';
+fetch('personality.txt').then(r => r.ok ? r.text() : '').then(t => { if (t && t.includes('{name}')) DEFAULT_PERSONALITY = t; }).catch(() => {});
+function systemBlocks() {
+  const rules = `Du läufst gerade als App auf dem Handy des Nutzers (unterwegs). Die Eingaben kommen oft aus einer Spracherkennung und können Hörfehler enthalten – interpretiere sie sinnvoll.
+Den PC kannst du von hier aus nicht steuern. Möchte der Nutzer etwas am PC, sag ihm kurz, dass das klappt, sobald das Handy zu Hause im WLAN ist.
+Für aktuelle Infos (Nachrichten, Wetter, Preise, Öffnungszeiten, Ergebnisse) suchst du im Web und fasst in eigenen Worten zusammen, gesprochen in 2-4 Sätzen, ohne Links vorzulesen.
+Mit "merken" speicherst du dauerhaft etwas über den Nutzer, wenn er darum bittet oder es offensichtlich wichtig ist. Mit "erinnerung" stellst du eine Erinnerung (klappt nur, solange die App offen ist – sag das dazu).`;
+  const dyn = [`Aktuelle Zeit: ${new Date().toLocaleString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })} Uhr.`];
+  if (cfg.city) dyn.push(`Der Nutzer wohnt in/bei ${cfg.city}.`);
+  const mem = [cfg.memory, ...notes().map(n => '- ' + n)].filter(Boolean).join('\n');
+  if (mem) dyn.push('Was du über den Nutzer weißt:\n' + mem);
+  return [{ type: 'text', text: personalityText() + '\n\n' + rules, cache_control: { type: 'ephemeral' } },
+          { type: 'text', text: dyn.join('\n') }];
+}
+function tools(model) {
+  const ws = { type: model === cfg.strong ? 'web_search_20260209' : 'web_search_20250305', name: 'web_search', max_uses: 3 };
+  if (cfg.city) ws.user_location = { type: 'approximate', city: cfg.city, country: 'DE', timezone: 'Europe/Berlin' };
+  return [ws,
+    { name: 'merken', description: 'Merkt sich dauerhaft eine Information über den Nutzer (z. B. Vorlieben, Namen, Termine).',
+      input_schema: { type: 'object', properties: { fakt: { type: 'string', description: 'kurzer Satz' } }, required: ['fakt'], additionalProperties: false } },
+    { name: 'erinnerung', description: 'Erinnert den Nutzer nach einigen Minuten an etwas (nur solange die App offen ist).',
+      input_schema: { type: 'object', properties: { minuten: { type: 'number' }, text: { type: 'string' } }, required: ['minuten', 'text'], additionalProperties: false },
+      cache_control: { type: 'ephemeral' } }];
+}
+function runTool(name, input) {
+  if (name === 'merken') {
+    const f = String(input.fakt || '').trim().slice(0, 300);
+    if (f) { const a = notes(); a.push(f); store.set('notes', a.slice(-80)); addMsg('tool', '🧠 gemerkt: ' + f); }
+    return 'Gespeichert.';
+  }
+  if (name === 'erinnerung') {
+    const min = Math.max(0.1, Math.min(Number(input.minuten) || 1, 24 * 60)), text = String(input.text || 'Erinnerung');
+    setTimeout(() => {
+      addMsg('bot', '⏰ ' + text); sayText('Sir, Ihre Erinnerung: ' + text);
+      try { if (Notification.permission === 'granted') new Notification('Nova', { body: text, icon: 'icon-192.png' }); } catch {}
+    }, min * 60000);
+    try { if (window.Notification && Notification.permission === 'default') Notification.requestPermission(); } catch {}
+    addMsg('tool', `⏰ Erinnerung in ${Math.round(min)} Min.: ${text}`);
+    return `Erinnerung gestellt (${Math.round(min)} Minuten).`;
+  }
+  return 'Unbekanntes Werkzeug.';
+}
+
+class ApiError extends Error { constructor(status, body) { super(body); this.status = status; this.body = body; } }
+async function claudeStream(body, onText, signal) {
+  const headers = { 'content-type': 'application/json', 'x-api-key': cfg.key, 'anthropic-version': '2023-06-01',
+    'anthropic-dangerous-direct-browser-access': 'true' };
+  if (body.fallbacks) headers['anthropic-beta'] = 'server-side-fallback-2026-07-01';
+  const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers, body: JSON.stringify({ ...body, stream: true }), signal });
+  if (!r.ok) throw new ApiError(r.status, await r.text().catch(() => ''));
+  const reader = r.body.getReader(), dec = new TextDecoder();
+  const msg = { content: [], stop_reason: null, usage: {}, model: body.model };
+  let buf = '';
+  const handle = (ev, data) => {
+    if (!data) return;
+    const d = JSON.parse(data);
+    switch (d.type) {
+      case 'message_start': msg.usage = { ...d.message.usage }; msg.model = d.message.model || msg.model; break;
+      case 'content_block_start': {
+        const b = structuredClone(d.content_block);
+        if (b.type === 'tool_use' || b.type === 'server_tool_use') { b._json = ''; }
+        msg.content[d.index] = b; break;
+      }
+      case 'content_block_delta': {
+        const b = msg.content[d.index], x = d.delta;
+        if (x.type === 'text_delta') { b.text += x.text; onText(x.text); }
+        else if (x.type === 'input_json_delta') b._json += x.partial_json;
+        else if (x.type === 'thinking_delta') b.thinking = (b.thinking || '') + x.thinking;
+        else if (x.type === 'signature_delta') b.signature = x.signature;
+        else if (x.type === 'citations_delta') (b.citations = b.citations || []).push(x.citation);
+        break;
+      }
+      case 'content_block_stop': {
+        const b = msg.content[d.index];
+        if (b && '_json' in b) { try { b.input = b._json ? JSON.parse(b._json) : (b.input || {}); } catch { b.input = {}; b._bad = true; } delete b._json; }
+        break;
+      }
+      case 'message_delta':
+        if (d.delta && d.delta.stop_reason) msg.stop_reason = d.delta.stop_reason;
+        if (d.usage) Object.assign(msg.usage, d.usage);
+        break;
+      case 'error': throw new ApiError(529, JSON.stringify(d.error || d));
+    }
+  };
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+      let ev = '', data = '';
+      for (const line of chunk.split('\n')) {
+        if (line.startsWith('event:')) ev = line.slice(6).trim();
+        else if (line.startsWith('data:')) data += line.slice(5).trim();
+      }
+      handle(ev, data);
+    }
+  }
+  msg.content = msg.content.filter(Boolean);
+  return msg;
+}
+function friendly(e) {
+  if (e.name === 'AbortError') return '';
+  if (e instanceof TypeError) return 'Keine Verbindung zum Internet, Sir.';
+  const b = String(e.body || e.message || '').toLowerCase();
+  if (e.status === 401) return 'Der Claude-Key stimmt nicht, Sir. Bitte in den Einstellungen prüfen.';
+  if (e.status === 402 || b.includes('credit balance')) return 'Das Claude-Guthaben ist aufgebraucht, Sir. Bitte unter console.anthropic.com aufladen.';
+  if (e.status === 429) return 'Gerade zu viele Anfragen, Sir. Bitte einen Moment warten.';
+  if (e.status === 529 || e.status >= 500 || b.includes('overloaded')) return 'Claude ist gerade überlastet, Sir. Versuchen Sie es gleich noch einmal.';
+  return 'Verzeihung, Sir, da ist etwas schiefgegangen: ' + (e.status ? `Fehler ${e.status}` : e.message);
+}
+
+async function askClaude(text, voice) {
+  if (!cfg.key) {
+    const m = 'Für unterwegs brauche ich einen Claude-Key, Sir. Koppeln Sie mich einmal zu Hause mit dem PC, oder tragen Sie ihn in den Einstellungen ein.';
+    addMsg('bot', m); if (voice) sayText(m); return;
+  }
+  const lim = parseFloat(String(cfg.limit).replace(',', '.'));
+  if (lim > 0 && usage().usd >= lim) {
+    const m = `Das Monatslimit von ${lim} Dollar ist erreicht, Sir.`; addMsg('bot', m); if (voice) sayText(m); return;
+  }
+  const model = (STRONG.test(text) || text.length > 400) ? cfg.strong : cfg.fast;
+  const messages = [...conv, { role: 'user', content: text }];
+  const split = new Splitter(), sources = [];
+  let reply = '', bubble = null, spokeFiller = false;
+  abortCtl = new AbortController();
+  setState('thinking');
+  const onText = t => {
+    reply += t;
+    if (!bubble) bubble = addMsg('bot', '');
+    bubble.firstChild ? bubble.firstChild.textContent = reply : bubble.append(reply);
+    $('log').scrollTop = 1e9;
+    if (voice) for (const s of split.feed(t)) sayText(s);
+  };
+  try {
+    for (let round = 0; round < 6; round++) {
+      const body = { model, max_tokens: 2048, system: systemBlocks(), tools: tools(model), messages,
+        output_config: { effort: model === cfg.strong ? 'medium' : 'low' } };
+      if (model === cfg.strong) body.fallbacks = 'default';
+      let res;
+      for (let attempt = 0; ; attempt++) {
+        try { res = await claudeStream(body, onText, abortCtl.signal); break; }
+        catch (e) {
+          if (e.status === 400 && body.fallbacks && /fallback|beta/i.test(e.body)) { delete body.fallbacks; continue; }
+          if ((e.status === 529 || e.status === 503) && attempt < 2 && !reply) { await new Promise(r => setTimeout(r, 1500 * (attempt + 1))); continue; }
+          throw e;
+        }
+      }
+      addUsage(res.model || model, res.usage);
+      for (const b of res.content) {
+        if (b.type === 'web_search_tool_result' && Array.isArray(b.content)) {
+          for (const s of b.content) if (s.url) sources.push({ url: s.url, title: s.title });
+          if (!spokeFiller && voice && !reply) { spokeFiller = true; }
+        }
+        if (b.type === 'server_tool_use' && !reply) setState('thinking', 'sucht im Netz');
+      }
+      messages.push({ role: 'assistant', content: res.content.map(({ _bad, ...b }) => b) });
+      if (res.stop_reason === 'pause_turn') continue;                       // Websuche läuft weiter
+      if (res.stop_reason === 'refusal') { if (!reply) onText('Dabei kann ich leider nicht helfen, Sir.'); break; }
+      if (res.stop_reason === 'max_tokens') break;
+      const calls = res.content.filter(b => b.type === 'tool_use');
+      if (res.stop_reason !== 'tool_use' || !calls.length) break;
+      messages.push({ role: 'user', content: calls.map(c => c._bad
+        ? { type: 'tool_result', tool_use_id: c.id, content: 'Ungültige Eingabe – bitte erneut versuchen.', is_error: true }
+        : { type: 'tool_result', tool_use_id: c.id, content: runTool(c.name, c.input || {}) }) });
+    }
+  } catch (e) {
+    const m = friendly(e);
+    if (m) { addMsg('err', m); if (voice) sayText(m); }
+    if (!reply) { setState('error'); setTimeout(() => state === 'error' && setState('idle'), 2500); return; }
+  } finally { abortCtl = null; }
+  if (voice) for (const s of split.flush()) sayText(s);
+  if (bubble && sources.length) { const seen = new Set(); bubble.remove(); addMsg('bot', reply, sources.filter(s => !seen.has(s.url) && seen.add(s.url))); }
+  if (reply) {
+    conv.push({ role: 'user', content: text }, { role: 'assistant', content: reply });
+    conv = conv.slice(-16);
+  }
+  if (!voice || !reply) setState('idle');
+}
+
+/* ================= Nova am PC (im Heimnetz) ================= */
+let pcOnline = false, pcAbort = false, pcBusy = false;
+// Chrome: Zugriff von der App (https) auf den PC im Heimnetz braucht die Erlaubnis "Geräte im lokalen Netzwerk"
+function isPrivateHost(u) {
+  try {
+    const h = new URL(u).hostname;
+    return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(h) || h.endsWith('.local') || h.startsWith('[fd') || h.startsWith('[fe80');
+  } catch { return false; }
+}
+async function pcFetch(path, opts = {}, ms = 30000) {
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), ms);
+  const lna = !SERVED_BY_PC && isPrivateHost(pc.u) ? { targetAddressSpace: 'local' } : {};
+  try {
+    return await fetch(pc.u + path, { ...opts, ...lna, signal: ctl.signal, cache: 'no-store',
+      headers: { 'content-type': 'application/json', 'x-nova-token': pc.t, ...(opts.headers || {}) } });
+  } finally { clearTimeout(timer); }
+}
+async function checkPc() {
+  if (!pc) { pcOnline = false; return showMode(); }
+  try {
+    const r = await pcFetch('/phone/ping', {}, 3500);
+    if (r.status === 401) { pcOnline = false; pcState = 'abgelehnt (neu koppeln)'; }
+    else { const j = await r.json(); pcOnline = !!j.ok; pcState = pcOnline ? 'verbunden' : 'nicht erreichbar'; }
+  } catch { pcOnline = false; pcState = 'nicht erreichbar (nicht im Heimnetz?)'; }
+  showMode();
+}
+let pcState = '';
+function usePc() { return pcOnline && cfg.usePc; }
+function showMode() {
+  const m = $('mode');
+  if (usePc()) { m.textContent = '🖥 PC verbunden'; m.className = 'chip pc'; }
+  else { m.textContent = pc && cfg.usePc ? 'Unterwegs' : 'Handy'; m.className = 'chip away'; }
+}
+async function syncFromPc(announce) {
+  if (!pc) return;
+  try {
+    const r = await pcFetch('/phone/sync', {}, 6000);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const s = await r.json();
+    if (s.key) cfg.key = s.key;
+    if (s.name) cfg.name = s.name;
+    if (s.personality) cfg.pcPersonality = s.personality;
+    cfg.memory = s.memory || '';
+    for (const k of ['city', 'fast', 'strong', 'price_fast', 'price_strong']) if (s[k]) cfg[k] = s[k];
+    if (s.limit !== undefined && !cfg.limit) cfg.limit = s.limit || '';
+    saveCfg(); applyName();
+    if (announce) addMsg('tool', '✓ Mit dem PC gekoppelt – Einstellungen übernommen.');
+  } catch (e) {
+    if (announce) addMsg('err', 'Kopplung gespeichert, aber der PC antwortet gerade nicht. Ist das Handy im selben WLAN wie der PC?');
+  }
+}
+async function askPc(text, voice) {
+  pcBusy = true; pcAbort = false;
+  setState('thinking');
+  let after = 0, bubble = null;
+  try {
+    const r = await pcFetch('/phone/say', { method: 'POST', body: JSON.stringify({ text }) }, 8000);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    after = (await r.json()).after || 0;
+    for (let rounds = 0; rounds < 60 && !pcAbort; rounds++) {
+      const ev = await (await pcFetch(`/phone/events?after=${after}&wait=20`, {}, 28000)).json();
+      for (const e of ev.events) {
+        after = e.seq;
+        if (e.type === 'status') { if (state !== 'speaking') setState('thinking', e.text); }
+        else if (e.type === 'tool' && e.text) addMsg('tool', e.text);
+        else if (e.type === 'reply') { bubble = addMsg('bot', e.text, e.sources); }
+        else if (e.type === 'audio' && voice && !pcAbort) enqueueSpeech({ mp3: e.data });
+        else if (e.type === 'noaudio' && voice && !pcAbort) sayText(e.text);
+        else if (e.type === 'error') addMsg('err', e.text);
+        else if (e.type === 'confirm') confirmPc(e);
+        else if (e.type === 'done' || e.type === 'stopped') { rounds = 1e9; break; }
+      }
+    }
+  } catch (e) {
+    pcOnline = false; showMode();
+    addMsg('err', 'Die Verbindung zum PC ist abgebrochen – ich antworte selbst.');
+    pcBusy = false;
+    return askClaude(text, voice);
+  } finally { pcBusy = false; }
+  if (!speaking) setState('idle');
+}
+function confirmPc(e) {
+  $('cTitle').textContent = e.title || 'Bestätigen?'; $('cDetail').textContent = e.detail || '';
+  $('confirm').style.display = 'flex';
+  const answer = ok => { $('confirm').style.display = 'none'; pcFetch('/phone/confirm', { method: 'POST', body: JSON.stringify({ id: e.id, ok }) }).catch(() => {}); };
+  $('cYes').onclick = () => answer(true); $('cNo').onclick = () => answer(false);
+}
+
+/* ================= Ablauf ================= */
+async function submit(text, voice = false) {
+  text = (text || '').trim();
+  if (!text) return;
+  stopSpeech();
+  addMsg('user', text);
+  if (voice) hint('');
+  if (usePc()) await askPc(text, voice);
+  else await askClaude(text, voice);
+  afterAnswer(voice, text);
+}
+function stopAll() {
+  stopSpeech();
+  if (abortCtl) abortCtl.abort();
+  if (pcBusy) { pcAbort = true; pcFetch('/phone/stop', { method: 'POST' }).catch(() => {}); }
+  if (listening) try { rec.abort(); } catch {}
+  setState('idle'); hint('');
+}
+$('mic').onclick = () => { if (state === 'thinking' || state === 'speaking') stopAll(); else listen(false); };
+$('send').onclick = () => { const t = $('text').value; $('text').value = ''; submit(t, false); };
+$('text').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('send').onclick(); } });
+
+/* ================= Einstellungen ================= */
+function applyName() { $('title').textContent = (cfg.name || 'Nova').toUpperCase(); document.title = cfg.name || 'Nova'; }
+function renderPc() {
+  const box = $('pcInfo'), btns = $('pcButtons'); btns.innerHTML = '';
+  if (!pc) { box.textContent = 'Noch nicht mit dem PC gekoppelt.'; return; }
+  box.textContent = `Gekoppelt mit ${pc.n || 'Nova'} (${pc.u}) – ${pcState || 'wird geprüft …'}`;
+  const mk = (label, fn, sec = true) => { const b = document.createElement('button'); b.className = 'btn' + (sec ? ' sec' : ''); b.textContent = label; b.onclick = fn; btns.append(b); };
+  mk('Verbindung testen', async () => { box.textContent = 'Prüfe …'; await checkPc(); if (pcOnline) await syncFromPc(false); renderPc(); }, false);
+  if (!SERVED_BY_PC && pcState.startsWith('nicht erreichbar')) {
+    mk('Ausweichweg: App direkt vom PC öffnen', () => {
+      const p = btoa(JSON.stringify({ u: pc.u, t: pc.t, n: pc.n })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      location.href = pc.u + '/phone/app/#pair=' + p;
+    });
+  }
+  mk('Kopplung entfernen', () => { if (confirm('Kopplung mit dem PC entfernen?')) { pc = null; store.set('pc', null); pcOnline = false; showMode(); renderPc(); } });
+}
+$('setBtn').onclick = () => {
+  $('sKey').value = cfg.key; $('sName').value = cfg.name; $('sCity').value = cfg.city; $('sLimit').value = cfg.limit;
+  $('sConvo').checked = !!cfg.convo; $('sUsePc').checked = !!cfg.usePc; $('sPers').value = cfg.personality;
+  $('sVoice').value = cfg.voice || '';
+  const u = usage(); $('usage').textContent = `Diesen Monat unterwegs: $${u.usd.toFixed(3)} (${u.calls} Anfragen). Kosten im Heimnetz zählt Nova am PC.`;
+  $('ver').textContent = `Nova Handy-App ${APP_VERSION}` + (SERVED_BY_PC ? ' · direkt vom PC geladen' : '');
+  renderPc(); renderNotes();
+  $('settings').style.display = 'block';
+};
+$('sClose').onclick = () => { $('settings').style.display = 'none'; };
+$('sSave').onclick = () => {
+  cfg.key = $('sKey').value.trim(); cfg.name = $('sName').value.trim() || 'Nova'; cfg.city = $('sCity').value.trim();
+  cfg.limit = $('sLimit').value.trim(); cfg.convo = $('sConvo').checked; cfg.usePc = $('sUsePc').checked;
+  cfg.personality = $('sPers').value.trim(); cfg.voice = $('sVoice').value;
+  saveCfg(); applyName(); showMode(); $('settings').style.display = 'none'; addMsg('tool', 'Einstellungen gespeichert');
+};
+$('sReset').onclick = () => {
+  conv = []; $('log').innerHTML = '';
+  if (pcOnline) pcFetch('/phone/reset', { method: 'POST' }).catch(() => {});
+  $('settings').style.display = 'none'; addMsg('tool', 'Neues Gespräch');
+};
+
+/* ================= Start ================= */
+applyName(); showMode();
+if (!SR || !window.isSecureContext) hint(SERVED_BY_PC ? 'Direkt vom PC geladen: zum Sprechen das Mikrofon der Tastatur nutzen.' : '');
+(async () => {
+  await checkPc();
+  if (pc && (justPaired || pcOnline)) await syncFromPc(justPaired);
+  if (!pc && !cfg.key) addMsg('tool', 'Willkommen! Koppeln Sie die App einmal zu Hause: am PC in Nova ⚙ → „Handy-App“ → QR-Code scannen.');
+})();
+setInterval(() => { if (!document.hidden && !pcBusy) checkPc(); }, 20000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkPc(); else if (listening) try { rec.abort(); } catch {} });
+if ('serviceWorker' in navigator && window.isSecureContext && !SERVED_BY_PC) navigator.serviceWorker.register('sw.js').catch(() => {});

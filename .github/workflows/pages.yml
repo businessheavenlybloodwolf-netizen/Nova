@@ -1,0 +1,60 @@
+name: Handy-App veröffentlichen (GitHub Pages)
+
+# Die Handy-App (Ordner mobile/) wird bei jeder Änderung auf main als Webseite veröffentlicht:
+#   https://<besitzer>.github.io/<repo>/
+# Dafür wird der Branch gh-pages neu geschrieben. Falls GitHub Pages noch nicht eingeschaltet ist:
+#   Settings -> Pages -> "Deploy from a branch" -> Branch "gh-pages" / "(root)" -> Save
+on:
+  push:
+    branches: [main]
+    paths:
+      - "mobile/**"
+      - "personality_default.txt"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: nova-pages
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Seite zusammenstellen
+        run: |
+          mkdir site
+          cp -r mobile/. site/
+          cp personality_default.txt site/personality.txt
+          # neue Version -> Handys laden die App beim nächsten Öffnen frisch
+          sed -i "s/nova-mobile-v1/nova-mobile-${GITHUB_SHA::8}/" site/sw.js
+          touch site/.nojekyll
+
+      - name: Auf gh-pages veröffentlichen
+        run: |
+          cd site
+          git init -q -b gh-pages
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Handy-App ${GITHUB_SHA::8}"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
+
+      - name: GitHub Pages einschalten (falls noch aus)
+        continue-on-error: true
+        run: |
+          if gh api "repos/${GITHUB_REPOSITORY}/pages" >/dev/null 2>&1; then
+            echo "Pages ist eingeschaltet."
+          else
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/pages" -f "source[branch]=gh-pages" -f "source[path]=/" \
+              && echo "Pages eingeschaltet." \
+              || echo "::warning::Bitte einmalig einschalten: Settings -> Pages -> Branch gh-pages -> Save"
+          fi

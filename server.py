@@ -46,6 +46,7 @@ import re
 import shutil
 import subprocess
 import time
+import secrets
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -119,6 +120,10 @@ DEFAULTS = {
     "WAKE_WORD": "1",                          # dauerhaft auf "Nova" lauschen (Codewort-Knopf)
     "REMOTE_ACCESS": "0",                      # Handy-Zugriff (auch unterwegs) über Tailscale
     "REMOTE_PIN": "",
+    "PHONE_LAN": "0",                          # Handy-App darf sich im Heimnetz mit Nova verbinden
+    "PHONE_TOKEN": "",                         # Kopplungsschlüssel der Handy-App
+    "PHONE_LAN_PORT": "8770",
+    "PHONE_SHARE_KEY": "1",                    # Claude-Key beim Koppeln an die Handy-App geben
     "GRAPHICS": "normal",                     # Grafik im Hauptfenster: high | normal | eco (spart Leistung)
     "NOISE_REDUCTION": "normal",               # off | normal (Mikrofon-Filter) | strong (+ Rauschentfernung in Nova)
     "MIC_GATE": "off",                         # Hintergrund ignorieren: off | medium | strong (nur nahe Stimme)
@@ -2149,13 +2154,13 @@ OPEN_PATHS = ("/login", "/auth/pin", "/manifest.webmanifest", "/sw.js", "/static
 
 
 def request_is_remote(req):
-    return remote.is_remote(req.headers.get("host"), req.headers)
+    return remote.is_remote(req.headers.get("host"), req.headers, req.client.host if req.client else None)
 
 
 @app.middleware("http")
 async def remote_guard(request: Request, call_next):
     """Vom Handy (nicht vom PC selbst) geht nur etwas mit eingeschaltetem Handy-Zugriff und PIN-Anmeldung."""
-    if request_is_remote(request):
+    if request_is_remote(request) and not request.url.path.startswith("/phone/"):   # /phone/ prüft phone_guard
         path = request.url.path
         if cfg("REMOTE_ACCESS") != "1":
             return HTMLResponse(LOGIN_PAGE.replace("{BODY}", "<p>Der Handy-Zugriff ist in Nova ausgeschaltet.<br>"
@@ -2267,6 +2272,281 @@ def remote_startup(port):
     if cfg("REMOTE_ACCESS") == "1":
         ok, info, _ = remote.serve_on(port)
         print("Handy-Zugriff:", info if ok else f"nicht aktiv – {info}")
+
+
+# --------------------------------------------------------------------------
+# Handy-App: unterwegs denkt sie selbst (Claude direkt), im Heimnetz verbindet sie sich mit Nova am PC
+# --------------------------------------------------------------------------
+PHONE_APP_DIR = BASE / "mobile"
+PHONE = {"server": None, "port": None, "conv": None, "events": [], "seq": 0, "cond": None, "pending": {},
+         "job": None, "speaker": None, "last_seen": 0.0}
+
+
+def phone_app_url():
+    repo = (UPDATE_REPO or "").strip()
+    if "/" in repo:
+        owner, name = repo.split("/", 1)
+        return f"https://{owner.lower()}.github.io/{name}/"
+    return ""
+
+
+def phone_token_ok(tok):
+    want = cfg("PHONE_TOKEN")
+    return bool(want) and bool(tok) and secrets.compare_digest(str(tok), want)
+
+
+def _phone_cors(request, resp):
+    origin = request.headers.get("origin")
+    if origin:
+        resp.headers["Access-Control-Allow-Origin"] = origin
+        resp.headers["Vary"] = "Origin"
+        resp.headers["Access-Control-Allow-Headers"] = "content-type, x-nova-token"
+        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        resp.headers["Access-Control-Allow-Private-Network"] = "true"      # Chrome: Zugriff ins Heimnetz
+        resp.headers["Access-Control-Max-Age"] = "600"
+    return resp
+
+
+@app.middleware("http")
+async def phone_guard(request: Request, call_next):
+    """/phone/… nur mit Kopplungsschlüssel. Über den Heimnetz-Port gibt es ausschließlich /phone/…"""
+    path = request.url.path
+    on_lan_port = PHONE["port"] and (request.scope.get("server") or (None, None))[1] == PHONE["port"]
+    if not path.startswith("/phone/"):
+        if on_lan_port:
+            return JSONResponse({"error": "nicht gefunden"}, 404)
+        return await call_next(request)
+    if request.method == "OPTIONS":
+        return _phone_cors(request, Response(status_code=204))
+    if path.startswith("/phone/app/") or path == "/phone/app":
+        return await call_next(request)                 # die App-Dateien selbst sind nicht geheim
+    if cfg("PHONE_LAN") != "1" or not phone_token_ok(request.headers.get("x-nova-token")):
+        return _phone_cors(request, JSONResponse({"error": "nicht gekoppelt"}, 401))
+    PHONE["last_seen"] = time.time()
+    return _phone_cors(request, await call_next(request))
+
+
+def phone_state():
+    if PHONE["conv"] is None:
+        PHONE["conv"] = Conversation()
+        PHONE["cond"] = asyncio.Condition()
+    return PHONE
+
+
+async def phone_send(obj):
+    st = phone_state()
+    async with st["cond"]:
+        st["seq"] += 1
+        st["events"].append({"seq": st["seq"], **obj})
+        del st["events"][:-300]
+        st["cond"].notify_all()
+
+
+async def phone_ask(title, detail, say=None):
+    cid = uuid.uuid4().hex
+    fut = asyncio.get_running_loop().create_future()
+    PHONE["pending"][cid] = fut
+    sp = PHONE.get("speaker")
+    if say and sp:
+        sp.say(say)
+    await phone_send({"type": "confirm", "id": cid, "title": say or title, "detail": detail, "voice": bool(say)})
+    try:
+        return await asyncio.wait_for(fut, 120)
+    except asyncio.TimeoutError:
+        return False
+    finally:
+        PHONE["pending"].pop(cid, None)
+
+
+def phone_stop():
+    if PHONE.get("speaker"):
+        PHONE["speaker"].cancel()
+    for fut in PHONE["pending"].values():
+        if not fut.done():
+            fut.set_result(False)
+    if PHONE["job"] and not PHONE["job"].done():
+        PHONE["job"].cancel()
+
+
+async def phone_job(text):
+    st = phone_state()
+    speaker = Speaker(phone_send)
+    st["speaker"] = speaker
+    try:
+        await handle(text, st["conv"], phone_send, phone_ask, speaker)
+    except asyncio.CancelledError:
+        speaker.cancel()
+        await phone_send({"type": "stopped"})
+    except Exception as e:
+        print("Handy-Fehler:", repr(e))
+        speaker.cancel()
+        await phone_send({"type": "error", "text": friendly_error(e)})
+        await phone_send({"type": "done"})
+
+
+@app.get("/phone/ping")
+async def phone_ping():
+    return JSONResponse({"ok": True, "name": cfg("ASSISTANT_NAME"), "version": VERSION, "brain": cfg("PROVIDER"),
+                         "seq": phone_state()["seq"]})
+
+
+@app.get("/phone/sync")
+async def phone_sync():
+    """Einstellungen für die Handy-App, damit sie unterwegs genauso klingt und denkt."""
+    share = cfg("PHONE_SHARE_KEY") == "1"
+    return JSONResponse({
+        "name": cfg("ASSISTANT_NAME"), "personality": load_personality(), "city": cfg("SEARCH_CITY"),
+        "memory": memory_prompt() or "", "fast": cfg("CLAUDE_MODEL_FAST"), "strong": cfg("CLAUDE_MODEL_STRONG"),
+        "limit": cfg("CLAUDE_LIMIT_USD"), "price_fast": cfg("CLAUDE_PRICE_FAST"), "price_strong": cfg("CLAUDE_PRICE_STRONG"),
+        "key": cfg("ANTHROPIC_API_KEY") if share else "",
+    })
+
+
+@app.post("/phone/say")
+async def phone_say(req: Request):
+    data = await req.json()
+    text = str(data.get("text", "")).strip()[:4000]
+    if not text:
+        return JSONResponse({"error": "leer"}, 400)
+    st = phone_state()
+    phone_stop()                                       # neue Frage ersetzt eine noch laufende
+    start = st["seq"]
+    st["job"] = asyncio.create_task(phone_job(text))
+    return JSONResponse({"ok": True, "after": start})
+
+
+@app.get("/phone/events")
+async def phone_events(after: int = 0, wait: float = 20):
+    st = phone_state()
+    wait = max(0.0, min(float(wait), 25.0))
+
+    def pick():
+        return [e for e in st["events"] if e["seq"] > after]
+    async with st["cond"]:
+        if not pick() and wait:
+            try:
+                await asyncio.wait_for(st["cond"].wait_for(lambda: bool(pick())), wait)
+            except asyncio.TimeoutError:
+                pass
+        evs = pick()
+    return JSONResponse({"events": evs, "last": st["seq"]})
+
+
+@app.post("/phone/confirm")
+async def phone_confirm(req: Request):
+    data = await req.json()
+    fut = PHONE["pending"].get(data.get("id"))
+    if fut and not fut.done():
+        fut.set_result(bool(data.get("ok")))
+    return JSONResponse({"ok": True})
+
+
+@app.post("/phone/stop")
+async def phone_stop_ep():
+    phone_stop()
+    return JSONResponse({"ok": True})
+
+
+@app.post("/phone/reset")
+async def phone_reset():
+    phone_stop()
+    st = phone_state()
+    st["conv"] = Conversation()
+    return JSONResponse({"ok": True})
+
+
+@app.get("/phone/app")
+async def phone_app_root():
+    return RedirectResponse("/phone/app/", 307)
+
+
+@app.get("/phone/app/{name:path}")
+async def phone_app_file(name: str):
+    """Die Handy-App direkt vom PC (Ausweichweg, falls der Browser den Zugriff ins Heimnetz blockiert)."""
+    name = name or "index.html"
+    if name == "personality.txt":                       # Standard-Persönlichkeit liegt eine Ebene höher
+        return FileResponse(BASE / "personality_default.txt", media_type="text/plain; charset=utf-8")
+    p = (PHONE_APP_DIR / name).resolve()
+    if PHONE_APP_DIR.resolve() not in p.parents or not p.is_file():
+        return JSONResponse({"error": "nicht gefunden"}, 404)
+    return FileResponse(p, headers={"Cache-Control": "no-cache"})
+
+
+def phone_lan_start():
+    """Zweiten Server im Heimnetz starten (0.0.0.0, nur /phone/…)."""
+    if PHONE["server"] is not None:
+        return True, ""
+    import uvicorn
+    port = int(cfg("PHONE_LAN_PORT") or 8770)
+    if not port_free(port, "0.0.0.0"):
+        return False, f"Port {port} ist belegt."
+    ucfg = uvicorn.Config(app, host="0.0.0.0", port=port, log_level="warning", log_config=None,
+                          http="h11" if FROZEN else "auto", loop="asyncio", ws="none")
+    srv = uvicorn.Server(ucfg)
+    srv.install_signal_handlers = lambda: None
+    PHONE["server"], PHONE["port"] = srv, port
+    threading.Thread(target=srv.run, daemon=True, name="nova-phone-lan").start()
+    print(f"Handy-App: im Heimnetz erreichbar unter http://{remote.lan_ip()}:{port}")
+    return True, ""
+
+
+def phone_lan_stop():
+    srv = PHONE["server"]
+    PHONE["server"], PHONE["port"] = None, None
+    if srv:
+        srv.should_exit = True
+
+
+def phone_pair_info():
+    ip, port = remote.lan_ip(), int(cfg("PHONE_LAN_PORT") or 8770)
+    base = f"http://{ip}:{port}" if ip else ""
+    payload = base64.urlsafe_b64encode(json.dumps({"u": base, "t": cfg("PHONE_TOKEN"), "n": cfg("ASSISTANT_NAME")},
+                                                  separators=(",", ":")).encode()).decode().rstrip("=")
+    app_url = phone_app_url()
+    return {"enabled": cfg("PHONE_LAN") == "1", "running": PHONE["server"] is not None, "ip": ip, "port": port,
+            "lan_url": base, "app_url": app_url, "pair_url": (app_url + "#pair=" + payload) if app_url else "",
+            "local_url": (base + "/phone/app/#pair=" + payload) if base else "",
+            "share_key": cfg("PHONE_SHARE_KEY") == "1",
+            "last_seen": int(PHONE["last_seen"]) if PHONE["last_seen"] else 0}
+
+
+@app.get("/handy/status")
+async def handy_status():
+    return JSONResponse(phone_pair_info())
+
+
+@app.post("/handy/enable")
+async def handy_enable(req: Request):
+    data = {}
+    try:
+        data = await req.json()
+    except Exception:
+        pass
+    vals = {"PHONE_LAN": "1"}
+    if not cfg("PHONE_TOKEN") or data.get("new_token"):
+        vals["PHONE_TOKEN"] = remote.new_token()
+    if "share_key" in data:
+        vals["PHONE_SHARE_KEY"] = "1" if data["share_key"] else "0"
+    save_settings(vals)
+    ok, err = await asyncio.to_thread(phone_lan_start)
+    info = phone_pair_info()
+    if not ok:
+        info["error"] = err
+    return JSONResponse(info)
+
+
+@app.post("/handy/disable")
+async def handy_disable():
+    save_settings({"PHONE_LAN": "0", "PHONE_TOKEN": remote.new_token()})   # alter Schlüssel wird ungültig
+    phone_lan_stop()
+    return JSONResponse(phone_pair_info())
+
+
+def phone_startup():
+    if cfg("PHONE_LAN") == "1" and cfg("PHONE_TOKEN"):
+        ok, err = phone_lan_start()
+        if not ok:
+            print("Handy-App (Heimnetz) nicht verfügbar:", err)
 
 
 @app.get("/")
@@ -2670,7 +2950,7 @@ async def stt_status():
 
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
-    if remote.is_remote(ws.headers.get("host"), ws.headers) and (
+    if remote.is_remote(ws.headers.get("host"), ws.headers, ws.client.host if ws.client else None) and (
             cfg("REMOTE_ACCESS") != "1" or not SESSIONS.valid(ws.cookies.get(remote.Sessions.COOKIE))):
         await ws.close(code=4401)
         return
@@ -2953,11 +3233,11 @@ def show_error(title, text):
         pass
 
 
-def port_free(port):
+def port_free(port, host="127.0.0.1"):
     import socket
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         try:
-            s.bind(("127.0.0.1", port))
+            s.bind((host, port))
             return True
         except OSError:
             return False
@@ -3054,6 +3334,9 @@ def selftest():
         for f in ("index.html", "three.module.min.js"):
             if not (BASE / "static" / f).exists():
                 raise FileNotFoundError(f)
+        for f in ("index.html", "app.js", "sw.js", "manifest.webmanifest"):
+            if not (PHONE_APP_DIR / f).exists():
+                raise FileNotFoundError("mobile/" + f)
 
     def server():
         port = next(p for p in range(PORT + 100, PORT + 150) if port_free(p))
@@ -3063,6 +3346,10 @@ def selftest():
             raise RuntimeError("Server antwortet nicht")
         r = httpx.get(f"http://127.0.0.1:{port}/static/three.module.min.js", timeout=5)
         r.raise_for_status()
+        r = httpx.get(f"http://127.0.0.1:{port}/phone/app/app.js", timeout=5)     # Handy-App vom PC
+        r.raise_for_status()
+        if httpx.get(f"http://127.0.0.1:{port}/phone/ping", timeout=5).status_code != 401:   # ohne Schlüssel gesperrt
+            raise RuntimeError("Handy-Schnittstelle nicht geschützt")
         srv.should_exit = True
         return f"Port {port}"
 
@@ -3285,6 +3572,7 @@ if __name__ == "__main__":
 
     LIFE["port"] = port
     threading.Thread(target=remote_startup, args=(port,), daemon=True).start()
+    threading.Thread(target=phone_startup, daemon=True).start()
     print(f"{cfg('ASSISTANT_NAME')} startet auf http://127.0.0.1:{port} – Gehirn: {PROVIDERS.get(cfg('PROVIDER'), '?')}")
     # Fenster + Startanimation zuerst, die Spracherkennung (lastet die CPU kurz aus) danach
     threading.Thread(target=stt_preload, args=(4.5 if os.getenv("OPEN_WINDOW", "1") == "1" else 0.0,),

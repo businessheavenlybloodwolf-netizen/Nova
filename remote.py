@@ -154,10 +154,38 @@ def new_pin():
     return f"{secrets.randbelow(10**6):06d}"
 
 
-def is_remote(host, headers):
-    """Kommt die Anfrage nicht vom PC selbst? (über Tailscale oder sonst von außen)"""
+LOOPBACK = ("127.0.0.1", "localhost", "::1", "")
+
+
+def is_remote(host, headers, client=None):
+    """Kommt die Anfrage nicht vom PC selbst? (über Tailscale, aus dem Heimnetz oder sonst von außen)"""
     h = {k.lower(): v for k, v in headers.items()}
     if "tailscale-user-login" in h or "x-forwarded-for" in h or "x-forwarded-host" in h:
         return True
+    if client is not None and str(client).lower() not in LOOPBACK and not str(client).startswith("127."):
+        return True                                  # Absender-IP ist nicht der PC selbst
     host = (host or "").split(":")[0].strip("[]").lower()
-    return host not in ("127.0.0.1", "localhost", "::1", "")
+    return host not in LOOPBACK
+
+
+def lan_ip():
+    """IP-Adresse des PCs im Heimnetz (es wird dabei nichts verschickt)."""
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.254.254.254", 1))
+        ip = s.getsockname()[0]
+    except OSError:
+        ip = ""
+    finally:
+        s.close()
+    if not ip or ip.startswith("127."):
+        try:
+            ip = next((a for a in socket.gethostbyname_ex(socket.gethostname())[2] if not a.startswith("127.")), "")
+        except OSError:
+            ip = ""
+    return ip
+
+
+def new_token():
+    return secrets.token_urlsafe(24)
