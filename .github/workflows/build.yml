@@ -220,3 +220,46 @@ jobs:
       - name: APK ans Release hängen
         if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || github.event_name == 'release'
         run: gh release upload "${{ needs.build.outputs.tag }}" Nova.apk --clobber
+
+  # Startet die APK in einem Android-Emulator, macht einen Screenshot und prüft das Protokoll auf JS-Fehler
+  android-test:
+    needs: android
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Nova-apk
+      - name: KVM aktivieren
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Emulator-Test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: |
+            adb install -r Nova.apk
+            adb shell pm grant de.nova.assistent android.permission.RECORD_AUDIO || true
+            adb logcat -c
+            adb shell am start -n de.nova.assistent/.MainActivity
+            sleep 25
+            adb exec-out screencap -p > app-start.png
+            adb logcat -d > logcat.txt || true
+            echo "=== Konsole der App ==="
+            grep -E "Capacitor/Console|chromium|Capacitor:" logcat.txt | tail -60 || true
+            echo "=== Abstürze ==="
+            grep -E "FATAL EXCEPTION|AndroidRuntime" -A15 logcat.txt | head -60 || true
+            echo "=== Screenshot (base64) ==="
+            python3 -c "import base64;print('PNGB64:'+base64.b64encode(open('app-start.png','rb').read()).decode())"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-test
+          path: |
+            app-start.png
+            logcat.txt
+          retention-days: 7
