@@ -247,6 +247,7 @@
       <button class="small" id="phoneNew" style="display:none">Neu koppeln (alte Handys trennen)</button>
       <button class="small" id="phoneOff" style="display:none">Ausschalten</button>
       <label style="font-size:13px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="phoneShare"> Claude-Key ans Handy geben</label>
+      <label style="font-size:13px;display:flex;gap:6px;align-items:center" title="Für unterwegs oder wenn Handy und PC in verschiedenen Netzen sind: über einen Vermittlungsdienst (ntfy.sh), Ende-zu-Ende verschlüsselt"><input type="checkbox" id="phoneRelay"> PC-Steuerung auch aus anderen Netzen (verschlüsselte Fernverbindung)</label>
     </div>
     <div id="phoneInfo" style="margin-top:8px;font-size:13px"></div>
     <div id="phoneQr" style="margin-top:8px;display:none;gap:14px;align-items:center;flex-wrap:wrap">
@@ -849,12 +850,13 @@ function showPhone(r) {
   const on = r.enabled;
   $('phoneOn').style.display = on ? 'none' : ''; $('phoneOff').style.display = on ? '' : 'none';
   $('phoneNew').style.display = on ? '' : 'none'; $('phoneShare').checked = r.share_key !== false;
+  $('phoneRelay').checked = on ? !!r.relay : true;
   let info = '';
   if (IS_REMOTE) info = 'Koppeln geht nur direkt am PC.';
   else if (r.error) info = '⚠ ' + r.error;
   else if (on && !r.ip) info = '⚠ Der PC scheint in keinem Netzwerk zu sein.';
-  else if (on) info = `✓ Bereit im Heimnetz (${r.lan_url})` + (r.last_seen && Date.now() / 1000 - r.last_seen < 120 ? ' – Handy ist gerade verbunden.' : '.')
-    + (r.app_url ? '' : ' (App-Adresse unbekannt)');
+  else if (on) info = `✓ Bereit im Heimnetz (${r.lan_url})` + (r.last_seen && Date.now() / 1000 - r.last_seen < 120 ? ' – Handy war gerade verbunden.' : '.')
+    + (r.relay ? ` · Fernverbindung: ${r.relay_status}` : '') + (r.app_url ? '' : ' (App-Adresse unbekannt)');
   else info = 'Noch nicht gekoppelt.';
   $('phoneInfo').textContent = info;
   const url = r.pair_url || r.local_url;
@@ -866,9 +868,13 @@ function showPhone(r) {
 function loadPhone() { fetch('/handy/status').then(r => r.json()).then(showPhone).catch(() => {}); }
 const phoneEnable = body => fetch('/handy/enable', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   .then(r => r.json()).then(showPhone).catch(e => showPhone({ error: String(e) }));
-$('phoneOn').onclick = () => { $('phoneInfo').textContent = 'Richte ein …'; phoneEnable({ share_key: $('phoneShare').checked }); };
-$('phoneNew').onclick = () => { if (confirm('Neu koppeln? Bereits gekoppelte Handys müssen den neuen QR-Code scannen.')) phoneEnable({ new_token: true, share_key: $('phoneShare').checked }); };
-$('phoneShare').onchange = () => { if ($('phoneOff').style.display !== 'none') phoneEnable({ share_key: $('phoneShare').checked }); };
+const phoneOpts = () => ({ share_key: $('phoneShare').checked, relay: $('phoneRelay').checked });
+$('phoneOn').onclick = () => { $('phoneInfo').textContent = 'Richte ein …'; phoneEnable(phoneOpts()); };
+$('phoneNew').onclick = () => { if (confirm('Neu koppeln? Bereits gekoppelte Handys müssen den neuen QR-Code scannen.')) phoneEnable({ new_token: true, ...phoneOpts() }); };
+$('phoneShare').onchange = $('phoneRelay').onchange = () => {
+  if ($('phoneOff').style.display === 'none') return;
+  phoneEnable(phoneOpts()).then(() => { if ($('phoneRelay').checked) $('phoneInfo').textContent += ' – Bitte den QR-Code auf dem Handy neu scannen.'; });
+};
 $('phoneOff').onclick = async () => { await fetch('/handy/disable', { method: 'POST' }); loadPhone(); };
 
 /* ---- Handy-Zugriff (Einstellungen) ---- */

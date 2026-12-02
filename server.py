@@ -124,6 +124,10 @@ DEFAULTS = {
     "PHONE_TOKEN": "",                         # Kopplungsschlüssel der Handy-App
     "PHONE_LAN_PORT": "8770",
     "PHONE_SHARE_KEY": "1",                    # Claude-Key beim Koppeln an die Handy-App geben
+    "RELAY": "0",                              # Fernverbindung zum Handy, wenn es in einem anderen Netz ist
+    "RELAY_URL": "https://ntfy.sh",            # Vermittlungsdienst (nur verschlüsselte Nachrichten)
+    "RELAY_ID": "",
+    "RELAY_KEY": "",
     "GRAPHICS": "normal",                     # Grafik im Hauptfenster: high | normal | eco (spart Leistung)
     "NOISE_REDUCTION": "normal",               # off | normal (Mikrofon-Filter) | strong (+ Rauschentfernung in Nova)
     "MIC_GATE": "off",                         # Hintergrund ignorieren: off | medium | strong (nur nahe Stimme)
@@ -2108,6 +2112,7 @@ async def lifespan(_app):
     tasks = [asyncio.create_task(shutdown_watcher())]
     if not SELFTEST:
         tasks.append(asyncio.create_task(reminder_loop()))
+        tasks.append(asyncio.create_task(phone_startup()))
     yield
     for t in tasks:
         t.cancel()
@@ -2472,22 +2477,134 @@ async def phone_app_file(name: str):
     return FileResponse(p, headers={"Cache-Control": "no-cache"})
 
 
-def phone_lan_start():
-    """Zweiten Server im Heimnetz starten (0.0.0.0, nur /phone/…)."""
+async def phone_lan_start():
+    """Zweiten Zugang im Heimnetz öffnen (0.0.0.0, nur /phone/…) – in derselben Ereignisschleife wie Nova."""
     if PHONE["server"] is not None:
         return True, ""
+    import contextlib
     import uvicorn
     port = int(cfg("PHONE_LAN_PORT") or 8770)
     if not port_free(port, "0.0.0.0"):
         return False, f"Port {port} ist belegt."
     ucfg = uvicorn.Config(app, host="0.0.0.0", port=port, log_level="warning", log_config=None,
-                          http="h11" if FROZEN else "auto", loop="asyncio", ws="none")
+                          http="h11" if FROZEN else "auto", ws="none", lifespan="off")
     srv = uvicorn.Server(ucfg)
-    srv.install_signal_handlers = lambda: None
+    srv.capture_signals = contextlib.nullcontext          # Strg+C gehört dem Hauptserver
     PHONE["server"], PHONE["port"] = srv, port
-    threading.Thread(target=srv.run, daemon=True, name="nova-phone-lan").start()
+    PHONE["task"] = asyncio.create_task(srv.serve())
     print(f"Handy-App: im Heimnetz erreichbar unter http://{remote.lan_ip()}:{port}")
     return True, ""
+
+
+# ---- Fernverbindung (Handy in einem anderen Netz) ----
+import relay as relay_mod
+RELAY = {"r": None, "task": None, "pending": {}}
+
+
+class NullSpeaker:
+    """Für die Fernverbindung: Antworten werden als Text geschickt, die Handy-Stimme liest vor."""
+    said_anything = False
+
+    def __init__(self, send):
+        self.send = send
+        self.spoken = []
+
+    def feed(self, text):
+        pass
+
+    def say(self, text):
+        pass
+
+    def flush(self):
+        pass
+
+    def cancel(self):
+        pass
+
+    async def finish(self):
+        await self.send({"type": "done"})
+
+
+async def relay_message(obj):
+    r, kind = RELAY["r"], obj.get("t")
+    if not r:
+        return
+    if kind == "ping":
+        await r.send({"t": "pong", "rid": obj.get("id"), "name": cfg("ASSISTANT_NAME"), "version": VERSION})
+    elif kind == "sync":                         # Einstellungen fürs Handy (klein halten: max. 4 KB pro Nachricht)
+        await r.send({"t": "sync", "rid": obj.get("id"), "name": cfg("ASSISTANT_NAME"), "city": cfg("SEARCH_CITY"),
+                      "key": cfg("ANTHROPIC_API_KEY") if cfg("PHONE_SHARE_KEY") == "1" else "",
+                      "fast": cfg("CLAUDE_MODEL_FAST"), "strong": cfg("CLAUDE_MODEL_STRONG"), "limit": cfg("CLAUDE_LIMIT_USD"),
+                      "memory": (memory_prompt() or "")[:1200]})
+    elif kind == "confirm_reply":
+        fut = RELAY["pending"].get(obj.get("cid"))
+        if fut and not fut.done():
+            fut.set_result(bool(obj.get("ok")))
+    elif kind == "ask":
+        await r.send({"t": "ack", "rid": obj.get("id")})
+        await relay_ask(obj)
+
+
+async def relay_ask(obj):
+    r, rid = RELAY["r"], obj.get("id")
+    text = str(obj.get("text", "")).strip()[:4000]
+    out = {"reply": "", "tools": [], "error": ""}
+    PHONE["last_seen"] = time.time()
+
+    async def send(ev):
+        k = ev.get("type")
+        if k == "reply":
+            out["reply"] = ev.get("text", "")
+        elif k == "tool" and ev.get("text"):
+            out["tools"].append(ev["text"])
+        elif k == "error":
+            out["error"] = ev.get("text", "")
+
+    async def ask(title, detail, say=None):
+        cid = secrets.token_hex(6)
+        fut = asyncio.get_running_loop().create_future()
+        RELAY["pending"][cid] = fut
+        await r.send({"t": "confirm", "rid": rid, "cid": cid, "title": say or title, "detail": str(detail or "")[:500]})
+        try:
+            return await asyncio.wait_for(fut, 120)
+        except asyncio.TimeoutError:
+            return False
+        finally:
+            RELAY["pending"].pop(cid, None)
+
+    if not text:
+        return
+    print(f"{datetime.now():%H:%M:%S} Handy (Fernverbindung): {text[:80]}")
+    try:
+        await handle(text, phone_state()["conv"], send, ask, NullSpeaker(send))
+    except Exception as e:
+        out["error"] = friendly_error(e)
+    await r.send({"t": "answer", "rid": rid, "text": out["reply"][:2200], "tools": [t[:120] for t in out["tools"][-3:]],
+                  "error": out["error"][:300]})
+
+
+def relay_start():
+    """Fernverbindung starten (muss in Novas Ereignisschleife laufen)."""
+    relay_stop()
+    if not (cfg("RELAY_ID") and cfg("RELAY_KEY")):
+        return False
+    try:
+        r = relay_mod.Relay(cfg("RELAY_URL"), cfg("RELAY_ID"), cfg("RELAY_KEY"), relay_message)
+    except Exception as e:
+        print("Fernverbindung nicht möglich:", repr(e))
+        return False
+    RELAY["r"] = r
+    RELAY["task"] = asyncio.create_task(r.run())
+    return True
+
+
+def relay_stop():
+    r, t = RELAY["r"], RELAY["task"]
+    RELAY["r"] = RELAY["task"] = None
+    if r:
+        r.stop()
+    if t:
+        t.cancel()
 
 
 def phone_lan_stop():
@@ -2500,13 +2617,16 @@ def phone_lan_stop():
 def phone_pair_info():
     ip, port = remote.lan_ip(), int(cfg("PHONE_LAN_PORT") or 8770)
     base = f"http://{ip}:{port}" if ip else ""
-    payload = base64.urlsafe_b64encode(json.dumps({"u": base, "t": cfg("PHONE_TOKEN"), "n": cfg("ASSISTANT_NAME")},
-                                                  separators=(",", ":")).encode()).decode().rstrip("=")
+    pair = {"u": base, "t": cfg("PHONE_TOKEN"), "n": cfg("ASSISTANT_NAME")}
+    if cfg("RELAY") == "1" and cfg("RELAY_ID"):
+        pair.update(r=cfg("RELAY_ID"), k=cfg("RELAY_KEY"), s=cfg("RELAY_URL"))
+    payload = base64.urlsafe_b64encode(json.dumps(pair, separators=(",", ":")).encode()).decode().rstrip("=")
     app_url = phone_app_url()
     return {"enabled": cfg("PHONE_LAN") == "1", "running": PHONE["server"] is not None, "ip": ip, "port": port,
             "lan_url": base, "app_url": app_url, "pair_url": (app_url + "#pair=" + payload) if app_url else "",
             "local_url": (base + "/phone/app/#pair=" + payload) if base else "",
-            "share_key": cfg("PHONE_SHARE_KEY") == "1",
+            "share_key": cfg("PHONE_SHARE_KEY") == "1", "relay": cfg("RELAY") == "1",
+            "relay_status": RELAY["r"].status if RELAY["r"] else "aus", "relay_url": cfg("RELAY_URL"),
             "last_seen": int(PHONE["last_seen"]) if PHONE["last_seen"] else 0}
 
 
@@ -2527,8 +2647,18 @@ async def handy_enable(req: Request):
         vals["PHONE_TOKEN"] = remote.new_token()
     if "share_key" in data:
         vals["PHONE_SHARE_KEY"] = "1" if data["share_key"] else "0"
+    want_relay = bool(data.get("relay", cfg("RELAY") == "1" or not cfg("PHONE_TOKEN")))
+    vals["RELAY"] = "1" if want_relay else "0"
+    if want_relay and (not cfg("RELAY_ID") or data.get("new_token")):
+        pr = relay_mod.new_pairing()
+        vals.update(RELAY_ID=pr["id"], RELAY_KEY=pr["key"])
     save_settings(vals)
-    ok, err = await asyncio.to_thread(phone_lan_start)
+    if want_relay:
+        if not RELAY["r"] or "RELAY_ID" in vals:
+            relay_start()
+    else:
+        relay_stop()
+    ok, err = await phone_lan_start()
     info = phone_pair_info()
     if not ok:
         info["error"] = err
@@ -2537,16 +2667,19 @@ async def handy_enable(req: Request):
 
 @app.post("/handy/disable")
 async def handy_disable():
-    save_settings({"PHONE_LAN": "0", "PHONE_TOKEN": remote.new_token()})   # alter Schlüssel wird ungültig
-    phone_lan_stop()
+    save_settings({"PHONE_LAN": "0", "PHONE_TOKEN": remote.new_token(), "RELAY": "0", "RELAY_ID": "", "RELAY_KEY": ""})
+    phone_lan_stop()                                                        # alte Schlüssel werden ungültig
+    relay_stop()
     return JSONResponse(phone_pair_info())
 
 
-def phone_startup():
+async def phone_startup():
     if cfg("PHONE_LAN") == "1" and cfg("PHONE_TOKEN"):
-        ok, err = phone_lan_start()
+        ok, err = await phone_lan_start()
         if not ok:
             print("Handy-App (Heimnetz) nicht verfügbar:", err)
+    if cfg("RELAY") == "1":
+        relay_start()
 
 
 @app.get("/")
@@ -3572,7 +3705,6 @@ if __name__ == "__main__":
 
     LIFE["port"] = port
     threading.Thread(target=remote_startup, args=(port,), daemon=True).start()
-    threading.Thread(target=phone_startup, daemon=True).start()
     print(f"{cfg('ASSISTANT_NAME')} startet auf http://127.0.0.1:{port} – Gehirn: {PROVIDERS.get(cfg('PROVIDER'), '?')}")
     # Fenster + Startanimation zuerst, die Spracherkennung (lastet die CPU kurz aus) danach
     threading.Thread(target=stt_preload, args=(4.5 if os.getenv("OPEN_WINDOW", "1") == "1" else 0.0,),

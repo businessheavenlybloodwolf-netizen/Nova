@@ -28,7 +28,11 @@ function readPairing() {
     const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
     const json = new TextDecoder().decode(Uint8Array.from(atob(b64 + '==='.slice((b64.length + 3) % 4)), c => c.charCodeAt(0)));
     const p = JSON.parse(json);
-    if (p.u && p.t) { pc = { u: p.u.replace(/\/$/, ''), t: p.t, n: p.n || 'Nova' }; store.set('pc', pc); }
+    if (p.u && p.t) {
+      pc = { u: p.u.replace(/\/$/, ''), t: p.t, n: p.n || 'Nova' };
+      if (p.r && p.k) Object.assign(pc, { r: p.r, k: p.k, s: (p.s || 'https://ntfy.sh').replace(/\/$/, '') });
+      store.set('pc', pc);
+    }
   } catch (e) { console.warn('Kopplung unlesbar', e); }
   history.replaceState(null, '', location.pathname + location.search);
   return !!pc;
@@ -260,7 +264,7 @@ let DEFAULT_PERSONALITY = 'Du bist {name}, ein persönlicher Assistent im Stil e
 fetch('personality.txt').then(r => r.ok ? r.text() : '').then(t => { if (t && t.includes('{name}')) DEFAULT_PERSONALITY = t; }).catch(() => {});
 function systemBlocks() {
   const rules = `Du läufst gerade als App auf dem Handy des Nutzers (unterwegs). Die Eingaben kommen oft aus einer Spracherkennung und können Hörfehler enthalten – interpretiere sie sinnvoll.
-Den PC kannst du von hier aus nicht steuern. Möchte der Nutzer etwas am PC, sag ihm kurz, dass das klappt, sobald das Handy zu Hause im WLAN ist.
+${hasRelay() ? 'Für alles, was den PC zu Hause betrifft, nutzt du "pc_auftrag" – Nova am PC erledigt es und meldet das Ergebnis.' : 'Den PC kannst du von hier aus nicht steuern. Möchte der Nutzer etwas am PC, sag ihm kurz, dass das klappt, sobald das Handy zu Hause im WLAN ist.'}
 Für aktuelle Infos (Nachrichten, Wetter, Preise, Öffnungszeiten, Ergebnisse) suchst du im Web und fasst in eigenen Worten zusammen, gesprochen in 2-4 Sätzen, ohne Links vorzulesen.
 Mit "merken" speicherst du dauerhaft etwas über den Nutzer, wenn er darum bittet oder es offensichtlich wichtig ist. Mit "erinnerung" stellst du eine Erinnerung (klappt nur, solange die App offen ist – sag das dazu).`;
   const dyn = [`Aktuelle Zeit: ${new Date().toLocaleString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })} Uhr.`];
@@ -273,14 +277,17 @@ Mit "merken" speicherst du dauerhaft etwas über den Nutzer, wenn er darum bitte
 function tools(model) {
   const ws = { type: model === cfg.strong ? 'web_search_20260209' : 'web_search_20250305', name: 'web_search', max_uses: 3 };
   if (cfg.city) ws.user_location = { type: 'approximate', city: cfg.city, country: 'DE', timezone: 'Europe/Berlin' };
-  return [ws,
+  const pcTool = hasRelay() ? [{ name: 'pc_auftrag', description: 'Lässt Nova auf dem PC des Nutzers eine Aufgabe erledigen oder etwas nachsehen (Programme öffnen/schließen, Lautstärke, Dateien, Musik, Herunterfahren, Fragen zum PC …). Der PC ist zu Hause; die Antwort kommt von dort zurück.',
+    input_schema: { type: 'object', properties: { auftrag: { type: 'string', description: 'Der Auftrag in eigenen Worten, vollständig' } }, required: ['auftrag'], additionalProperties: false } }] : [];
+  return [ws, ...pcTool,
     { name: 'merken', description: 'Merkt sich dauerhaft eine Information über den Nutzer (z. B. Vorlieben, Namen, Termine).',
       input_schema: { type: 'object', properties: { fakt: { type: 'string', description: 'kurzer Satz' } }, required: ['fakt'], additionalProperties: false } },
     { name: 'erinnerung', description: 'Erinnert den Nutzer nach einigen Minuten an etwas (nur solange die App offen ist).',
       input_schema: { type: 'object', properties: { minuten: { type: 'number' }, text: { type: 'string' } }, required: ['minuten', 'text'], additionalProperties: false },
       cache_control: { type: 'ephemeral' } }];
 }
-function runTool(name, input) {
+async function runTool(name, input) {
+  if (name === 'pc_auftrag') return await relayTask(String(input.auftrag || ''));
   if (name === 'merken') {
     const f = String(input.fakt || '').trim().slice(0, 300);
     if (f) { const a = notes(); a.push(f); store.set('notes', a.slice(-80)); addMsg('tool', '🧠 gemerkt: ' + f); }
@@ -421,7 +428,8 @@ async function askClaude(text, voice) {
       if (res.stop_reason !== 'tool_use' || !calls.length) break;
       messages.push({ role: 'user', content: calls.map(c => c._bad
         ? { type: 'tool_result', tool_use_id: c.id, content: 'Ungültige Eingabe – bitte erneut versuchen.', is_error: true }
-        : { type: 'tool_result', tool_use_id: c.id, content: runTool(c.name, c.input || {}) }) });
+        : { type: 'tool_result', tool_use_id: c.id, content: null }) });
+      for (const [i, c] of calls.entries()) if (!c._bad) messages[messages.length - 1].content[i].content = String(await runTool(c.name, c.input || {}));
     }
   } catch (e) {
     const m = friendly(e);
@@ -468,7 +476,7 @@ function usePc() { return pcOnline && cfg.usePc; }
 function showMode() {
   const m = $('mode');
   if (usePc()) { m.textContent = '🖥 PC verbunden'; m.className = 'chip pc'; }
-  else { m.textContent = pc && cfg.usePc ? 'Unterwegs' : 'Handy'; m.className = 'chip away'; }
+  else { m.textContent = pc && cfg.usePc ? (hasRelay() ? 'Unterwegs · PC per Fernverbindung' : 'Unterwegs') : 'Handy'; m.className = 'chip away'; }
 }
 async function syncFromPc(announce) {
   if (!pc) return;
@@ -485,7 +493,11 @@ async function syncFromPc(announce) {
     saveCfg(); applyName();
     if (announce) addMsg('tool', '✓ Mit dem PC gekoppelt – Einstellungen übernommen.');
   } catch (e) {
-    if (announce) addMsg('err', 'Kopplung gespeichert, aber der PC antwortet gerade nicht. Ist das Handy im selben WLAN wie der PC?');
+    if (hasRelay()) {
+      const ok = await relaySync().catch(() => false);
+      if (announce) addMsg(ok ? 'tool' : 'err', ok ? '✓ Gekoppelt – Einstellungen über die Fernverbindung übernommen.'
+        : 'Kopplung gespeichert. Der PC antwortet gerade weder im WLAN noch über die Fernverbindung – läuft Nova dort?');
+    } else if (announce) addMsg('err', 'Kopplung gespeichert, aber der PC antwortet gerade nicht. Ist das Handy im selben WLAN wie der PC?');
   }
 }
 async function askPc(text, voice) {
@@ -519,10 +531,114 @@ async function askPc(text, voice) {
   if (!speaking) setState('idle');
 }
 function confirmPc(e) {
-  $('cTitle').textContent = e.title || 'Bestätigen?'; $('cDetail').textContent = e.detail || '';
-  $('confirm').style.display = 'flex';
-  const answer = ok => { $('confirm').style.display = 'none'; pcFetch('/phone/confirm', { method: 'POST', body: JSON.stringify({ id: e.id, ok }) }).catch(() => {}); };
-  $('cYes').onclick = () => answer(true); $('cNo').onclick = () => answer(false);
+  askConfirm(e.title, e.detail).then(ok => pcFetch('/phone/confirm', { method: 'POST', body: JSON.stringify({ id: e.id, ok }) }).catch(() => {}));
+}
+
+/* ================= Fernverbindung (Handy und PC in verschiedenen Netzen) =================
+ * Über einen öffentlichen Vermittlungsdienst (ntfy). Jede Nachricht ist Ende-zu-Ende verschlüsselt (AES-256-GCM);
+ * der Schlüssel kommt nur aus dem QR-Code. Der PC verbindet sich ebenfalls nur nach außen – nichts freizugeben. */
+const hasRelay = () => !!(pc && pc.r && pc.k && window.crypto && crypto.subtle);
+const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = s => { s = s.replace(/-/g, '+').replace(/_/g, '/'); return Uint8Array.from(atob(s + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0)); };
+let relayKey = null;
+async function rKey() { if (!relayKey) relayKey = await crypto.subtle.importKey('raw', unb64u(pc.k), 'AES-GCM', false, ['encrypt', 'decrypt']); return relayKey; }
+const topicPc = () => `nova-${pc.r}-pc`, topicPh = () => `nova-${pc.r}-ph`;
+async function seal(obj, topic) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(topic) }, await rKey(), new TextEncoder().encode(JSON.stringify(obj)));
+  const all = new Uint8Array(12 + ct.byteLength); all.set(iv); all.set(new Uint8Array(ct), 12);
+  return 'n1.' + b64u(all);
+}
+async function unseal(text, topic) {
+  if (!text || !text.startsWith('n1.')) throw new Error('fremd');
+  const raw = unb64u(text.slice(3));
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(0, 12), additionalData: new TextEncoder().encode(topic) }, await rKey(), raw.slice(12));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+const rid = () => b64u(crypto.getRandomValues(new Uint8Array(9)));
+async function relaySend(obj) {
+  obj = { id: rid(), ...obj, ts: Date.now(), from: 'phone' };
+  let msg = await seal(obj, topicPc());
+  while (msg.length > 3900 && obj.text) { obj.text = obj.text.slice(0, Math.floor(obj.text.length * 0.8)); msg = await seal(obj, topicPc()); }
+  const r = await fetch(`${pc.s}/${topicPc()}`, { method: 'POST', body: msg });
+  if (!r.ok) throw new Error('Vermittlung: HTTP ' + r.status);
+}
+// Antworten des PCs mitlesen (Stream), bis onMsg true zurückgibt oder die Zeit abläuft
+async function relayListen(sinceSec, onMsg, ms, ctl) {
+  const timer = setTimeout(() => ctl.abort(), ms);
+  try {
+    const r = await fetch(`${pc.s}/${topicPh()}/json?since=${sinceSec}`, { signal: ctl.signal, cache: 'no-store' });
+    const reader = r.body.getReader(), dec = new TextDecoder(); let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read(); if (done) break;
+      buf += dec.decode(value, { stream: true }); let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+        if (!line) continue;
+        let ev; try { ev = JSON.parse(line); } catch { continue; }
+        if (ev.event !== 'message') continue;
+        let obj; try { obj = await unseal(ev.message, topicPh()); } catch { continue; }
+        if (obj.from !== 'pc' || Math.abs(Date.now() - obj.ts) > 300000) continue;
+        if (await onMsg(obj)) return true;
+      }
+    }
+  } catch (e) { if (e.name !== 'AbortError') throw e; } finally { clearTimeout(timer); }
+  return false;
+}
+// Auftrag an Nova am PC schicken und auf die Antwort warten
+async function relayTask(text) {
+  const id = rid(), ctl = new AbortController(), since = Math.floor(Date.now() / 1000) - 5;
+  let acked = false, answer = null;
+  const listening = relayListen(since, async o => {
+    if (o.rid !== id) return false;
+    if (o.t === 'ack') { acked = true; setState('thinking', 'PC arbeitet'); }
+    else if (o.t === 'confirm') {
+      const ok = await askConfirm(o.title, o.detail);
+      relaySend({ t: 'confirm_reply', cid: o.cid, ok }).catch(() => {});
+    } else if (o.t === 'answer') { answer = o; return true; }
+    return false;
+  }, 150000, ctl).catch(e => { answer = answer || { error: 'Vermittlung nicht erreichbar: ' + e.message }; });
+  await new Promise(r => setTimeout(r, 400));           // Stream steht, bevor der Auftrag rausgeht
+  setState('thinking', 'verbinde mit PC');
+  try { await relaySend({ t: 'ask', id, text }); } catch (e) { ctl.abort(); return 'Die Fernverbindung ist nicht erreichbar (' + e.message + ').'; }
+  const ackTimer = setTimeout(() => { if (!acked && !answer) ctl.abort(); }, 15000);
+  await listening; clearTimeout(ackTimer);
+  if (!acked && !answer) return 'Der PC antwortet nicht – er ist vermutlich aus, oder Nova läuft dort nicht.';
+  if (!answer) return 'Der PC hat nicht rechtzeitig geantwortet.';
+  for (const t of answer.tools || []) addMsg('tool', '🖥 ' + t);
+  return [answer.text, answer.error ? 'Fehler am PC: ' + answer.error : ''].filter(Boolean).join('\n') || 'Erledigt.';
+}
+async function relaySync() {
+  const id = rid(), ctl = new AbortController(), since = Math.floor(Date.now() / 1000) - 5;
+  let got = null;
+  const l = relayListen(since, async o => { if (o.rid === id && o.t === 'sync') { got = o; return true; } return false; }, 12000, ctl);
+  await new Promise(r => setTimeout(r, 400));
+  await relaySend({ t: 'sync', id });
+  await l;
+  if (!got) return false;
+  if (got.key) cfg.key = got.key;
+  if (got.name) cfg.name = got.name;
+  cfg.memory = got.memory || cfg.memory;
+  for (const k of ['city', 'fast', 'strong']) if (got[k]) cfg[k] = got[k];
+  if (got.limit && !cfg.limit) cfg.limit = got.limit;
+  saveCfg(); applyName(); return true;
+}
+async function relayPing() {
+  const id = rid(), ctl = new AbortController(), since = Math.floor(Date.now() / 1000) - 5;
+  let pong = null;
+  const l = relayListen(since, async o => { if (o.rid === id && o.t === 'pong') { pong = o; return true; } return false; }, 12000, ctl);
+  await new Promise(r => setTimeout(r, 400));
+  await relaySend({ t: 'ping', id });
+  await l; return pong;
+}
+function askConfirm(title, detail) {
+  return new Promise(res => {
+    $('cTitle').textContent = title || 'Bestätigen?'; $('cDetail').textContent = detail || '';
+    $('confirm').style.display = 'flex';
+    if (cfg.convo) sayText(title || '');
+    const answer = ok => { $('confirm').style.display = 'none'; res(ok); };
+    $('cYes').onclick = () => answer(true); $('cNo').onclick = () => answer(false);
+  });
 }
 
 /* ================= Ablauf ================= */
@@ -552,7 +668,7 @@ function applyName() { $('title').textContent = (cfg.name || 'Nova').toUpperCase
 function renderPc() {
   const box = $('pcInfo'), btns = $('pcButtons'); btns.innerHTML = '';
   if (!pc) { box.textContent = 'Noch nicht mit dem PC gekoppelt.'; return; }
-  box.textContent = `Gekoppelt mit ${pc.n || 'Nova'} (${pc.u}) – ${pcState || 'wird geprüft …'}`;
+  box.textContent = `Gekoppelt mit ${pc.n || 'Nova'} (${pc.u}) – im Heimnetz: ${pcState || 'wird geprüft …'}` + (hasRelay() ? ' · Fernverbindung: eingerichtet' : '');
   const mk = (label, fn, sec = true) => { const b = document.createElement('button'); b.className = 'btn' + (sec ? ' sec' : ''); b.textContent = label; b.onclick = fn; btns.append(b); };
   mk('Verbindung testen', async () => { box.textContent = 'Prüfe …'; await checkPc(); if (pcOnline) await syncFromPc(false); renderPc(); }, false);
   if (!SERVED_BY_PC && pcState.startsWith('nicht erreichbar')) {
@@ -561,6 +677,11 @@ function renderPc() {
       location.href = pc.u + '/phone/app/#pair=' + p;
     });
   }
+  if (hasRelay()) mk('Fernverbindung testen', async () => {
+    box.textContent = 'Prüfe Fernverbindung …';
+    try { const p = await relayPing(); box.textContent = p ? `✓ Fernverbindung zu ${p.name || 'Nova'} steht (über ${new URL(pc.s).hostname}, verschlüsselt).` : '✗ Der PC antwortet nicht über die Fernverbindung (aus, oder Nova läuft nicht).'; }
+    catch (e) { box.textContent = '✗ Vermittlung nicht erreichbar: ' + e.message; }
+  });
   mk('Kopplung entfernen', () => { if (confirm('Kopplung mit dem PC entfernen?')) { pc = null; store.set('pc', null); pcOnline = false; showMode(); renderPc(); } });
 }
 $('setBtn').onclick = () => {
@@ -591,6 +712,7 @@ if (!SR || !window.isSecureContext) hint(SERVED_BY_PC ? 'Direkt vom PC geladen: 
 (async () => {
   await checkPc();
   if (pc && (justPaired || pcOnline)) await syncFromPc(justPaired);
+  else if (pc && hasRelay() && !cfg.key) relaySync().catch(() => {});
   if (!pc && !cfg.key) addMsg('tool', 'Willkommen! Koppeln Sie die App einmal zu Hause: am PC in Nova ⚙ → „Handy-App“ → QR-Code scannen.');
 })();
 setInterval(() => { if (!document.hidden && !pcBusy) checkPc(); }, 20000);

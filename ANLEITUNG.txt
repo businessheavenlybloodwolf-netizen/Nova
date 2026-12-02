@@ -107,6 +107,14 @@ Den PC steuern geht nur zu Hause. "Neu koppeln" am PC trennt alle bisherigen Han
 Klappt die Verbindung zu Hause nicht: in der App ⚙ -> "Ausweichweg: App direkt vom PC öffnen"
 (dann zum Sprechen das Mikrofon der Tastatur benutzen).
 
+Handy und PC in verschiedenen Netzen (unterwegs, Mobilfunk, anderes WLAN):
+Ist am PC "PC-Steuerung auch aus anderen Netzen" angehakt (Standard), kann Nova auf dem Handy auch
+unterwegs Aufträge an den PC geben ("Mach am PC die Musik leiser", "Fahr den PC herunter" – Rückfragen
+erscheinen auf dem Handy). Die Verbindung läuft über den kostenlosen Vermittlungsdienst ntfy.sh, ohne
+Installation, ohne Konto und ohne Router-Einstellungen. Jede Nachricht ist Ende-zu-Ende verschlüsselt
+(AES-256); der Schlüssel steckt nur im QR-Code. Der PC muss an sein und Nova laufen.
+Testen: in der App ⚙ -> "Fernverbindung testen". Nach dem Ein-/Ausschalten den QR-Code neu scannen.
+
 NOVA AUF DEM HANDY ÜBER TAILSCALE (optional, PC-Steuerung auch unterwegs)
 ------------------------------------------------------------------------
 Das Handy wird zur Fernbedienung für Nova auf Ihrem PC (der PC muss an sein).
