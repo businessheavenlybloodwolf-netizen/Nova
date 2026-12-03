@@ -8,6 +8,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.WindowManager;
 import androidx.activity.EdgeToEdge;
+import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -19,6 +20,10 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         handleCall(getIntent());
+        // Anruf-Dienst sicherstellen (Android erlaubt den Start nur, solange die App im Vordergrund ist)
+        if (NovaCallService.prefs(this).getBoolean("enabled", false)) {
+            try { ContextCompat.startForegroundService(this, new Intent(this, NovaCallService.class)); } catch (Exception ignored) {}
+        }
     }
 
     @Override
