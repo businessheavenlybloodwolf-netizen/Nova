@@ -66,6 +66,14 @@ label.check { display: flex; gap: 10px; align-items: center; margin: 10px 0; fon
 #confirm { display: none; align-items: center; justify-content: center; text-align: center; background: #02030a8c; }
 #confirm .box { background: var(--panel); border: 1px solid #ffffff26; border-radius: 18px; padding: 22px; max-width: 360px; }
 #confirm .detail { font-size: 13px; opacity: .7; margin: 8px 0 4px; white-space: pre-wrap; }
+#callScreen { position: fixed; inset: 0; z-index: 30; display: none; flex-direction: column; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 50% 35%, #12305a 0%, #02030a 70%); color: #fff; gap: 10px; }
+#callScreen .cs-name { font-size: 40px; letter-spacing: .3em; font-weight: 600; color: var(--accent); margin-top: -8vh; }
+#callScreen .cs-sub { font-size: 17px; opacity: .8; }
+#callScreen .cs-btns { position: absolute; bottom: calc(env(safe-area-inset-bottom) + 12vh); display: flex; gap: 70px; }
+.cs-btn { width: 78px; height: 78px; border-radius: 50%; border: none; color: #fff; font-size: 32px; position: relative; }
+.cs-btn span { position: absolute; top: 88px; left: 50%; transform: translateX(-50%); font-size: 14px; opacity: .85; white-space: nowrap; }
+.cs-btn.yes { background: #22c55e; } .cs-btn.no { background: #ef4444; }
 </style>
 </head>
 <body>
@@ -117,6 +125,11 @@ label.check { display: flex; gap: 10px; align-items: center; margin: 10px 0; fon
   <div style="display:flex;gap:8px"><select id="sVoice" style="flex:1"></select><button class="btn sec" id="sVoiceTest" style="margin:0">▶ Test</button></div>
   <label class="check"><input type="checkbox" id="sConvo"> Nach der Antwort weiter zuhören (Gespräch)</label>
   <div id="usage" class="note"></div>
+
+  <h3>Anrufe von Nova</h3>
+  <label class="check"><input type="checkbox" id="sCalls" checked> Nova darf mich anrufen (klingelt wie ein Telefonanruf)</label>
+  <div id="callStatus" class="note"></div>
+  <div id="callButtons"></div>
 
   <h3>Gedächtnis</h3>
   <div id="notes" class="note"></div>

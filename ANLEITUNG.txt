@@ -140,6 +140,19 @@ Das Handy wird zur Fernbedienung für Nova auf Ihrem PC (der PC muss an sein).
 Nova ist dann nur für Ihre eigenen Tailscale-Geräte erreichbar (nicht öffentlich im Internet) und
 zusätzlich mit PIN geschützt. "Neue PIN" meldet alle Handys ab.
 
+ANRUFE – NOVA RUFT SIE AN
+-------------------------
+Nova kann Sie anrufen, wenn Sie nicht zu Hause sind – für Erinnerungen ("Ruf mich um 15 Uhr an und erinnere mich
+an den Zahnarzt"), auf Auftrag ("Ruf mich an, wenn …") oder wenn etwas wirklich Wichtiges passiert.
+ 1. Zuerst klingelt die Nova-App auf dem Handy wie ein echter Anruf – auch bei geschlossener App und gesperrtem
+    Bildschirm. Annehmen -> Nova sagt, worum es geht, und Sie können freihändig mit ihr weiterreden.
+    "Tschüss" / "Danke, das war's" oder "Auflegen" beendet das Gespräch. (Kostenlos, braucht die Fernverbindung.)
+ 2. Nimmt niemand ab, ruft Nova Ihre normale Handynummer an und liest die Nachricht vor (optional, über Twilio,
+    kostet ein paar Cent pro Minute). Abgelehnt = kein Telefonanruf.
+Einrichten am PC: ⚙ -> "Anrufe" (Twilio-Angaben optional) -> "Testanruf über die App" / "aufs Telefon".
+In der App: ⚙ -> "Anrufe von Nova" – dort die Hinweise befolgen (Benachrichtigungen, Vollbild-Anrufe,
+Akku-Optimierung aus), damit Anrufe sicher ankommen.
+
 PERSÖNLICHKEIT
 --------------
 Novas Art zu reden steht in %APPDATA%\Nova\personality.txt (⚙ -> "Persönlichkeit bearbeiten").

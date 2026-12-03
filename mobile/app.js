@@ -250,7 +250,7 @@ async function listenNative(auto) {
     if (!/no match|not understand|no speech|timeout|didn.t|^\d+$|client/i.test(m)) hint('Spracherkennung: ' + m);
   }
   listening = false;
-  if (text) { hint(''); submit(text, true); } else { setState('idle'); hint(''); }
+  if (text) { hint(''); submit(text, true); } else { setState('idle'); hint(''); noSpeech(); }
 }
 function stopListening() {
   if (!listening) return;
@@ -282,7 +282,7 @@ function listen(auto = false) {
     const text = (final || (got ? $('text').value : '')).trim();
     $('text').value = '';
     if (text) { hint(''); submit(text, true); }
-    else { setState('idle'); if (auto) hint(''); }
+    else { setState('idle'); if (auto) hint(''); noSpeech(); }
   };
   try { rec.start(); } catch (e) { listening = false; hint('Mikrofon startet nicht: ' + e.message); }
 }
@@ -291,6 +291,11 @@ async function afterAnswer(voice, userText) {
   await whenSpoken();
   if (state !== 'listening') setState('idle');
   // Gespräch: nach einer gesprochenen Antwort einmal automatisch weiter zuhören
+  if (inCall) {                                       // im Anruf: immer weiter zuhören, bis aufgelegt wird
+    if (ENDINGS.test(userText.trim())) { endCall('Auf Wiederhören, Sir.'); return; }
+    setTimeout(() => { if (inCall && !listening && !speaking) listen(true); }, 350);
+    return;
+  }
   if (voice && cfg.convo && !ENDINGS.test(userText.trim()) && !document.hidden) setTimeout(() => { if (state === 'idle' && !listening) listen(true); }, 350);
 }
 
@@ -929,6 +934,10 @@ async function submit(text, voice = false) {
   stopSpeech();
   addMsg('user', text);
   if (voice) hint('');
+  // im Anruf: Verabschiedung beendet das Gespräch
+  if (inCall && /\b(tschüss|tschau|ciao|auf wiederhören|bis später|bis dann|das war'?s|das war es|das wär'?s|leg auf|auflegen|nichts mehr|ende)\b|^(danke|nein danke|nein)[.! ]*$/i.test(text)) {
+    endCall('Sehr wohl, Sir. Auf Wiederhören.'); return;
+  }
   if (usePc()) await askPc(text, voice);
   else await askBrain(text, voice);
   afterAnswer(voice, text);
@@ -970,7 +979,7 @@ function renderPc() {
 $('setBtn').onclick = () => {
   $('sKey').value = cfg.key; $('sGemKey').value = cfg.gemKey; $('sBrain').value = cfg.brain || 'auto'; $('sName').value = cfg.name; $('sCity').value = cfg.city; $('sLimit').value = cfg.limit;
   $('sConvo').checked = !!cfg.convo; $('sUsePc').checked = !!cfg.usePc; $('sPers').value = cfg.personality;
-  $('sVoice').value = cfg.voice || ''; $('sPcVoice').checked = cfg.pcVoice !== false;
+  $('sVoice').value = cfg.voice || ''; $('sPcVoice').checked = cfg.pcVoice !== false; $('sCalls').checked = cfg.calls !== false; renderCalls();
   const u = usage();
   $('usage').textContent = 'Diesen Monat unterwegs: Claude $' + u.usd.toFixed(3) + (u.gemini ? ' · Gemini ' + u.gemini + ' Anfragen' : '')
     + ' (' + u.calls + ' Anfragen gesamt). Kosten im Heimnetz zählt Nova am PC.';
@@ -983,7 +992,8 @@ $('sSave').onclick = () => {
   cfg.key = $('sKey').value.trim(); cfg.gemKey = $('sGemKey').value.trim(); cfg.brain = $('sBrain').value; gemModels = null; cfg.name = $('sName').value.trim() || 'Nova'; cfg.city = $('sCity').value.trim();
   cfg.limit = $('sLimit').value.trim(); cfg.convo = $('sConvo').checked; cfg.usePc = $('sUsePc').checked;
   cfg.personality = $('sPers').value.trim(); cfg.voice = $('sVoice').value; cfg.pcVoice = $('sPcVoice').checked;
-  saveCfg(); applyName(); showMode(); $('settings').style.display = 'none'; addMsg('tool', 'Einstellungen gespeichert');
+  cfg.calls = $('sCalls').checked;
+  saveCfg(); applyName(); showMode(); setupCalls(false); $('settings').style.display = 'none'; addMsg('tool', 'Einstellungen gespeichert');
 };
 $('sReset').onclick = () => {
   conv = []; $('log').innerHTML = '';
@@ -997,6 +1007,96 @@ $('sVoiceTest').onclick = () => {
   setTimeout(() => { cfg.voice = keep; }, 300);
 };
 
+/* ================= Anrufe von Nova (nur Android-App) =================
+ * Ein Hintergrunddienst wartet auf Anrufe von Nova am PC (verschlüsselte Fernverbindung) und lässt das Handy
+ * klingeln. Nimmt man ab, startet hier ein freihändiges Gespräch; nimmt niemand ab, ruft der PC per Telefon an. */
+const NovaCall = plugin('NovaCall');
+let inCall = null, callSilence = 0, callTimer = null;
+async function setupCalls(askPermissions) {
+  if (!NATIVE || !NovaCall) return;
+  try {
+    const on = hasRelay() && cfg.calls !== false;
+    const st = await NovaCall.configure({ server: hasRelay() ? pc.s : '', rid: hasRelay() ? pc.r : '', key: hasRelay() ? pc.k : '', enabled: on, ring: 45 });
+    if (on && askPermissions && !st.notifications) await NovaCall.requestNotifications();
+  } catch (e) { console.warn('Anrufe', e); }
+}
+async function renderCalls() {
+  const box = $('callStatus'), btns = $('callButtons'); if (!box) return;
+  btns.innerHTML = '';
+  if (!NATIVE || !NovaCall) { box.textContent = 'Anrufe gibt es nur in der installierten Nova-App (APK).'; return; }
+  if (!hasRelay()) { box.textContent = 'Dafür die App mit dem PC koppeln (am PC Haken „PC-Steuerung auch aus anderen Netzen“).'; return; }
+  let st = {};
+  try { st = await NovaCall.status(); } catch {}
+  const mk = (label, fn) => { const b = document.createElement('button'); b.className = 'btn sec'; b.textContent = label; b.onclick = async () => { await fn(); setTimeout(renderCalls, 800); }; btns.append(b); };
+  const todo = [];
+  if (!st.notifications) { todo.push('Benachrichtigungen sind aus'); mk('Benachrichtigungen erlauben', () => NovaCall.requestNotifications()); }
+  if (!st.fullScreen) { todo.push('Vollbild-Anruf auf dem Sperrbildschirm ist aus'); mk('Vollbild-Anrufe erlauben', () => NovaCall.openFullScreenSettings()); }
+  if (!st.battery) { todo.push('Android kann Nova im Hintergrund schlafen legen'); mk('Akku-Optimierung für Nova ausschalten', () => NovaCall.openBatterySettings()); }
+  box.textContent = !st.enabled ? 'Anrufe sind aus.' : todo.length ? '⚠ ' + todo.join(' · ') + ' – bitte unten einschalten, damit Anrufe sicher ankommen.' : '✓ Nova kann Sie anrufen – auch bei geschlossener App und gesperrtem Bildschirm.';
+}
+function callScreen(mode, call) {
+  let d = $('callScreen');
+  if (!d) {
+    d = document.createElement('div'); d.id = 'callScreen';
+    d.innerHTML = '<div class="cs-name"></div><div class="cs-sub"></div><div class="cs-btns"></div>';
+    document.body.append(d);
+  }
+  d.style.display = mode ? 'flex' : 'none';
+  if (!mode) return;
+  d.querySelector('.cs-name').textContent = (call && call.name) || cfg.name || 'Nova';
+  const sub = d.querySelector('.cs-sub'), btns = d.querySelector('.cs-btns'); btns.innerHTML = '';
+  const mk = (cls, label, fn) => { const b = document.createElement('button'); b.className = 'cs-btn ' + cls; b.innerHTML = label; b.onclick = fn; btns.append(b); };
+  if (mode === 'ringing') {
+    sub.textContent = 'ruft an …' + (call && call.reason ? ' · ' + call.reason : '');
+    mk('no', '✕<span>Ablehnen</span>', async () => { callScreen(null); try { await NovaCall.decline(); } catch {} });
+    mk('yes', '✆<span>Annehmen</span>', async () => { let c = call; try { const r = await NovaCall.answer(); if (r && r.call) c = r.call; } catch {} startCall(c); });
+  } else {
+    const t0 = Date.now();
+    const upd = () => { const s = Math.floor((Date.now() - t0) / 1000); sub.textContent = 'Im Gespräch · ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+    upd(); clearInterval(callTimer); callTimer = setInterval(upd, 1000);
+    mk('no', '✕<span>Auflegen</span>', () => endCall(''));
+  }
+}
+function startCall(call) {
+  if (!call || inCall) return;
+  inCall = call; callSilence = 0;
+  callScreen('active', call);
+  relaySend({ t: 'call_answer', rid: call.id, answered: true }).catch(() => {});
+  stopSpeech();
+  const text = call.text || 'Sie wollten, dass ich anrufe.';
+  addMsg('bot', '📞 ' + text);
+  conv.push({ role: 'user', content: '[Nova ruft den Nutzer an]' }, { role: 'assistant', content: text }); conv = conv.slice(-16);
+  // Nachricht vorlesen (mit der PC-Stimme, wenn möglich), danach freihändig weiter zuhören
+  const sp = new Splitter(), vo = new VoiceOut();
+  for (const p of sp.feed(text + ' ').concat(sp.flush())) vo.say(p);
+  vo.say('Was kann ich sonst für Sie tun, Sir?');
+  vo.end();
+  setTimeout(() => whenSpoken().then(() => { if (inCall && !listening) listen(true); }), 300);
+}
+function noSpeech() {
+  if (!inCall) return;
+  if (++callSilence >= 2) { endCall('Dann lege ich auf, Sir. Bis später.'); return; }
+  setTimeout(() => { if (inCall && !listening && !speaking) listen(true); }, 400);
+}
+function endCall(goodbye) {
+  if (!inCall) return;
+  inCall = null; clearInterval(callTimer);
+  stopListening(); stopSpeech();
+  if (goodbye) { sayText(goodbye); whenSpoken().then(() => callScreen(null)); } else callScreen(null);
+  setState('idle');
+}
+// Klingelt es gerade / wurde über die Benachrichtigung angenommen?
+async function pollCall() {
+  if (!NATIVE || !NovaCall || inCall || document.hidden) return;
+  try {
+    const r = await NovaCall.takeCall();
+    if (r && r.state === 'answered') startCall(r.call);
+    else if (r && r.state === 'ringing') { if (!$('callScreen') || $('callScreen').style.display === 'none') callScreen('ringing', r.call); }
+    else if ($('callScreen') && $('callScreen').style.display !== 'none' && !inCall) callScreen(null);   // aufgehört zu klingeln
+  } catch {}
+}
+if (NATIVE) { setInterval(pollCall, 1500); document.addEventListener('visibilitychange', pollCall); }
+
 /* ================= Start ================= */
 applyName(); showMode();
 if (!NATIVE && (!SR || !window.isSecureContext)) hint(SERVED_BY_PC ? 'Direkt vom PC geladen: zum Sprechen das Mikrofon der Tastatur nutzen.' : '');
@@ -1004,6 +1104,7 @@ if (!NATIVE && (!SR || !window.isSecureContext)) hint(SERVED_BY_PC ? 'Direkt vom
   await checkPc();
   if (pc && (justPaired || pcOnline)) await syncFromPc(justPaired);
   else if (pc && hasRelay() && !cfg.key && !cfg.gemKey) relaySync().catch(() => {});
+  setupCalls(false); pollCall();
   if (!pc && !cfg.key && !cfg.gemKey) {
     const m = addMsg('tool', NATIVE ? 'Willkommen! Zum Koppeln am PC in Nova ⚙ → „Handy-App“ öffnen und hier tippen, um den QR-Code zu scannen.'
       : 'Willkommen! Koppeln Sie die App einmal zu Hause: am PC in Nova ⚙ → „Handy-App“ → QR-Code scannen.');
@@ -1017,7 +1118,7 @@ if (!NATIVE && 'serviceWorker' in navigator && window.isSecureContext && !SERVED
 /* ================= QR-Code scannen / Link einfügen ================= */
 async function afterPairing() {
   addMsg('tool', '🔗 Kopplungsdaten übernommen – verbinde …');
-  await checkPc(); await syncFromPc(true); showMode();
+  await checkPc(); await syncFromPc(true); showMode(); setupCalls(true);
   if ($('settings').style.display === 'block') renderPc();
 }
 async function scanPairing() {

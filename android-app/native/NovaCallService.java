@@ -1,0 +1,182 @@
+package de.nova.assistent;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ServiceInfo;
+import android.media.AudioAttributes;
+import android.media.RingtoneManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.IBinder;
+import androidx.core.app.NotificationCompat;
+import androidx.core.app.ServiceCompat;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import org.json.JSONObject;
+
+/**
+ * Wartet im Hintergrund (auch bei geschlossener App) auf Anrufe von Nova am PC und lässt das Handy klingeln.
+ * Die Nachrichten kommen über die verschlüsselte Fernverbindung (ntfy).
+ */
+public class NovaCallService extends Service {
+    static final String PREFS = "nova_call";
+    static final String CH_RUN = "nova_bereit";
+    static final String CH_CALL = "nova_anruf_v1";
+    static final int ID_RUN = 1;
+    static final int ID_CALL = 2;
+    static final String ACTION_RING = "de.nova.assistent.RING";
+    static final String ACTION_ANSWER = "de.nova.assistent.ANSWER";
+    static final String ACTION_DECLINE = "de.nova.assistent.DECLINE";
+
+    private volatile boolean running = false;
+    private Thread worker;
+
+    static SharedPreferences prefs(Context c) {
+        return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    static void createChannels(Context c) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        NotificationChannel run = new NotificationChannel(CH_RUN, "Nova ist erreichbar", NotificationManager.IMPORTANCE_MIN);
+        run.setDescription("Zeigt an, dass Nova Sie anrufen kann");
+        run.setShowBadge(false);
+        nm.createNotificationChannel(run);
+        NotificationChannel call = new NotificationChannel(CH_CALL, "Anrufe von Nova", NotificationManager.IMPORTANCE_HIGH);
+        call.setDescription("Klingelt, wenn Nova Sie anruft");
+        Uri tone = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+        call.setSound(tone, new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
+        call.enableVibration(true);
+        call.setVibrationPattern(new long[]{0, 800, 600, 800, 600, 800});
+        call.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        call.setBypassDnd(false);
+        nm.createNotificationChannel(call);
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        createChannels(this);
+        Intent open = new Intent(this, MainActivity.class);
+        PendingIntent pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE);
+        Notification n = new NotificationCompat.Builder(this, CH_RUN)
+                .setSmallIcon(android.R.drawable.stat_sys_phone_call)
+                .setContentTitle("Nova kann Sie anrufen")
+                .setContentText("Wartet auf Anrufe von Nova am PC")
+                .setPriority(NotificationCompat.PRIORITY_MIN)
+                .setOngoing(true)
+                .setContentIntent(pi)
+                .build();
+        int type = Build.VERSION.SDK_INT >= 34 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE : 0;
+        ServiceCompat.startForeground(this, ID_RUN, n, type);
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (worker == null || !worker.isAlive()) {
+            running = true;
+            worker = new Thread(this::loop, "nova-call-listener");
+            worker.start();
+        }
+        return START_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        running = false;
+        if (worker != null) worker.interrupt();
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    private void loop() {
+        long backoff = 3000;
+        while (running) {
+            SharedPreferences p = prefs(this);
+            String server = p.getString("server", ""), rid = p.getString("rid", ""), key = p.getString("key", "");
+            if (!p.getBoolean("enabled", false) || server.isEmpty() || rid.isEmpty() || key.isEmpty()) {
+                stopSelf();
+                return;
+            }
+            String topic = "nova-" + rid + "-ph";
+            String since = p.getString("since", "");
+            if (since.isEmpty()) since = String.valueOf(System.currentTimeMillis() / 1000 - 30);
+            HttpURLConnection con = null;
+            try {
+                con = (HttpURLConnection) new URL(server + "/" + topic + "/json?since=" + since).openConnection();
+                con.setConnectTimeout(20000);
+                con.setReadTimeout(120000);           // ntfy schickt regelmäßig "keepalive"
+                BufferedReader in = new BufferedReader(new InputStreamReader(con.getInputStream(), StandardCharsets.UTF_8));
+                backoff = 3000;
+                String line;
+                while (running && (line = in.readLine()) != null) {
+                    if (line.trim().isEmpty()) continue;
+                    JSONObject ev;
+                    try { ev = new JSONObject(line); } catch (Exception e) { continue; }
+                    if (!"message".equals(ev.optString("event"))) continue;
+                    p.edit().putString("since", ev.optString("id", since)).apply();
+                    JSONObject obj;
+                    try { obj = NovaCrypto.open(ev.optString("message"), key, topic); } catch (Exception e) { continue; }
+                    if (!"pc".equals(obj.optString("from")) || !"call".equals(obj.optString("t"))) continue;
+                    if (Math.abs(System.currentTimeMillis() - obj.optLong("ts", 0)) > 120000) continue;   // alter Anruf
+                    ring(obj);
+                }
+            } catch (Exception e) {
+                try { Thread.sleep(backoff); } catch (InterruptedException ie) { return; }
+                backoff = Math.min(backoff * 2, 60000);
+            } finally {
+                if (con != null) con.disconnect();
+            }
+        }
+    }
+
+    private void ring(JSONObject call) {
+        SharedPreferences p = prefs(this);
+        long ringMs = Math.max(15, Math.min(90, p.getInt("ring", 45))) * 1000L;
+        p.edit().putString("ringing", call.toString()).putLong("ringingUntil", System.currentTimeMillis() + ringMs).apply();
+        String name = call.optString("name", "Nova");
+        String reason = call.optString("reason", "");
+        Intent ringI = new Intent(this, MainActivity.class).setAction(ACTION_RING).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        Intent answerI = new Intent(this, MainActivity.class).setAction(ACTION_ANSWER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        Intent declineI = new Intent(this, NovaCallReceiver.class).setAction(ACTION_DECLINE);
+        int f = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
+        PendingIntent ringP = PendingIntent.getActivity(this, 1, ringI, f);
+        PendingIntent answerP = PendingIntent.getActivity(this, 2, answerI, f);
+        PendingIntent declineP = PendingIntent.getBroadcast(this, 3, declineI, f);
+        NotificationCompat.Builder b = new NotificationCompat.Builder(this, CH_CALL)
+                .setSmallIcon(android.R.drawable.stat_sys_phone_call)
+                .setContentTitle(name + " ruft an")
+                .setContentText(reason.isEmpty() ? "Tippen zum Annehmen" : reason)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setFullScreenIntent(ringP, true)
+                .setContentIntent(ringP)
+                .setOngoing(true)
+                .setAutoCancel(true)
+                .setTimeoutAfter(ringMs)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Ablehnen", declineP)
+                .addAction(android.R.drawable.sym_action_call, "Annehmen", answerP);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            b.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)).setVibrate(new long[]{0, 800, 600, 800});
+        }
+        Notification n = b.build();
+        n.flags |= Notification.FLAG_INSISTENT;        // Klingelton wiederholen, bis angenommen/abgelehnt
+        getSystemService(NotificationManager.class).notify(ID_CALL, n);
+    }
+}

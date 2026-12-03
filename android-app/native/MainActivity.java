@@ -1,0 +1,48 @@
+package de.nova.assistent;
+
+import android.app.KeyguardManager;
+import android.app.NotificationManager;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.WindowManager;
+import androidx.activity.EdgeToEdge;
+import com.getcapacitor.BridgeActivity;
+
+public class MainActivity extends BridgeActivity {
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(NovaUpdaterPlugin.class);
+        registerPlugin(NovaCallPlugin.class);
+        super.onCreate(savedInstanceState);
+        EdgeToEdge.enable(this);
+        handleCall(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        handleCall(intent);
+    }
+
+    /** Anruf von Nova: über dem Sperrbildschirm anzeigen; "Annehmen" merken, damit die App das Gespräch startet. */
+    private void handleCall(Intent intent) {
+        if (intent == null || intent.getAction() == null) return;
+        String a = intent.getAction();
+        if (!NovaCallService.ACTION_RING.equals(a) && !NovaCallService.ACTION_ANSWER.equals(a)) return;
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(true);
+            setTurnScreenOn(true);
+        } else {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
+        }
+        if (NovaCallService.ACTION_ANSWER.equals(a)) {
+            getSystemService(NotificationManager.class).cancel(NovaCallService.ID_CALL);
+            SharedPreferences p = NovaCallService.prefs(this);
+            String ringing = p.getString("ringing", "");
+            if (!ringing.isEmpty()) p.edit().putString("answered", ringing).remove("ringing").apply();
+        }
+    }
+}

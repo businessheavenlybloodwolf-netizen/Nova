@@ -266,6 +266,30 @@
       Code mit der Handy-Kamera scannen → <span id="apkName">Nova.apk</span> herunterladen → öffnen → installieren.<br>
       <span style="opacity:.7">Android fragt einmalig, ob Chrome Apps installieren darf: „Zulassen“. Updates meldet die App selbst.</span></div>
   </div>
+  <span class="field">Anrufe – Nova ruft Sie an (Erinnerungen, Aufträge, Wichtiges)</span>
+  <div id="callBox" class="usage" style="margin-top:0;font-size:13px;line-height:1.55">
+    <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="callOn"> Nova darf mich anrufen</label>
+    <div style="opacity:.8;margin:4px 0 6px">1. Zuerst klingelt die <b>Nova-App</b> auf dem Handy (kostenlos, braucht die Fernverbindung oben).<br>
+      2. Nimmt niemand ab, kommt ein <b>normaler Telefonanruf</b> über Twilio (optional, kostet ein paar Cent pro Minute).</div>
+    <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:4px">
+      <input id="twSid" placeholder="Twilio Account SID (AC…)" style="flex:1;min-width:200px">
+      <input id="twToken" type="password" placeholder="Twilio Auth Token" style="flex:1;min-width:160px">
+    </div>
+    <div class="row" style="gap:8px;flex-wrap:wrap">
+      <input id="twFrom" placeholder="Twilio-Nummer (+49…)" style="flex:1;min-width:160px">
+      <input id="callNumber" placeholder="Meine Handynummer (+49…)" style="flex:1;min-width:160px">
+      <select id="twVoice" style="width:auto"><option value="Polly.Daniel-Neural">Stimme: Daniel (männlich)</option>
+        <option value="Polly.Vicki-Neural">Stimme: Vicki (weiblich)</option></select>
+      <select id="callRing" style="width:auto"><option value="30">App klingelt 30 s</option><option value="45">App klingelt 45 s</option><option value="60">App klingelt 60 s</option></select>
+    </div>
+    <div class="row" style="gap:8px;flex-wrap:wrap">
+      <button class="small" id="callSave">Speichern</button>
+      <button class="small" id="callTestApp">📱 Testanruf über die App</button>
+      <button class="small" id="callTestPhone">☎ Testanruf aufs Telefon</button>
+      <a href="https://www.twilio.com/try-twilio" target="_blank" style="align-self:center">Twilio-Konto anlegen ↗</a>
+    </div>
+    <div id="callInfo" style="margin-top:6px"></div>
+  </div>
   <span class="field">Handy über Tailscale (optional, PC-Steuerung auch unterwegs)</span>
   <div id="remoteBox" class="usage" style="margin-top:0">
     <div class="row" style="margin-top:0;gap:10px;flex-wrap:wrap">
@@ -894,6 +918,31 @@ $('phoneCopy').onclick = async () => {
 };
 $('phoneOff').onclick = async () => { await fetch('/handy/disable', { method: 'POST' }); loadPhone(); };
 
+/* ---- Anrufe (Einstellungen) ---- */
+function showCalls(c) {
+  $('callOn').checked = !!c.enabled; $('twSid').value = c.sid || ''; $('twFrom').value = c.from || ''; $('callNumber').value = c.number || '';
+  $('twToken').value = ''; $('twToken').placeholder = c.hasToken ? 'Auth Token (gespeichert)' : 'Twilio Auth Token';
+  $('twVoice').value = c.voice || 'Polly.Daniel-Neural'; $('callRing').value = ['30', '45', '60'].includes(String(c.ring)) ? String(c.ring) : '45';
+  const parts = [c.relay ? '✓ Handy-App erreichbar über die Fernverbindung' : '✗ Keine Fernverbindung – oben bei „Handy-App“ koppeln (mit Haken „aus anderen Netzen“)',
+                 c.twilio ? '✓ Telefonanruf eingerichtet' : '○ Telefonanruf nicht eingerichtet (optional)'];
+  if (c.last) parts.push('Letzter Anruf: ' + c.last.result);
+  $('callInfo').textContent = parts.join(' · ');
+}
+function loadCalls() { if (IS_REMOTE) { $('callBox').style.display = 'none'; return; } fetch('/calls/status').then(r => r.json()).then(showCalls).catch(() => {}); }
+const callPost = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+$('callSave').onclick = async () => {
+  showCalls(await callPost('/calls/settings', { enabled: $('callOn').checked, sid: $('twSid').value.trim(), token: $('twToken').value.trim(),
+    from: $('twFrom').value.trim(), number: $('callNumber').value.trim(), voice: $('twVoice').value, ring: +$('callRing').value }));
+  $('callInfo').textContent = '✓ Gespeichert. ' + $('callInfo').textContent;
+};
+$('callOn').onchange = () => $('callSave').onclick();
+for (const [id, mode, label] of [['callTestApp', 'app', 'Die Nova-App klingelt jetzt …'], ['callTestPhone', 'phone', 'Telefonanruf wird gestartet …']]) {
+  $(id).onclick = async () => {
+    $('callInfo').textContent = label;
+    try { const r = await callPost('/calls/test', { mode }); $('callInfo').textContent = r.result; } catch (e) { $('callInfo').textContent = String(e); }
+  };
+}
+
 /* ---- Handy-Zugriff (Einstellungen) ---- */
 function showRemote(r) {
   const on = r.enabled;
@@ -1137,7 +1186,7 @@ function loadMemory() {
 }
 $('editPersona').onclick = () => fetch('/personality/open', { method: 'POST' }).then(r => r.json())
   .then(r => { if (!r.ok) alert('Konnte die Datei nicht öffnen: ' + r.error); });
-$('setBtn').onclick = () => { openSettings(); refreshUpdateInfo(false); fillDevices(); loadRemote(); loadPhone(); };
+$('setBtn').onclick = () => { openSettings(); refreshUpdateInfo(false); fillDevices(); loadRemote(); loadPhone(); loadCalls(); };
 
 /* ================= Geräteauswahl ================= */
 async function fillDevices() {

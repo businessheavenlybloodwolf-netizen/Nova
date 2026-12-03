@@ -28,18 +28,29 @@ s = re.sub(r'versionName "[^"]*"', f'versionName "{version}"', s)
 g.write_text(s)
 # Eigener Baustein: App-Update herunterladen und installieren
 java = here / "android/app/src/main/java/de/nova/assistent"
-(java / "NovaUpdaterPlugin.java").write_text((here / "native/NovaUpdaterPlugin.java").read_text())
-ma = java / "MainActivity.java"
-m = ma.read_text()
-if "NovaUpdaterPlugin" not in m:
-    m = m.replace("super.onCreate(savedInstanceState);", "registerPlugin(NovaUpdaterPlugin.class);\n        super.onCreate(savedInstanceState);", 1)
-    assert "registerPlugin(NovaUpdaterPlugin.class)" in m, "MainActivity unerwartet"
-    ma.write_text(m)
+# Eigene Bausteine: App-Update, Anrufe von Nova (Hintergrunddienst), angepasste Hauptansicht
+for f in (here / "native").glob("*.java"):
+    (java / f.name).write_text(f.read_text())
 man = here / "android/app/src/main/AndroidManifest.xml"
 x = man.read_text()
-if "REQUEST_INSTALL_PACKAGES" not in x:
+if "NovaCallService" not in x:
+    perms = "\n".join(f'    <uses-permission android:name="android.permission.{p}" />' for p in (
+        "REQUEST_INSTALL_PACKAGES", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_SPECIAL_USE", "POST_NOTIFICATIONS",
+        "USE_FULL_SCREEN_INTENT", "RECEIVE_BOOT_COMPLETED", "WAKE_LOCK", "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", "VIBRATE"))
     x = x.replace('<uses-permission android:name="android.permission.INTERNET" />',
-                  '<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />', 1)
-    assert "REQUEST_INSTALL_PACKAGES" in x, "Manifest unerwartet"
+                  '<uses-permission android:name="android.permission.INTERNET" />\n' + perms, 1)
+    comps = """
+        <service android:name=".NovaCallService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Eingehende Anrufe des persönlichen Assistenten Nova" />
+        </service>
+        <receiver android:name=".NovaCallReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+    </application>"""
+    x = x.replace("    </application>", comps, 1)
+    assert "NovaCallService" in x and "POST_NOTIFICATIONS" in x, "Manifest unerwartet"
     man.write_text(x)
 print("Android angepasst:", version, code)

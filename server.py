@@ -124,6 +124,10 @@ DEFAULTS = {
     "PHONE_TOKEN": "",                         # Kopplungsschlüssel der Handy-App
     "PHONE_LAN_PORT": "8770",
     "PHONE_SHARE_KEY": "1",                    # Claude-Key beim Koppeln an die Handy-App geben
+    "CALLS": "1",                              # Nova darf anrufen (zuerst über die Handy-App, dann per Telefon)
+    "CALL_RING_SECONDS": "45",                 # so lange klingelt die App, bevor der Telefonanruf kommt
+    "TWILIO_SID": "", "TWILIO_TOKEN": "", "TWILIO_FROM": "", "CALL_NUMBER": "",
+    "TWILIO_VOICE": "Polly.Daniel-Neural",     # männliche deutsche Stimme beim Telefonanruf
     "RELAY": "0",                              # Fernverbindung zum Handy, wenn es in einem anderen Netz ist
     "RELAY_URL": "https://ntfy.sh",            # Vermittlungsdienst (nur verschlüsselte Nachrichten)
     "RELAY_ID": "",
@@ -455,8 +459,13 @@ TOOLS = [
      "(wird NICHT vorgelesen). Nutze das, wenn es mehr Infos gibt, als in 2-4 gesprochene Sätze passen.",
      "input_schema": _schema({"title": _S, "text": _S, "links": {"type": "array", "items": _S}}, ["text"])},
     {"name": "set_reminder", "description": "Stellt einen Timer/eine Erinnerung: in minutes Minuten ODER um at "
-     "('HH:MM'). text = woran erinnert werden soll.",
-     "input_schema": _schema({"text": _S, "minutes": {"type": "number"}, "at": _S}, ["text"])},
+     "('HH:MM'). text = woran erinnert werden soll. call=true: den Nutzer dann auf dem Handy anrufen "
+     "(z. B. 'ruf mich um 15 Uhr an', oder wenn er unterwegs ist).",
+     "input_schema": _schema({"text": _S, "minutes": {"type": "number"}, "at": _S, "call": {"type": "boolean"}}, ["text"])},
+    {"name": "call_user", "description": "Ruft den Nutzer JETZT auf dem Handy an und sagt ihm text (zuerst klingelt die "
+     "Nova-App, nimmt er nicht ab, kommt ein normaler Telefonanruf). Nur wenn er darum bittet oder etwas wirklich "
+     "Wichtiges/Dringendes passiert ist. Für einen späteren Anruf set_reminder mit call=true.",
+     "input_schema": _schema({"text": {"type": "string", "description": "Was du ihm am Telefon sagst, kurz"}}, ["text"])},
     {"name": "list_reminders", "description": "Zeigt die offenen Erinnerungen und Timer.", "input_schema": _schema()},
     {"name": "cancel_reminder", "description": "Löscht eine Erinnerung (what = Teil des Textes oder 'alle').",
      "input_schema": _schema({"what": _S}, ["what"])},
@@ -752,7 +761,7 @@ def _when(ts):
     return f"{day}um {d:%H:%M} Uhr"
 
 
-def t_set_reminder(text: str, minutes: float = None, at: str = None):
+def t_set_reminder(text: str, minutes: float = None, at: str = None, call: bool = False):
     now = time.time()
     if minutes not in (None, ""):
         due = now + max(0.1, float(minutes)) * 60
@@ -765,10 +774,13 @@ def t_set_reminder(text: str, minutes: float = None, at: str = None):
     else:
         return "Fehler: Wann soll ich erinnern? (minutes oder at)"
     item = {"id": uuid.uuid4().hex[:8], "text": (text or "Timer").strip()[:200], "due": due}
+    if call in (True, "true", "1", 1):
+        item["call"] = True
     reminders().append(item)
     save_reminders()
     mins = round((due - now) / 60)
-    return f"Erinnerung gestellt {_when(due)} (in {mins} Minuten): {item['text']}"
+    how = " – ich rufe Sie dann an" if item.get("call") else ""
+    return f"Erinnerung gestellt {_when(due)} (in {mins} Minuten){how}: {item['text']}"
 
 
 def t_list_reminders():
@@ -814,6 +826,99 @@ def html_escape(s):
     return _h.escape(s or "").replace("'", "&apos;")
 
 
+# --------------------------------------------------------------------------
+# Anrufe: zuerst klingelt die Nova-App (kostenlos, über die Fernverbindung), sonst Telefonanruf über Twilio
+# --------------------------------------------------------------------------
+CALLS = {"pending": {}, "last": None}
+
+
+def twilio_ready():
+    return all(cfg(k) for k in ("TWILIO_SID", "TWILIO_TOKEN", "TWILIO_FROM", "CALL_NUMBER"))
+
+
+async def twilio_call(text):
+    """Echter Telefonanruf: Twilio ruft CALL_NUMBER an und liest den Text vor (zweimal)."""
+    from xml.sax.saxutils import escape, quoteattr
+    voice = cfg("TWILIO_VOICE") or "Polly.Daniel-Neural"
+    say = escape(speech.clean_for_speech(text))[:900]
+    name = escape(cfg("ASSISTANT_NAME") or "Nova")
+    v = quoteattr(voice)
+    twiml = (f'<Response><Pause length="1"/><Say language="de-DE" voice={v}>Guten Tag, Sir, hier ist {name}. {say}</Say>'
+             f'<Pause length="2"/><Say language="de-DE" voice={v}>Ich wiederhole: {say}</Say>'
+             f'<Say language="de-DE" voice={v}>Auf Wiederhören, Sir.</Say></Response>')
+    sid = cfg("TWILIO_SID")
+    async with httpx.AsyncClient(timeout=25) as c:
+        r = await c.post(f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Calls.json", auth=(sid, cfg("TWILIO_TOKEN")),
+                         data={"To": cfg("CALL_NUMBER"), "From": cfg("TWILIO_FROM"), "Twiml": twiml})
+    if r.status_code >= 300:
+        try:
+            msg = r.json().get("message") or r.text
+        except Exception:
+            msg = r.text
+        raise RuntimeError(f"Twilio {r.status_code}: {msg[:200]}")
+    return True
+
+
+async def call_user(text, reason="", mode="auto"):
+    """Ruft den Nutzer an. -> Ergebnis als Text. mode: auto | app | phone"""
+    text = (text or "").strip()[:600]
+    if not text:
+        return "Kein Text für den Anruf."
+    if cfg("CALLS") != "1" and mode == "auto":
+        return "Anrufe sind ausgeschaltet."
+    print(f"{datetime.now():%H:%M:%S} Anruf ({reason or 'Nova'}): {text[:80]}")
+    log_action("anruf", {"text": text, "grund": reason}, "gestartet")
+    answered = None
+    r = RELAY["r"]
+    if mode in ("auto", "app") and r:
+        rid = secrets.token_hex(6)
+        fut = asyncio.get_running_loop().create_future()
+        CALLS["pending"][rid] = fut
+        try:
+            await r.send({"t": "call", "id": rid, "text": text, "reason": reason, "name": cfg("ASSISTANT_NAME")})
+            answered = await asyncio.wait_for(fut, int(cfg("CALL_RING_SECONDS") or 45) + 10)
+        except asyncio.TimeoutError:
+            answered = None
+        except Exception as e:
+            print("Anruf über die App fehlgeschlagen:", repr(e))
+        finally:
+            CALLS["pending"].pop(rid, None)
+    result = None
+    if answered is True:
+        result = "Der Nutzer hat den Anruf in der Nova-App angenommen."
+    elif answered is False:
+        result = "Der Nutzer hat den Anruf abgelehnt."
+    elif mode in ("auto", "phone") and twilio_ready():
+        try:
+            await twilio_call(text)
+            result = f"In der App nicht angenommen – Telefonanruf an {cfg('CALL_NUMBER')} gestartet."
+        except Exception as e:
+            result = f"Telefonanruf fehlgeschlagen: {e}"
+    elif mode == "phone":
+        result = "Für Telefonanrufe fehlen noch die Twilio-Angaben (⚙ → Anrufe)."
+    else:
+        result = ("Nicht erreicht: In der App wurde nicht abgenommen" if r else
+                  "Nicht erreicht: Keine Fernverbindung zur Handy-App") + \
+                 ("" if twilio_ready() else " (und kein Telefonanruf eingerichtet).")
+    CALLS["last"] = {"ts": time.time(), "text": text, "result": result}
+    log_action("anruf", {"text": text}, result)
+    print("Anruf:", result)
+    return result
+
+
+def t_call_user(text):
+    """Werkzeug: Anruf im Hintergrund starten (das Klingeln dauert, Nova soll derweil weiterreden)."""
+    if cfg("CALLS") != "1":
+        return "Anrufe sind ausgeschaltet (⚙ → Anrufe)."
+    if not RELAY["r"] and not twilio_ready():
+        return "Ich kann Sie nicht anrufen: Weder die Handy-App (Fernverbindung) noch ein Telefonanruf ist eingerichtet."
+    loop = OVERLAY["loop"]
+    if not loop:
+        return "Anruf gerade nicht möglich."
+    asyncio.run_coroutine_threadsafe(call_user(text, "Auftrag"), loop)
+    return "Anruf wird gestartet – zuerst klingelt die Nova-App, sonst kommt ein Telefonanruf."
+
+
 async def reminder_loop():
     while True:
         await asyncio.sleep(1)
@@ -829,6 +934,8 @@ async def reminder_loop():
             log_action("erinnerung", {"text": r["text"]}, "ausgelöst")
             threading.Thread(target=windows_toast, args=(cfg("ASSISTANT_NAME"), r["text"]), daemon=True).start()
             text = f"Sir, Sie wollten erinnert werden: {r['text']}"
+            if r.get("call"):                       # Erinnerung per Anruf (Handy-App, sonst Telefon)
+                asyncio.create_task(call_user(f"Sie wollten erinnert werden: {r['text']}", "Erinnerung"))
             for i, send in enumerate(list(CLIENT_SENDS.values())):
                 try:
                     await send({"type": "reminder", "text": r["text"]})
@@ -849,7 +956,7 @@ IMPL = {"open": t_open, "run_command": t_run_command, "screenshot": t_screenshot
         "rename": pc.rename, "move": pc.move, "copy": pc.copy, "delete": pc.delete, "read_file": pc.read_file,
         "clipboard": pc.clipboard, "web_search": t_web_search, "web_fetch": t_web_fetch,
         "set_reminder": t_set_reminder, "list_reminders": t_list_reminders, "cancel_reminder": t_cancel_reminder,
-        "remember": t_remember, "forget": t_forget}
+        "remember": t_remember, "forget": t_forget, "call_user": lambda text: t_call_user(text)}
 SLOW_TOOLS = {"web_search": "web", "web_fetch": "web", "find_files": "files"}
 ACTION_LOG = DATA_DIR / "actions.log"
 LAST_POWER = {"ts": 0.0}
@@ -1101,6 +1208,8 @@ Ihr redet per Sprache hin und her wie in einem echten Gespräch: Nach deiner Ant
 Benutzerordner: {Path.home()}"""
     p = load_personality() + "\n\n" + rules
     if provider == "claude":
+        p += ("\nDu kannst den Nutzer auf dem Handy anrufen (call_user, oder set_reminder mit call=true) – wenn er darum "
+              "bittet oder etwas wirklich Wichtiges passiert.")
         p += ("\nIst eine Aufgabe für dich zu schwierig (tiefere Recherche, Programmieren, ausführliche Analyse), "
               "rufe 'schwierige_aufgabe' auf, statt zu raten.")
     dynamic = f"Aktuelle Zeit: {now_de()} Uhr."
@@ -2547,6 +2656,10 @@ async def relay_message(obj):
         except Exception as e:
             print("Fernverbindung – Stimme:", repr(e))
             await r.send({"t": "tts_audio", "rid": obj.get("id"), "error": str(e)[:200]})
+    elif kind == "call_answer":                  # Handy: Anruf angenommen / abgelehnt
+        fut = CALLS["pending"].get(obj.get("rid"))
+        if fut and not fut.done():
+            fut.set_result(bool(obj.get("answered")))
     elif kind == "confirm_reply":
         fut = RELAY["pending"].get(obj.get("cid"))
         if fut and not fut.done():
@@ -2640,6 +2753,39 @@ def phone_pair_info():
             "share_key": cfg("PHONE_SHARE_KEY") == "1", "relay": cfg("RELAY") == "1",
             "relay_status": RELAY["r"].status if RELAY["r"] else "aus", "relay_url": cfg("RELAY_URL"),
             "last_seen": int(PHONE["last_seen"]) if PHONE["last_seen"] else 0}
+
+
+@app.get("/calls/status")
+async def calls_status():
+    return JSONResponse({"enabled": cfg("CALLS") == "1", "relay": bool(RELAY["r"]), "twilio": twilio_ready(),
+                         "sid": cfg("TWILIO_SID"), "from": cfg("TWILIO_FROM"), "number": cfg("CALL_NUMBER"),
+                         "hasToken": bool(cfg("TWILIO_TOKEN")), "voice": cfg("TWILIO_VOICE"),
+                         "ring": cfg("CALL_RING_SECONDS"), "last": CALLS["last"]})
+
+
+@app.post("/calls/settings")
+async def calls_settings(req: Request):
+    d = await req.json()
+    vals = {}
+    if "enabled" in d:
+        vals["CALLS"] = "1" if d["enabled"] else "0"
+    for key, field in (("TWILIO_SID", "sid"), ("TWILIO_FROM", "from"), ("CALL_NUMBER", "number"), ("TWILIO_VOICE", "voice")):
+        if field in d:
+            vals[key] = re.sub(r"[^\w+.:-]", "", str(d[field]))[:80]
+    if d.get("token"):
+        vals["TWILIO_TOKEN"] = str(d["token"]).strip()[:80]
+    if "ring" in d:
+        vals["CALL_RING_SECONDS"] = str(max(15, min(90, int(d["ring"] or 45))))
+    save_settings(vals)
+    return await calls_status()
+
+
+@app.post("/calls/test")
+async def calls_test(req: Request):
+    d = await req.json()
+    mode = d.get("mode", "auto") if d.get("mode") in ("auto", "app", "phone") else "auto"
+    result = await call_user("Das ist ein Testanruf. Wenn Sie mich hören, funktioniert alles.", "Test", mode)
+    return JSONResponse({"result": result})
 
 
 @app.get("/handy/status")
