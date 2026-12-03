@@ -974,7 +974,7 @@ function renderPc() {
     try { const p = await relayPing(); box.textContent = p ? `✓ Fernverbindung zu ${p.name || 'Nova'} steht (über ${new URL(pc.s).hostname}, verschlüsselt).` : '✗ Der PC antwortet nicht über die Fernverbindung (aus, oder Nova läuft nicht).'; }
     catch (e) { box.textContent = '✗ Vermittlung nicht erreichbar: ' + e.message; }
   });
-  mk('Kopplung entfernen', () => { if (confirm('Kopplung mit dem PC entfernen?')) { pc = null; store.set('pc', null); pcOnline = false; showMode(); renderPc(); } });
+  mk('Kopplung entfernen', () => { if (confirm('Kopplung mit dem PC entfernen?')) { pc = null; store.set('pc', null); pcOnline = false; showMode(); renderPc(); setupCalls(false, true); } });
 }
 $('setBtn').onclick = () => {
   $('sKey').value = cfg.key; $('sGemKey').value = cfg.gemKey; $('sBrain').value = cfg.brain || 'auto'; $('sName').value = cfg.name; $('sCity').value = cfg.city; $('sLimit').value = cfg.limit;
@@ -993,7 +993,7 @@ $('sSave').onclick = () => {
   cfg.limit = $('sLimit').value.trim(); cfg.convo = $('sConvo').checked; cfg.usePc = $('sUsePc').checked;
   cfg.personality = $('sPers').value.trim(); cfg.voice = $('sVoice').value; cfg.pcVoice = $('sPcVoice').checked;
   cfg.calls = $('sCalls').checked;
-  saveCfg(); applyName(); showMode(); setupCalls(false); $('settings').style.display = 'none'; addMsg('tool', 'Einstellungen gespeichert');
+  saveCfg(); applyName(); showMode(); setupCalls(false, true); $('settings').style.display = 'none'; addMsg('tool', 'Einstellungen gespeichert');
 };
 $('sReset').onclick = () => {
   conv = []; $('log').innerHTML = '';
@@ -1012,8 +1012,9 @@ $('sVoiceTest').onclick = () => {
  * klingeln. Nimmt man ab, startet hier ein freihändiges Gespräch; nimmt niemand ab, ruft der PC per Telefon an. */
 const NovaCall = plugin('NovaCall');
 let inCall = null, callSilence = 0, callTimer = null;
-async function setupCalls(askPermissions) {
+async function setupCalls(askPermissions, explicit = false) {
   if (!NATIVE || !NovaCall) return;
+  if (!hasRelay() && !explicit) return;        // ohne Kopplung nichts verändern (nur ausdrücklich abschalten)
   try {
     const on = hasRelay() && cfg.calls !== false;
     const st = await NovaCall.configure({ server: hasRelay() ? pc.s : '', rid: hasRelay() ? pc.r : '', key: hasRelay() ? pc.k : '', enabled: on, ring: 45 });
@@ -1118,7 +1119,7 @@ if (!NATIVE && 'serviceWorker' in navigator && window.isSecureContext && !SERVED
 /* ================= QR-Code scannen / Link einfügen ================= */
 async function afterPairing() {
   addMsg('tool', '🔗 Kopplungsdaten übernommen – verbinde …');
-  await checkPc(); await syncFromPc(true); showMode(); setupCalls(true);
+  await checkPc(); await syncFromPc(true); showMode(); setupCalls(true, true);
   if ($('settings').style.display === 'block') renderPc();
 }
 async function scanPairing() {
