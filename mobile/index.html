@@ -101,9 +101,14 @@ label.check { display: flex; gap: 10px; align-items: center; margin: 10px 0; fon
     App selbst.</p>
   <label class="check"><input type="checkbox" id="sUsePc"> Im Heimnetz den PC antworten lassen</label>
 
-  <h3>Unterwegs (Claude)</h3>
-  <span class="field">Claude-API-Key (wird beim Koppeln automatisch vom PC übernommen)</span>
+  <h3>Unterwegs (Gehirn)</h3>
+  <span class="field">Wer denkt unterwegs?</span>
+  <select id="sBrain"><option value="auto">Automatisch (wie am PC)</option><option value="claude">Claude (Anthropic)</option>
+    <option value="gemini">Gemini (Google, kostenloser Key möglich)</option></select>
+  <span class="field">Claude-API-Key (wird beim Koppeln vom PC übernommen)</span>
   <input id="sKey" type="password" autocomplete="off" placeholder="sk-ant-…">
+  <span class="field">Gemini-API-Key (wird beim Koppeln vom PC übernommen)</span>
+  <input id="sGemKey" type="password" autocomplete="off" placeholder="AIza…">
   <span class="field">Name</span><input id="sName">
   <span class="field">Ort (fürs Wetter, optional)</span><input id="sCity" placeholder="z. B. Berlin">
   <span class="field">Monatslimit in $ (leer = keins)</span><input id="sLimit" inputmode="decimal">

@@ -2404,6 +2404,7 @@ async def phone_sync():
         "memory": memory_prompt() or "", "fast": cfg("CLAUDE_MODEL_FAST"), "strong": cfg("CLAUDE_MODEL_STRONG"),
         "limit": cfg("CLAUDE_LIMIT_USD"), "price_fast": cfg("CLAUDE_PRICE_FAST"), "price_strong": cfg("CLAUDE_PRICE_STRONG"),
         "key": cfg("ANTHROPIC_API_KEY") if share else "",
+        "gemini_key": cfg("GEMINI_API_KEY") if share else "", "provider": cfg("PROVIDER"), "gemini_model": cfg("GEMINI_MODEL"),
     })
 
 
@@ -2534,6 +2535,8 @@ async def relay_message(obj):
     elif kind == "sync":                         # Einstellungen fürs Handy (klein halten: max. 4 KB pro Nachricht)
         await r.send({"t": "sync", "rid": obj.get("id"), "name": cfg("ASSISTANT_NAME"), "city": cfg("SEARCH_CITY"),
                       "key": cfg("ANTHROPIC_API_KEY") if cfg("PHONE_SHARE_KEY") == "1" else "",
+                      "gemini_key": cfg("GEMINI_API_KEY") if cfg("PHONE_SHARE_KEY") == "1" else "",
+                      "provider": cfg("PROVIDER"), "gemini_model": cfg("GEMINI_MODEL"),
                       "fast": cfg("CLAUDE_MODEL_FAST"), "strong": cfg("CLAUDE_MODEL_STRONG"), "limit": cfg("CLAUDE_LIMIT_USD"),
                       "memory": (memory_prompt() or "")[:1200]})
     elif kind == "confirm_reply":

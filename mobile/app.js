@@ -18,7 +18,7 @@ const store = {
   set(k, v) { try { localStorage.setItem('nova.' + k, JSON.stringify(v)); } catch {} },
 };
 const DEFAULTS = {
-  key: '', name: 'Nova', city: '', limit: '', voice: '', convo: true, usePc: true, personality: '', pcPersonality: '',
+  key: '', gemKey: '', brain: 'auto', pcProvider: '', gemModel: 'auto', name: 'Nova', city: '', limit: '', voice: '', convo: true, usePc: true, personality: '', pcPersonality: '',
   memory: '', fast: 'claude-haiku-5-5', strong: 'claude-sonnet-5-5',
   price_fast: '0.10/0.50/0.01/0.125', price_strong: '2.00/10.00/0.10/2.50',
 };
@@ -66,7 +66,7 @@ function addMsg(kind, text, sources) {
     const s = document.createElement('span'); s.className = 'src'; s.append('Quellen: ');
     for (const q of sources.slice(0, 5)) {
       const a = document.createElement('a'); a.href = q.url; a.target = '_blank'; a.rel = 'noopener';
-      try { a.textContent = new URL(q.url).hostname.replace(/^www\./, ''); } catch { a.textContent = q.url; }
+      if (q.label) a.textContent = q.label; else try { a.textContent = new URL(q.url).hostname.replace(/^www\./, ''); } catch { a.textContent = q.url; }
       s.append(a);
     }
     d.append(s);
@@ -435,6 +435,162 @@ function friendly(e) {
   return 'Verzeihung, Sir, da ist etwas schiefgegangen: ' + (e.status ? `Fehler ${e.status}` : e.message);
 }
 
+/* ================= Gehirn unterwegs: Gemini (Google) direkt =================
+ * Googles eigene Schnittstelle (generativelanguage.googleapis.com). Websuche über "Google-Suche" als Werkzeug. */
+function brainNow() {
+  const want = cfg.brain === 'auto' ? (cfg.pcProvider === 'gemini' || cfg.pcProvider === 'claude' ? cfg.pcProvider : '') : cfg.brain;
+  if (want === 'gemini' && cfg.gemKey) return 'gemini';
+  if (want === 'claude' && cfg.key) return 'claude';
+  return cfg.key ? 'claude' : cfg.gemKey ? 'gemini' : (want || 'claude');
+}
+async function askBrain(text, voice) { return brainNow() === 'gemini' ? askGemini(text, voice) : askClaude(text, voice); }
+const GEM = 'https://generativelanguage.googleapis.com/v1beta';
+let gemModels = null;
+async function geminiModels() {
+  if (cfg.gemModel && cfg.gemModel !== 'auto') return [cfg.gemModel, 'gemini-flash-latest'];
+  if (gemModels) return gemModels;
+  let ranked = [];
+  try {
+    const j = await (await fetch(`${GEM}/models?pageSize=200&key=${encodeURIComponent(cfg.gemKey)}`)).json();
+    const bad = /lite|image|tts|audio|live|embedding|exp|thinking|8b/;
+    ranked = (j.models || []).map(m => m.name.replace('models/', ''))
+      .map(id => { const mm = id.match(/^gemini-(\d+(?:\.\d+)?)-flash/); return mm && !bad.test(id) ? [parseFloat(mm[1]), !id.includes('preview'), -id.length, id] : null; })
+      .filter(Boolean).sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2]).map(x => x[3]);
+  } catch {}
+  gemModels = [...new Set([...ranked.slice(0, 3), 'gemini-flash-latest'])];
+  return gemModels;
+}
+class GemError extends Error { constructor(status, body) { super(body); this.status = status; this.body = body; } }
+async function gemCall(model, body, onText, signal, stream = true) {
+  const url = `${GEM}/models/${model}:${stream ? 'streamGenerateContent?alt=sse&' : 'generateContent?'}key=${encodeURIComponent(cfg.gemKey)}`;
+  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal });
+  if (!r.ok) throw new GemError(r.status, await r.text().catch(() => ''));
+  if (!stream) return await r.json();
+  const parts = [], out = { parts, usage: null, finish: null, grounding: null };
+  const reader = r.body.getReader(), dec = new TextDecoder(); let buf = '';
+  const take = data => {
+    const j = JSON.parse(data), c = (j.candidates || [])[0];
+    if (j.usageMetadata) out.usage = j.usageMetadata;
+    if (!c) return;
+    if (c.finishReason) out.finish = c.finishReason;
+    if (c.groundingMetadata) out.grounding = c.groundingMetadata;
+    for (const p of (c.content && c.content.parts) || []) {
+      const last = parts[parts.length - 1];
+      if (p.text !== undefined && !p.thought) {
+        onText(p.text);
+        if (last && last.text !== undefined && !last.thought && !last.functionCall && !p.thoughtSignature) last.text += p.text; else parts.push({ ...p });
+      } else parts.push({ ...p });            // Werkzeugaufrufe, Gedanken und Signaturen unverändert behalten
+    }
+  };
+  for (;;) {
+    const { value, done } = await reader.read(); if (done) break;
+    buf += dec.decode(value, { stream: true }); let i;
+    while ((i = buf.search(/\r?\n\r?\n/)) >= 0) {
+      const chunk = buf.slice(0, i); buf = buf.slice(i).replace(/^\r?\n\r?\n/, '');
+      const data = chunk.split(/\r?\n/).filter(l => l.startsWith('data:')).map(l => l.slice(5).trim()).join('');
+      if (data) take(data);
+    }
+  }
+  const rest = buf.split(/\r?\n/).filter(l => l.startsWith('data:')).map(l => l.slice(5).trim()).join('');
+  if (rest) take(rest);
+  return out;
+}
+function gemTools() {
+  const decl = [
+    { name: 'websuche', description: 'Sucht aktuelle Infos im Internet (Nachrichten, Wetter, Preise, Öffnungszeiten, Ergebnisse, Fakten, die sich ändern können).',
+      parameters: { type: 'object', properties: { frage: { type: 'string', description: 'Die Suchfrage, vollständig, mit Ort/Datum falls wichtig' } }, required: ['frage'] } },
+    { name: 'merken', description: 'Merkt sich dauerhaft eine Information über den Nutzer (z. B. Vorlieben, Namen, Termine).',
+      parameters: { type: 'object', properties: { fakt: { type: 'string' } }, required: ['fakt'] } },
+    { name: 'erinnerung', description: 'Erinnert den Nutzer nach einigen Minuten an etwas (nur solange die App offen ist).',
+      parameters: { type: 'object', properties: { minuten: { type: 'number' }, text: { type: 'string' } }, required: ['minuten', 'text'] } }];
+  if (hasRelay()) decl.unshift({ name: 'pc_auftrag', description: 'Lässt Nova auf dem PC des Nutzers eine Aufgabe erledigen oder etwas nachsehen (Programme öffnen/schließen, Lautstärke, Dateien, Musik, Herunterfahren, Fragen zum PC …). Der PC ist zu Hause; die Antwort kommt von dort zurück.',
+    parameters: { type: 'object', properties: { auftrag: { type: 'string', description: 'Der Auftrag in eigenen Worten, vollständig' } }, required: ['auftrag'] } });
+  return [{ functionDeclarations: decl }];
+}
+// Websuche: eigene kurze Anfrage mit Google-Suche, Ergebnis + Quellen gehen an das Gespräch zurück
+async function gemSearch(model, frage, sources, signal) {
+  setState('thinking', 'sucht im Netz');
+  const ort = cfg.city ? ` Der Nutzer ist in/bei ${cfg.city}.` : '';
+  const j = await gemCall(model, { contents: [{ role: 'user', parts: [{ text: `${frage}\n\nAntworte sachlich auf Deutsch mit den wichtigsten aktuellen Fakten (Datum heute: ${new Date().toLocaleDateString('de-DE')}).${ort}` }] }],
+    tools: [{ google_search: {} }] }, () => {}, signal, false);
+  const c = (j.candidates || [])[0] || {};
+  for (const g of ((c.groundingMetadata || {}).groundingChunks || [])) if (g.web && g.web.uri) sources.push({ url: g.web.uri, title: g.web.title || g.web.uri, label: (g.web.title || '').replace(/^www\./, '') });
+  addGemUsage(j.usageMetadata);
+  return ((c.content && c.content.parts) || []).map(p => p.text || '').join('').trim() || 'Keine Ergebnisse gefunden.';
+}
+function addGemUsage(u) {
+  if (!u) return;
+  const cur = usage(); cur.calls += 1; cur.gemini = (cur.gemini || 0) + 1; store.set('usage', cur); showCost();
+}
+function friendlyGem(e) {
+  if (e.name === 'AbortError') return '';
+  if (e instanceof TypeError) return 'Keine Verbindung zum Internet, Sir.';
+  const b = String(e.body || e.message || '').toLowerCase();
+  if (e.status === 400 && /api key|api_key/.test(b) || e.status === 401 || e.status === 403) return 'Der Gemini-Key stimmt nicht, Sir. Bitte in den Einstellungen prüfen.';
+  if (e.status === 429) return 'Das Gemini-Kontingent ist gerade ausgeschöpft, Sir. Bitte etwas warten oder in den Einstellungen Claude wählen.';
+  if (e.status >= 500) return 'Gemini ist gerade überlastet, Sir. Versuchen Sie es gleich noch einmal.';
+  return 'Verzeihung, Sir, da ist etwas schiefgegangen: ' + (e.status ? `Fehler ${e.status}` : e.message);
+}
+async function askGemini(text, voice) {
+  if (!cfg.gemKey) {
+    const m = 'Für Gemini brauche ich einen Gemini-Key, Sir. Koppeln Sie mich einmal mit dem PC, oder tragen Sie ihn in den Einstellungen ein.';
+    addMsg('bot', m); if (voice) sayText(m); return;
+  }
+  const sys = systemBlocks().map(b => b.text).join('\n\n');
+  const contents = [...conv.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+                    { role: 'user', parts: [{ text }] }];
+  const split = new Splitter(), sources = [];
+  let reply = '', bubble = null;
+  abortCtl = new AbortController();
+  setState('thinking');
+  const onText = t => {
+    if (!t) return;
+    reply += t;
+    if (!bubble) bubble = addMsg('bot', '');
+    bubble.firstChild ? bubble.firstChild.textContent = reply : bubble.append(reply);
+    $('log').scrollTop = 1e9;
+    if (voice) for (const s of split.feed(t)) sayText(s);
+  };
+  const models = await geminiModels();
+  let mi = 0;
+  try {
+    for (let round = 0; round < 6; round++) {
+      const body = { systemInstruction: { parts: [{ text: sys }] }, contents, tools: gemTools(), generationConfig: { maxOutputTokens: 2048 } };
+      let res;
+      for (let attempt = 0; ; attempt++) {
+        try { res = await gemCall(models[mi], body, onText, abortCtl.signal); break; }
+        catch (e) {
+          if ((e.status === 503 || e.status === 500 || e.status === 404) && !reply && mi < models.length - 1) { mi++; continue; }   // anderes Modell
+          if (e.status === 503 && attempt < 2 && !reply) { await new Promise(r => setTimeout(r, 1500 * (attempt + 1))); continue; }
+          throw e;
+        }
+      }
+      addGemUsage(res.usage || {});
+      contents.push({ role: 'model', parts: res.parts.length ? res.parts : [{ text: '' }] });
+      const calls = res.parts.filter(p => p.functionCall);
+      if (!calls.length) break;
+      const answers = [];
+      for (const p of calls) {
+        const { name, args } = p.functionCall;
+        let result;
+        try { result = name === 'websuche' ? await gemSearch(models[mi], String((args || {}).frage || text), sources, abortCtl.signal) : await runTool(name, args || {}); }
+        catch (e) { if (e.name === 'AbortError') throw e; result = 'Fehler: ' + e.message; }
+        answers.push({ functionResponse: { name, response: { result: String(result) } } });
+      }
+      contents.push({ role: 'user', parts: answers });
+      setState('thinking');
+    }
+  } catch (e) {
+    const m = friendlyGem(e);
+    if (m) { addMsg('err', m); if (voice) sayText(m); }
+    if (!reply) { setState('error'); setTimeout(() => state === 'error' && setState('idle'), 2500); return; }
+  } finally { abortCtl = null; }
+  if (voice) for (const s of split.flush()) sayText(s);
+  if (bubble && sources.length) { const seen = new Set(); bubble.remove(); addMsg('bot', reply, sources.filter(s => !seen.has(s.url) && seen.add(s.url))); }
+  if (reply) { conv.push({ role: 'user', content: text }, { role: 'assistant', content: reply }); conv = conv.slice(-16); }
+  if (!voice || !reply) setState('idle');
+}
+
 async function askClaude(text, voice) {
   if (!cfg.key) {
     const m = 'Für unterwegs brauche ich einen Claude-Key, Sir. Koppeln Sie mich einmal zu Hause mit dem PC, oder tragen Sie ihn in den Einstellungen ein.';
@@ -535,7 +691,12 @@ function usePc() { return pcOnline && cfg.usePc; }
 function showMode() {
   const m = $('mode');
   if (usePc()) { m.textContent = '🖥 PC verbunden'; m.className = 'chip pc'; }
-  else { m.textContent = pc && cfg.usePc ? (hasRelay() ? 'Unterwegs · PC per Fernverbindung' : 'Unterwegs') : 'Handy'; m.className = 'chip away'; }
+  else {
+    const b = brainNow() === 'gemini' ? 'Gemini' : 'Claude';
+    m.textContent = (pc && cfg.usePc ? 'Unterwegs' : 'Handy') + ' · ' + b + (hasRelay() ? ' · PC fern' : '');
+    m.title = hasRelay() ? 'PC-Aufträge gehen über die verschlüsselte Fernverbindung' : '';
+    m.className = 'chip away';
+  }
 }
 async function syncFromPc(announce) {
   if (!pc) return;
@@ -544,6 +705,10 @@ async function syncFromPc(announce) {
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const s = await r.json();
     if (s.key) cfg.key = s.key;
+    if (s.gemini_key) cfg.gemKey = s.gemini_key;
+    if (s.provider) cfg.pcProvider = s.provider;
+    if (s.gemini_model) cfg.gemModel = s.gemini_model;
+    gemModels = null;
     if (s.name) cfg.name = s.name;
     if (s.personality) cfg.pcPersonality = s.personality;
     cfg.memory = s.memory || '';
@@ -585,7 +750,7 @@ async function askPc(text, voice) {
     pcOnline = false; showMode();
     addMsg('err', 'Die Verbindung zum PC ist abgebrochen – ich antworte selbst.');
     pcBusy = false;
-    return askClaude(text, voice);
+    return askBrain(text, voice);
   } finally { pcBusy = false; }
   if (!speaking) setState('idle');
 }
@@ -675,6 +840,10 @@ async function relaySync() {
   await l;
   if (!got) return false;
   if (got.key) cfg.key = got.key;
+  if (got.gemini_key) cfg.gemKey = got.gemini_key;
+  if (got.provider) cfg.pcProvider = got.provider;
+  if (got.gemini_model) cfg.gemModel = got.gemini_model;
+  gemModels = null;
   if (got.name) cfg.name = got.name;
   cfg.memory = got.memory || cfg.memory;
   for (const k of ['city', 'fast', 'strong']) if (got[k]) cfg[k] = got[k];
@@ -707,7 +876,7 @@ async function submit(text, voice = false) {
   addMsg('user', text);
   if (voice) hint('');
   if (usePc()) await askPc(text, voice);
-  else await askClaude(text, voice);
+  else await askBrain(text, voice);
   afterAnswer(voice, text);
 }
 function stopAll() {
@@ -745,17 +914,19 @@ function renderPc() {
   mk('Kopplung entfernen', () => { if (confirm('Kopplung mit dem PC entfernen?')) { pc = null; store.set('pc', null); pcOnline = false; showMode(); renderPc(); } });
 }
 $('setBtn').onclick = () => {
-  $('sKey').value = cfg.key; $('sName').value = cfg.name; $('sCity').value = cfg.city; $('sLimit').value = cfg.limit;
+  $('sKey').value = cfg.key; $('sGemKey').value = cfg.gemKey; $('sBrain').value = cfg.brain || 'auto'; $('sName').value = cfg.name; $('sCity').value = cfg.city; $('sLimit').value = cfg.limit;
   $('sConvo').checked = !!cfg.convo; $('sUsePc').checked = !!cfg.usePc; $('sPers').value = cfg.personality;
   $('sVoice').value = cfg.voice || '';
-  const u = usage(); $('usage').textContent = `Diesen Monat unterwegs: $${u.usd.toFixed(3)} (${u.calls} Anfragen). Kosten im Heimnetz zählt Nova am PC.`;
+  const u = usage();
+  $('usage').textContent = 'Diesen Monat unterwegs: Claude $' + u.usd.toFixed(3) + (u.gemini ? ' · Gemini ' + u.gemini + ' Anfragen' : '')
+    + ' (' + u.calls + ' Anfragen gesamt). Kosten im Heimnetz zählt Nova am PC.';
   $('ver').textContent = `Nova Handy-App ${APP_VERSION}` + (NATIVE ? ` · Android-App ${APP_BUILD}` : '') + (SERVED_BY_PC ? ' · direkt vom PC geladen' : '');
   renderPc(); renderNotes();
   $('settings').style.display = 'block';
 };
 $('sClose').onclick = () => { $('settings').style.display = 'none'; };
 $('sSave').onclick = () => {
-  cfg.key = $('sKey').value.trim(); cfg.name = $('sName').value.trim() || 'Nova'; cfg.city = $('sCity').value.trim();
+  cfg.key = $('sKey').value.trim(); cfg.gemKey = $('sGemKey').value.trim(); cfg.brain = $('sBrain').value; gemModels = null; cfg.name = $('sName').value.trim() || 'Nova'; cfg.city = $('sCity').value.trim();
   cfg.limit = $('sLimit').value.trim(); cfg.convo = $('sConvo').checked; cfg.usePc = $('sUsePc').checked;
   cfg.personality = $('sPers').value.trim(); cfg.voice = $('sVoice').value;
   saveCfg(); applyName(); showMode(); $('settings').style.display = 'none'; addMsg('tool', 'Einstellungen gespeichert');
@@ -772,8 +943,8 @@ if (!NATIVE && (!SR || !window.isSecureContext)) hint(SERVED_BY_PC ? 'Direkt vom
 (async () => {
   await checkPc();
   if (pc && (justPaired || pcOnline)) await syncFromPc(justPaired);
-  else if (pc && hasRelay() && !cfg.key) relaySync().catch(() => {});
-  if (!pc && !cfg.key) {
+  else if (pc && hasRelay() && !cfg.key && !cfg.gemKey) relaySync().catch(() => {});
+  if (!pc && !cfg.key && !cfg.gemKey) {
     const m = addMsg('tool', NATIVE ? 'Willkommen! Zum Koppeln am PC in Nova ⚙ → „Handy-App“ öffnen und hier tippen, um den QR-Code zu scannen.'
       : 'Willkommen! Koppeln Sie die App einmal zu Hause: am PC in Nova ⚙ → „Handy-App“ → QR-Code scannen.');
     if (NATIVE) { m.style.cursor = 'pointer'; m.style.opacity = '1'; m.onclick = scanPairing; }
