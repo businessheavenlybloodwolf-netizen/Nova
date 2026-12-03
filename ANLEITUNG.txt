@@ -121,6 +121,9 @@ erscheinen auf dem Handy). Die Verbindung läuft über den kostenlosen Vermittlu
 Installation, ohne Konto und ohne Router-Einstellungen. Jede Nachricht ist Ende-zu-Ende verschlüsselt
 (AES-256); der Schlüssel steckt nur im QR-Code. Der PC muss an sein und Nova laufen.
 Testen: in der App ⚙ -> "Fernverbindung testen". Nach dem Ein-/Ausschalten den QR-Code neu scannen.
+Stimme unterwegs: Ist die Fernverbindung eingerichtet, spricht die App auch unterwegs mit derselben Stimme
+wie am PC (der PC erzeugt sie und schickt sie verschlüsselt). Ist der PC aus, spricht die Handy-Stimme –
+die lässt sich in der App unter ⚙ -> "Handy-Stimme" mit "▶ Test" aussuchen.
 
 NOVA AUF DEM HANDY ÜBER TAILSCALE (optional, PC-Steuerung auch unterwegs)
 ------------------------------------------------------------------------

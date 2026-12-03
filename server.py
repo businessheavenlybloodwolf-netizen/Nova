@@ -2539,6 +2539,14 @@ async def relay_message(obj):
                       "provider": cfg("PROVIDER"), "gemini_model": cfg("GEMINI_MODEL"),
                       "fast": cfg("CLAUDE_MODEL_FAST"), "strong": cfg("CLAUDE_MODEL_STRONG"), "limit": cfg("CLAUDE_LIMIT_USD"),
                       "memory": (memory_prompt() or "")[:1200]})
+    elif kind == "tts":                          # Handy unterwegs möchte die PC-Stimme
+        text = speech.clean_for_speech(str(obj.get("text", "")))[:2500]
+        try:
+            data = await tts_bytes(text) if re.search(r"\w", text) else b""
+            await r.send_file({"t": "tts_audio", "rid": obj.get("id")}, data)
+        except Exception as e:
+            print("Fernverbindung – Stimme:", repr(e))
+            await r.send({"t": "tts_audio", "rid": obj.get("id"), "error": str(e)[:200]})
     elif kind == "confirm_reply":
         fut = RELAY["pending"].get(obj.get("cid"))
         if fut and not fut.done():

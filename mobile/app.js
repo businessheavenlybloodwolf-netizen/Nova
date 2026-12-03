@@ -168,7 +168,22 @@ function nextSpeech() {
   if (!it) { speaking = false; if (onSpeechDone) { const f = onSpeechDone; onSpeechDone = null; f(); } return; }
   if (it.gen !== speechGen) return nextSpeech();
   speaking = true;
+  if (it.pending) {                                  // PC-Stimme kommt über die Fernverbindung
+    const p = it.pending; delete it.pending;
+    p.then(url => {
+      if (it.gen !== speechGen) return;
+      if (url) { it.url = url; } else { pcVoiceDownUntil = Date.now() + 10 * 60000; }   // PC aus -> eine Weile Handy-Stimme
+      speakQ.unshift(it); speaking = false; nextSpeech();
+    });
+    return;
+  }
   if (state !== 'speaking') setState('speaking');
+  if (it.url) {
+    const a = new Audio(it.url); currentAudio = a;
+    a.onended = a.onerror = () => { currentAudio = null; URL.revokeObjectURL(it.url); nextSpeech(); };
+    a.play().catch(() => { currentAudio = null; nextSpeech(); });
+    return;
+  }
   if (it.mp3) {
     const a = new Audio('data:audio/mpeg;base64,' + it.mp3); currentAudio = a;
     a.onended = a.onerror = () => { currentAudio = null; nextSpeech(); };
@@ -539,7 +554,7 @@ async function askGemini(text, voice) {
   const sys = systemBlocks().map(b => b.text).join('\n\n');
   const contents = [...conv.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
                     { role: 'user', parts: [{ text }] }];
-  const split = new Splitter(), sources = [];
+  const split = new Splitter(), sources = [], vo = new VoiceOut();
   let reply = '', bubble = null;
   abortCtl = new AbortController();
   setState('thinking');
@@ -549,7 +564,7 @@ async function askGemini(text, voice) {
     if (!bubble) bubble = addMsg('bot', '');
     bubble.firstChild ? bubble.firstChild.textContent = reply : bubble.append(reply);
     $('log').scrollTop = 1e9;
-    if (voice) for (const s of split.feed(t)) sayText(s);
+    if (voice) for (const s of split.feed(t)) vo.say(s);
   };
   const models = await geminiModels();
   let mi = 0;
@@ -585,7 +600,7 @@ async function askGemini(text, voice) {
     if (m) { addMsg('err', m); if (voice) sayText(m); }
     if (!reply) { setState('error'); setTimeout(() => state === 'error' && setState('idle'), 2500); return; }
   } finally { abortCtl = null; }
-  if (voice) for (const s of split.flush()) sayText(s);
+  if (voice) { for (const s of split.flush()) vo.say(s); vo.end(); }
   if (bubble && sources.length) { const seen = new Set(); bubble.remove(); addMsg('bot', reply, sources.filter(s => !seen.has(s.url) && seen.add(s.url))); }
   if (reply) { conv.push({ role: 'user', content: text }, { role: 'assistant', content: reply }); conv = conv.slice(-16); }
   if (!voice || !reply) setState('idle');
@@ -602,7 +617,7 @@ async function askClaude(text, voice) {
   }
   const model = (STRONG.test(text) || text.length > 400) ? cfg.strong : cfg.fast;
   const messages = [...conv, { role: 'user', content: text }];
-  const split = new Splitter(), sources = [];
+  const split = new Splitter(), sources = [], vo = new VoiceOut();
   let reply = '', bubble = null, spokeFiller = false;
   abortCtl = new AbortController();
   setState('thinking');
@@ -611,7 +626,7 @@ async function askClaude(text, voice) {
     if (!bubble) bubble = addMsg('bot', '');
     bubble.firstChild ? bubble.firstChild.textContent = reply : bubble.append(reply);
     $('log').scrollTop = 1e9;
-    if (voice) for (const s of split.feed(t)) sayText(s);
+    if (voice) for (const s of split.feed(t)) vo.say(s);
   };
   try {
     for (let round = 0; round < 6; round++) {
@@ -651,7 +666,7 @@ async function askClaude(text, voice) {
     if (m) { addMsg('err', m); if (voice) sayText(m); }
     if (!reply) { setState('error'); setTimeout(() => state === 'error' && setState('idle'), 2500); return; }
   } finally { abortCtl = null; }
-  if (voice) for (const s of split.flush()) sayText(s);
+  if (voice) { for (const s of split.flush()) vo.say(s); vo.end(); }
   if (bubble && sources.length) { const seen = new Set(); bubble.remove(); addMsg('bot', reply, sources.filter(s => !seen.has(s.url) && seen.add(s.url))); }
   if (reply) {
     conv.push({ role: 'user', content: text }, { role: 'assistant', content: reply });
@@ -801,6 +816,7 @@ async function relayListen(sinceSec, onMsg, ms, ctl) {
         let ev; try { ev = JSON.parse(line); } catch { continue; }
         if (ev.event !== 'message') continue;
         let obj; try { obj = await unseal(ev.message, topicPh()); } catch { continue; }
+        if (ev.attachment && ev.attachment.url) obj._att = ev.attachment.url;
         if (obj.from !== 'pc' || Math.abs(Date.now() - obj.ts) > 300000) continue;
         if (await onMsg(obj)) return true;
       }
@@ -868,6 +884,44 @@ function askConfirm(title, detail) {
   });
 }
 
+/* ================= PC-Stimme unterwegs =================
+ * Der PC erzeugt die Sprache mit seiner Stimme (z. B. Conrad) und schickt sie als verschlüsselten Anhang zurück. */
+let pcVoiceDownUntil = 0;
+const CapHttp = plugin('CapacitorHttp');
+function pcVoiceOn() { return hasRelay() && cfg.pcVoice !== false && !usePc() && Date.now() > pcVoiceDownUntil; }
+async function fetchBytes(url) {
+  if (CapHttp) {                                     // App: nativer Abruf (keine Browser-Sperren)
+    const r = await CapHttp.request({ url, method: 'GET', responseType: 'arraybuffer' });
+    return Uint8Array.from(atob(r.data), c => c.charCodeAt(0));
+  }
+  const r = await fetch(url, { cache: 'no-store' });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return new Uint8Array(await r.arrayBuffer());
+}
+async function relayVoice(text) {
+  const id = rid(), ctl = new AbortController(), since = Math.floor(Date.now() / 1000) - 5;
+  let got = null;
+  const l = relayListen(since, async o => { if (o.rid === id && o.t === 'tts_audio') { got = o; return true; } return false; }, 6000, ctl);
+  await new Promise(r => setTimeout(r, 300));
+  await relaySend({ t: 'tts', id, text });
+  await l;
+  if (!got || !got._att) return null;
+  const raw = await fetchBytes(got._att);
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(0, 12), additionalData: new TextEncoder().encode(topicPh()) }, await rKey(), raw.slice(12));
+  return URL.createObjectURL(new Blob([pt], { type: 'audio/mpeg' }));
+}
+// Verteilt eine Antwort auf die Stimme: erster Satz sofort, der Rest gesammelt (spart Nachrichten)
+class VoiceOut {
+  constructor() { this.pc = pcVoiceOn(); this.first = true; this.buf = []; }
+  say(s) {
+    if (!this.pc) return sayText(s);
+    const c = cleanForSpeech(s); if (!/\w/.test(c)) return;
+    if (this.first) { this.first = false; this.push(c); } else this.buf.push(c);
+  }
+  end() { if (this.pc && this.buf.length) { this.push(this.buf.join(' ')); this.buf = []; } }
+  push(c) { enqueueSpeech({ text: c, pending: relayVoice(c).catch(() => null) }); }
+}
+
 /* ================= Ablauf ================= */
 async function submit(text, voice = false) {
   text = (text || '').trim();
@@ -916,7 +970,7 @@ function renderPc() {
 $('setBtn').onclick = () => {
   $('sKey').value = cfg.key; $('sGemKey').value = cfg.gemKey; $('sBrain').value = cfg.brain || 'auto'; $('sName').value = cfg.name; $('sCity').value = cfg.city; $('sLimit').value = cfg.limit;
   $('sConvo').checked = !!cfg.convo; $('sUsePc').checked = !!cfg.usePc; $('sPers').value = cfg.personality;
-  $('sVoice').value = cfg.voice || '';
+  $('sVoice').value = cfg.voice || ''; $('sPcVoice').checked = cfg.pcVoice !== false;
   const u = usage();
   $('usage').textContent = 'Diesen Monat unterwegs: Claude $' + u.usd.toFixed(3) + (u.gemini ? ' · Gemini ' + u.gemini + ' Anfragen' : '')
     + ' (' + u.calls + ' Anfragen gesamt). Kosten im Heimnetz zählt Nova am PC.';
@@ -928,13 +982,19 @@ $('sClose').onclick = () => { $('settings').style.display = 'none'; };
 $('sSave').onclick = () => {
   cfg.key = $('sKey').value.trim(); cfg.gemKey = $('sGemKey').value.trim(); cfg.brain = $('sBrain').value; gemModels = null; cfg.name = $('sName').value.trim() || 'Nova'; cfg.city = $('sCity').value.trim();
   cfg.limit = $('sLimit').value.trim(); cfg.convo = $('sConvo').checked; cfg.usePc = $('sUsePc').checked;
-  cfg.personality = $('sPers').value.trim(); cfg.voice = $('sVoice').value;
+  cfg.personality = $('sPers').value.trim(); cfg.voice = $('sVoice').value; cfg.pcVoice = $('sPcVoice').checked;
   saveCfg(); applyName(); showMode(); $('settings').style.display = 'none'; addMsg('tool', 'Einstellungen gespeichert');
 };
 $('sReset').onclick = () => {
   conv = []; $('log').innerHTML = '';
   if (pcOnline) pcFetch('/phone/reset', { method: 'POST' }).catch(() => {});
   $('settings').style.display = 'none'; addMsg('tool', 'Neues Gespräch');
+};
+
+$('sVoiceTest').onclick = () => {
+  const keep = cfg.voice; cfg.voice = $('sVoice').value; stopSpeech();
+  sayText('Guten Abend, Sir. So klinge ich mit dieser Stimme.');
+  setTimeout(() => { cfg.voice = keep; }, 300);
 };
 
 /* ================= Start ================= */

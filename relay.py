@@ -101,6 +101,17 @@ class Relay:
             r = await c.post(f"{self.url}/{self.t_out}", content=body.encode())
             r.raise_for_status()
 
+    async def send_file(self, obj, data: bytes):
+        """Datei (z. B. Sprachausgabe) verschlüsselt als ntfy-Anhang schicken; die Nachricht dazu ist ebenfalls verschlüsselt."""
+        import httpx
+        obj = {**obj, "id": obj.get("id") or secrets.token_hex(8), "ts": int(time.time() * 1000), "from": "pc"}
+        nonce = os.urandom(12)
+        blob = nonce + self.box.aead.encrypt(nonce, data, self.t_out.encode())
+        async with httpx.AsyncClient(timeout=30) as c:
+            r = await c.put(f"{self.url}/{self.t_out}", content=blob,
+                            headers={"Filename": "nova.bin", "X-Message": self.box.seal(obj, self.t_out)})
+            r.raise_for_status()
+
     async def run(self):
         import httpx
         since = str(int(time.time()) - 60)
