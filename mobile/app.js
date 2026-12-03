@@ -1058,9 +1058,48 @@ async function checkAppUpdate() {
     const j = await (await fetch(`https://api.github.com/repos/${v.repo}/releases/latest`)).json();
     const apk = (j.assets || []).find(a => /\.apk$/i.test(a.name));
     if (!apk || !j.tag_name || !newer(j.tag_name, APP_BUILD)) return;
-    const m = addMsg('tool', `⬆ Neue App-Version ${j.tag_name} – hier tippen zum Herunterladen und Installieren.`);
-    m.style.cursor = 'pointer'; m.style.opacity = '1'; m.style.color = '#9dffd0';
-    m.onclick = () => { location.href = apk.browser_download_url; };      // öffnet den Browser-Download
+    showUpdateBanner(j.tag_name, apk.browser_download_url);
   } catch {}
 }
+// Update-Hinweis mit Knopf; lädt die APK in der App herunter und öffnet den Android-Installationsdialog
+const Updater = plugin('NovaUpdater');
+let pendingUpdate = null;
+function showUpdateBanner(tag, url) {
+  if ($('updBanner')) return;
+  const d = document.createElement('div'); d.id = 'updBanner'; d.className = 'msg tool';
+  d.style.cssText = 'opacity:1;color:#9dffd0;border:1px solid #3dffa855;border-radius:12px;padding:8px 12px;text-align:center';
+  const t = document.createElement('div'); t.textContent = `Neue App-Version ${tag} ist da.`;
+  const b = document.createElement('button'); b.className = 'btn'; b.style.margin = '8px 0 2px'; b.textContent = '⬆ Jetzt aktualisieren';
+  b.onclick = () => installUpdate(tag, url, t, b);
+  d.append(t, b); $('log').append(d); $('log').scrollTop = 1e9;
+}
+async function installUpdate(tag, url, label, btn) {
+  if (!Updater) { location.href = url; return; }                  // ältere App: Download über den Browser
+  let allowed = true;
+  try { allowed = (await Updater.canInstall()).allowed; }
+  catch { location.href = url; return; }                          // Baustein fehlt -> Browser
+  if (!allowed) {
+    pendingUpdate = { tag, url, label, btn };
+    label.textContent = 'Einmalig nötig: Bei „Nova“ die Option „Aus dieser Quelle zulassen“ einschalten und dann zurückkommen – das Update startet danach von selbst.';
+    try { await Updater.openInstallSettings(); } catch (e) { label.textContent = e.message; }
+    return;
+  }
+  pendingUpdate = null;
+  btn.disabled = true; btn.textContent = 'Lade … 0 %';
+  let h = null;
+  try { h = await Updater.addListener('progress', e => { btn.textContent = `Lade … ${e.percent} %`; }); } catch {}
+  try {
+    const r = await Updater.downloadAndInstall({ url });
+    if (r && r.needsPermission) { btn.disabled = false; btn.textContent = '⬆ Jetzt aktualisieren'; return installUpdate(tag, url, label, btn); }
+    label.textContent = `Version ${tag} ist heruntergeladen – bitte im Android-Fenster „Installieren“ tippen.`;
+    btn.textContent = '↻ Installation erneut öffnen'; btn.disabled = false;
+  } catch (e) {
+    label.textContent = (e && e.message) || 'Download fehlgeschlagen.'; btn.textContent = '↻ Nochmal versuchen'; btn.disabled = false;
+  } finally { try { h && h.remove && h.remove(); } catch {} }
+}
+// Zurück aus den Android-Einstellungen: Update automatisch fortsetzen
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden || !pendingUpdate || !Updater) return;
+  try { if ((await Updater.canInstall()).allowed) { const p = pendingUpdate; installUpdate(p.tag, p.url, p.label, p.btn); } } catch {}
+});
 checkAppUpdate();

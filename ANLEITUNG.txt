@@ -96,7 +96,10 @@ NOVA-APP FÜRS HANDY (Android) – ohne Zusatzprogramm
 ---------------------------------------------------
 Installieren (APK): am PC in Nova ⚙ -> "Handy-App" den Code "Nova-App herunterladen" mit der Handy-Kamera
 scannen (oder auf GitHub unter Releases die Datei Nova.apk laden), Datei öffnen, installieren. Android fragt
-einmalig, ob Chrome Apps installieren darf -> "Zulassen". Neue Versionen meldet die App selbst.
+einmalig, ob Chrome Apps installieren darf -> "Zulassen".
+Updates: Gibt es eine neue Version, zeigt die App "⬆ Jetzt aktualisieren". Antippen -> die App lädt die neue
+Version selbst herunter und öffnet den Android-Dialog -> "Installieren". Beim ersten Mal fragt Android, ob Nova
+Apps installieren darf ("Aus dieser Quelle zulassen") – danach geht es von selbst weiter.
 Koppeln mit der App: "Handy koppeln" am PC, dann in der App "QR-Code vom PC scannen".
 (Alternativ läuft die App auch ohne Installation im Browser, siehe unten.)
 

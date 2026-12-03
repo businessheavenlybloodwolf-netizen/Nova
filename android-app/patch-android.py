@@ -26,4 +26,20 @@ s = g.read_text()
 s = re.sub(r"versionCode \d+", f"versionCode {max(code, 1)}", s)
 s = re.sub(r'versionName "[^"]*"', f'versionName "{version}"', s)
 g.write_text(s)
+# Eigener Baustein: App-Update herunterladen und installieren
+java = here / "android/app/src/main/java/de/nova/assistent"
+(java / "NovaUpdaterPlugin.java").write_text((here / "native/NovaUpdaterPlugin.java").read_text())
+ma = java / "MainActivity.java"
+m = ma.read_text()
+if "NovaUpdaterPlugin" not in m:
+    m = m.replace("super.onCreate(savedInstanceState);", "registerPlugin(NovaUpdaterPlugin.class);\n        super.onCreate(savedInstanceState);", 1)
+    assert "registerPlugin(NovaUpdaterPlugin.class)" in m, "MainActivity unerwartet"
+    ma.write_text(m)
+man = here / "android/app/src/main/AndroidManifest.xml"
+x = man.read_text()
+if "REQUEST_INSTALL_PACKAGES" not in x:
+    x = x.replace('<uses-permission android:name="android.permission.INTERNET" />',
+                  '<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />', 1)
+    assert "REQUEST_INSTALL_PACKAGES" in x, "Manifest unerwartet"
+    man.write_text(x)
 print("Android angepasst:", version, code)
