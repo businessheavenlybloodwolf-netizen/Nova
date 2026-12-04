@@ -48,7 +48,7 @@ import subprocess
 import time
 import secrets
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -470,8 +470,8 @@ TOOLS = [
     {"name": "show_details", "description": "Zeigt eine ausführlichere Antwort mit Quellen-Links im Nova-Fenster an "
      "(wird NICHT vorgelesen). Nutze das, wenn es mehr Infos gibt, als in 2-4 gesprochene Sätze passen.",
      "input_schema": _schema({"title": _S, "text": _S, "links": {"type": "array", "items": _S}}, ["text"])},
-    {"name": "set_reminder", "description": "Stellt einen Timer/eine Erinnerung: in minutes Minuten ODER um at "
-     "('HH:MM'). text = woran erinnert werden soll. call=true: den Nutzer dann auf dem Handy anrufen "
+    {"name": "set_reminder", "description": "Stellt einen Timer/eine Erinnerung/einen Termin: in minutes Minuten ODER "
+     "at ('HH:MM', 'morgen 9:00', '24.12. 18:00'). text = woran erinnert werden soll. Wird mit der Handy-App abgeglichen. call=true: den Nutzer dann auf dem Handy anrufen "
      "(z. B. 'ruf mich um 15 Uhr an', oder wenn er unterwegs ist).",
      "input_schema": _schema({"text": _S, "minutes": {"type": "number"}, "at": _S, "call": {"type": "boolean"}}, ["text"])},
     {"name": "phone_control", "description": "Steuert das Handy des Nutzers über die Nova-App (auch unterwegs): "
@@ -695,15 +695,33 @@ def t_web_fetch(url: str):
 MEMORY_FILE = DATA_DIR / "memory.json"
 
 
+def mem_id(fact):
+    import hashlib
+    return "m" + hashlib.sha1(pc._norm(fact).encode()).hexdigest()[:11]
+
+
 def load_memory():
     try:
         data = json.loads(MEMORY_FILE.read_text(encoding="utf-8"))
-        return [m for m in data if isinstance(m, dict) and m.get("fact")]
+        items = [m for m in data if isinstance(m, dict) and m.get("fact")]
     except Exception:
         return []
+    for m in items:                                  # ältere Einträge: Kennung nachtragen
+        m.setdefault("id", mem_id(m["fact"]))
+    return items
 
 
-def save_memory(items):
+def save_memory(items, _from_sync=False):
+    """Speichert das Gedächtnis. Neue Einträge bekommen Kennung + Zeit, entfernte werden für den Abgleich
+    mit der Handy-App als gelöscht vermerkt."""
+    now = time.time()
+    if not _from_sync:
+        old = {m["id"] for m in load_memory()}
+        for m in items:
+            m.setdefault("id", mem_id(m["fact"]))
+            m.setdefault("mt", now)
+        for gone in old - {m["id"] for m in items}:
+            sync_tomb("mem", gone, now)
     MEMORY_FILE.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
@@ -751,6 +769,138 @@ def memory_prompt():
 
 
 # --------------------------------------------------------------------------
+# Abgleich mit der Handy-App: Gedächtnis, Termine/Erinnerungen, "Was wurde gemacht"
+# --------------------------------------------------------------------------
+SYNC_FILE = DATA_DIR / "sync.json"
+_sync = {"data": None}
+
+
+def sync_data():
+    if _sync["data"] is None:
+        try:
+            _sync["data"] = json.loads(SYNC_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            _sync["data"] = {}
+        _sync["data"].setdefault("tomb", {})
+        _sync["data"].setdefault("log", [])
+    return _sync["data"]
+
+
+def sync_save():
+    d = sync_data()
+    cutoff = time.time() - 60 * 86400                     # Lösch-Vermerke 60 Tage behalten
+    d["tomb"] = {k: v for k, v in d["tomb"].items() if v > cutoff}
+    d["log"] = d["log"][-200:]
+    try:
+        SYNC_FILE.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    except OSError as e:
+        print("Abgleich nicht gespeichert:", e)
+
+
+def sync_tomb(kind, item_id, mt):
+    sync_data()["tomb"][f"{kind}:{item_id}"] = mt
+    sync_save()
+
+
+SYNC_LOG_TOOLS = {"open", "close_app", "window", "volume", "media", "brightness", "power", "create", "rename", "move",
+                  "copy", "delete", "set_reminder", "cancel_reminder", "remember", "forget", "call_user", "phone_control",
+                  "clipboard", "save_screenshot", "anruf"}
+
+
+def sync_log(text, origin="pc"):
+    """Gemeinsames Protokoll: was Nova (PC oder Handy) erledigt hat."""
+    text = re.sub(r"\s+", " ", str(text or "")).strip()[:180]
+    if not text:
+        return
+    d = sync_data()
+    d["log"].append({"id": secrets.token_hex(5), "ts": time.time(), "origin": origin, "text": text})
+    sync_save()
+
+
+def sync_export(since=0.0):
+    since = float(since or 0)
+    mem = [{"id": m["id"], "fact": m["fact"], "mt": m.get("mt", 0)} for m in load_memory() if m.get("mt", 0) > since or since == 0]
+    rem = [{k: r.get(k) for k in ("id", "text", "due", "call", "mt", "origin")} for r in reminders()
+           if r.get("mt", 0) > since or since == 0]
+    d = sync_data()
+    return {"now": time.time(), "memory": mem, "reminders": rem,
+            "tomb": {k: v for k, v in d["tomb"].items() if v > since},
+            "log": [e for e in d["log"] if e["ts"] > since][-80:]}
+
+
+def sync_merge(data, origin="handy"):
+    """Änderungen vom Handy übernehmen (neuere gewinnen, Löschungen werden beachtet). -> Anzahl Änderungen"""
+    d, changed = sync_data(), 0
+    tomb = d["tomb"]
+    for k, v in (data.get("tomb") or {}).items():
+        if re.match(r"^(mem|rem):[\w-]{1,40}$", str(k)) and float(v) > tomb.get(k, 0):
+            tomb[k] = float(v)
+    # Gedächtnis
+    items = load_memory()
+    by_id = {m["id"]: m for m in items}
+    norms = {pc._norm(m["fact"]): m for m in items}
+    for m in (data.get("memory") or [])[:300]:
+        mid, fact, mt = str(m.get("id", ""))[:40], re.sub(r"\s+", " ", str(m.get("fact", ""))).strip()[:300], float(m.get("mt") or 0)
+        if not mid or not fact or tomb.get(f"mem:{mid}", 0) >= mt:
+            continue
+        if mid in by_id:
+            if mt > by_id[mid].get("mt", 0) and by_id[mid]["fact"] != fact:
+                by_id[mid].update(fact=fact, mt=mt); changed += 1
+        elif pc._norm(fact) not in norms:
+            new = {"id": mid, "fact": fact, "ts": datetime.fromtimestamp(mt or time.time()).strftime("%Y-%m-%d"), "mt": mt}
+            items.append(new); by_id[mid] = new; norms[pc._norm(fact)] = new; changed += 1
+    keep = [m for m in items if tomb.get(f"mem:{m['id']}", 0) < m.get("mt", 0) or f"mem:{m['id']}" not in tomb]
+    changed += len(items) - len(keep)
+    save_memory(keep[-200:], _from_sync=True)
+    # Termine/Erinnerungen
+    rems = reminders()
+    rby = {r.get("id"): r for r in rems}
+    for r in (data.get("reminders") or [])[:200]:
+        rid, mt = str(r.get("id", ""))[:40], float(r.get("mt") or 0)
+        try:
+            due = float(r.get("due"))
+        except (TypeError, ValueError):
+            continue
+        if not rid or tomb.get(f"rem:{rid}", 0) >= mt or due < time.time() - 3600:
+            continue
+        item = {"id": rid, "text": str(r.get("text", "Erinnerung"))[:200], "due": due, "mt": mt, "origin": r.get("origin") or origin}
+        if r.get("call"):
+            item["call"] = True
+        if rid in rby:
+            if mt > rby[rid].get("mt", 0):
+                rby[rid].clear(); rby[rid].update(item); changed += 1
+        elif not any(pc._norm(x.get("text", "")) == pc._norm(item["text"]) and abs(x.get("due", 0) - due) < 90 for x in rems):
+            rems.append(item); rby[rid] = item; changed += 1                     # (gleicher Termin nicht doppelt)
+    before = len(rems)
+    rems[:] = [r for r in rems if not (f"rem:{r.get('id')}" in tomb and tomb[f"rem:{r.get('id')}"] >= r.get("mt", 0))]
+    changed += before - len(rems)
+    save_reminders(_from_sync=True)
+    # Protokoll
+    have = {e["id"] for e in d["log"]}
+    for e in (data.get("log") or [])[:100]:
+        if e.get("id") and e["id"] not in have and e.get("text"):
+            d["log"].append({"id": str(e["id"])[:20], "ts": float(e.get("ts") or time.time()), "origin": str(e.get("origin") or origin)[:10],
+                             "text": str(e["text"])[:180]})
+            changed += 1
+    d["log"].sort(key=lambda e: e["ts"])
+    sync_save()
+    return changed
+
+
+def sync_prompt():
+    """Für den Systemprompt: anstehende Termine und was zuletzt (PC oder Handy) erledigt wurde."""
+    out = []
+    up = sorted((r for r in reminders() if r.get("due", 0) > time.time()), key=lambda r: r["due"])[:6]
+    if up:
+        out.append("Anstehende Termine/Erinnerungen:\n" + "\n".join(f"- {_when(r['due'])}: {r['text']}" for r in up))
+    recent = [e for e in sync_data()["log"] if e["ts"] > time.time() - 3 * 86400][-8:]
+    if recent:
+        out.append("Zuletzt erledigt (PC und Handy-App teilen das):\n" + "\n".join(
+            f"- [{'Handy' if e['origin'] == 'handy' else 'PC'}, {datetime.fromtimestamp(e['ts']):%d.%m. %H:%M}] {e['text']}" for e in recent))
+    return "\n".join(out)
+
+
+# --------------------------------------------------------------------------
 # Erinnerungen & Timer
 # --------------------------------------------------------------------------
 REMINDER_FILE = DATA_DIR / "reminders.json"
@@ -763,10 +913,19 @@ def reminders():
             _reminders["items"] = json.loads(REMINDER_FILE.read_text(encoding="utf-8"))
         except Exception:
             _reminders["items"] = []
+        _reminders["ids"] = {r.get("id") for r in _reminders["items"]}
     return _reminders["items"]
 
 
-def save_reminders():
+def save_reminders(_from_sync=False):
+    now = time.time()
+    if not _from_sync:
+        for r in reminders():
+            r.setdefault("mt", now)
+        for gone in _reminders.get("ids", set()) - {r.get("id") for r in reminders()}:
+            if gone:
+                sync_tomb("rem", gone, now)              # erledigt/gelöscht -> auch auf dem Handy weg
+    _reminders["ids"] = {r.get("id") for r in reminders()}
     try:
         REMINDER_FILE.write_text(json.dumps(reminders(), ensure_ascii=False), encoding="utf-8")
     except OSError as e:
@@ -780,16 +939,51 @@ def _when(ts):
     return f"{day}um {d:%H:%M} Uhr"
 
 
+def parse_when(at):
+    """'15:30' | '9 Uhr' | 'morgen 9:00' | 'übermorgen 8' | '24.12. 18:00' | '2026-12-24 18:00' -> Zeitstempel"""
+    now = datetime.now()
+    a = at.strip().lower()
+    day = now.date()
+    m = re.search(r"(\d{4})-(\d{1,2})-(\d{1,2})", a)
+    explicit = False
+    if m:
+        day = datetime(int(m.group(1)), int(m.group(2)), int(m.group(3))).date(); explicit = True
+        a = a.replace(m.group(0), " ")
+    else:
+        m = re.search(r"(\d{1,2})\.(\d{1,2})\.(\d{2,4})?", a)
+        if m:
+            y = int(m.group(3)) if m.group(3) else now.year
+            y = y + 2000 if y < 100 else y
+            day = datetime(y, int(m.group(2)), int(m.group(1))).date(); explicit = True
+            if not m.group(3) and day < now.date():
+                day = day.replace(year=now.year + 1)
+            a = a.replace(m.group(0), " ")
+        elif "übermorgen" in a or "uebermorgen" in a:
+            day = (now + timedelta(days=2)).date(); explicit = True
+        elif "morgen" in a:
+            day = (now + timedelta(days=1)).date(); explicit = True
+    t = re.search(r"(\d{1,2})(?:[:.](\d{2}))?\s*(?:uhr)?", a)
+    if not t:
+        if not explicit:
+            return None
+        hh, mm = 9, 0                                     # nur Datum -> 9 Uhr
+    else:
+        hh, mm = int(t.group(1)) % 24, int(t.group(2) or 0)
+    d = datetime(day.year, day.month, day.day, hh, mm)
+    ts = d.timestamp()
+    if not explicit and ts <= time.time():
+        ts += 86400                                       # Uhrzeit schon vorbei -> morgen
+    return ts
+
+
 def t_set_reminder(text: str, minutes: float = None, at: str = None, call: bool = False):
     now = time.time()
     if minutes not in (None, ""):
         due = now + max(0.1, float(minutes)) * 60
     elif at:
-        m = re.match(r"^\s*(\d{1,2})(?::|\.|\s*uhr\s*)?(\d{2})?", str(at), re.I)
-        if not m:
-            return "Fehler: Uhrzeit nicht verstanden (Format HH:MM)."
-        d = datetime.now().replace(hour=int(m.group(1)) % 24, minute=int(m.group(2) or 0), second=0, microsecond=0)
-        due = d.timestamp() + (86400 if d.timestamp() <= now else 0)
+        due = parse_when(str(at))
+        if due is None:
+            return "Fehler: Zeitpunkt nicht verstanden (z. B. '15:30', 'morgen 9:00' oder '24.12. 18:00')."
     else:
         return "Fehler: Wann soll ich erinnern? (minutes oder at)"
     item = {"id": uuid.uuid4().hex[:8], "text": (text or "Timer").strip()[:200], "due": due}
@@ -986,6 +1180,8 @@ async def reminder_loop():
             text = f"Sir, Sie wollten erinnert werden: {r['text']}"
             if r.get("call"):                       # Erinnerung per Anruf (Handy-App, sonst Telefon)
                 asyncio.create_task(call_user(f"Sie wollten erinnert werden: {r['text']}", "Erinnerung"))
+            elif RELAY["r"]:                         # sonst als Benachrichtigung aufs Handy
+                asyncio.create_task(RELAY["r"].send({"t": "reminder", "text": r["text"]}))
             for i, send in enumerate(list(CLIENT_SENDS.values())):
                 try:
                     await send({"type": "reminder", "text": r["text"]})
@@ -1015,6 +1211,11 @@ LAST_POWER = {"ts": 0.0}
 
 def log_action(name, inp, result):
     """Jede ausgeführte Aktion landet in %APPDATA%\\Nova\\actions.log."""
+    if name in SYNC_LOG_TOOLS and isinstance(result, str) and not re.match(r"^(Fehler|Unbekannt|Fehlende)", result):
+        try:
+            sync_log(result if name != "anruf" else f"Anruf: {result}")
+        except Exception:
+            pass
     try:
         args = json.dumps(inp or {}, ensure_ascii=False)[:300]
         res = (result if isinstance(result, str) else "[Bild/Daten]").replace("\n", " ")[:200]
@@ -1364,6 +1565,9 @@ Benutzerordner: {Path.home()}"""
         p += ("\nIst eine Aufgabe für dich zu schwierig (tiefere Recherche, Programmieren, ausführliche Analyse), "
               "rufe 'schwierige_aufgabe' auf, statt zu raten.")
     dynamic = f"Aktuelle Zeit: {now_de()} Uhr."
+    sp = sync_prompt()
+    if sp:
+        dynamic += "\n" + sp
     city = cfg("SEARCH_CITY")
     if city:
         dynamic += f" Der Nutzer wohnt in/bei {city}."
@@ -2707,6 +2911,16 @@ async def phone_events(after: int = 0, wait: float = 20):
     return JSONResponse({"events": evs, "last": st["seq"]})
 
 
+@app.post("/phone/sync2")
+async def phone_sync2(req: Request):
+    """Abgleich Gedächtnis/Termine/Protokoll mit der Handy-App (Heimnetz)."""
+    d = await req.json()
+    n = sync_merge(d.get("data") or {})
+    out = sync_export(d.get("since") or 0)
+    out["merged"] = n
+    return JSONResponse(out)
+
+
 @app.post("/phone/confirm")
 async def phone_confirm(req: Request):
     data = await req.json()
@@ -2824,6 +3038,11 @@ async def relay_message(obj):
             await asyncio.sleep(delay)
             await call_user("Das ist Ihr Testanruf, Sir. Wenn Sie mich hören, funktioniert alles.", "Test", mode)
         asyncio.create_task(later())
+    elif kind == "sync2":                        # Abgleich über die Fernverbindung (Antwort als verschlüsselte Datei)
+        sync_merge(obj.get("data") or {})
+        if obj.get("last", True):
+            blob = json.dumps(sync_export(obj.get("since") or 0), ensure_ascii=False).encode()
+            await r.send_file({"t": "sync2_data", "rid": obj.get("rid") or obj.get("id")}, blob)
     elif kind == "phone_result":                 # Ergebnis eines Handy-Befehls
         fut = PHONE_CMDS.get(obj.get("rid"))
         if fut and not fut.done():
@@ -3095,6 +3314,25 @@ async def personality_open():
 @app.get("/reminders")
 async def reminder_list():
     return JSONResponse(sorted(reminders(), key=lambda r: r["due"]))
+
+
+@app.get("/sync/overview")
+async def sync_overview():
+    """Gemeinsame Termine + was zuletzt (PC/Handy) erledigt wurde – für die Einstellungen."""
+    up = sorted((r for r in reminders() if r.get("due", 0) > time.time()), key=lambda r: r["due"])
+    return JSONResponse({"reminders": [{"id": r.get("id"), "text": r["text"], "when": _when(r["due"]), "call": bool(r.get("call")),
+                                        "origin": r.get("origin") or "pc"} for r in up],
+                         "log": [{"text": e["text"], "origin": e["origin"], "when": datetime.fromtimestamp(e["ts"]).strftime("%d.%m. %H:%M")}
+                                 for e in sync_data()["log"][-10:]][::-1]})
+
+
+@app.post("/reminders/delete")
+async def reminder_delete(req: Request):
+    rid = (await req.json()).get("id")
+    items = reminders()
+    items[:] = [r for r in items if r.get("id") != rid]
+    save_reminders()
+    return await sync_overview()
 
 
 @app.get("/usage")

@@ -152,6 +152,8 @@ public class NovaCallService extends Service {
                         showCall(this, obj);
                     } else if ("phone_cmd".equals(t)) {          // Nova am PC steuert das Handy
                         handleCommand(obj, server, rid, key);
+                    } else if ("reminder".equals(t)) {           // Erinnerung/Termin von Nova am PC
+                        showReminder(this, obj.optString("text"));
                     }
                 }
             } catch (Exception e) {
@@ -179,6 +181,23 @@ public class NovaCallService extends Service {
                 }
             } catch (Exception ignored) {}
         }).start();
+    }
+
+    static void showReminder(Context ctx, String text) {
+        createChannels(ctx);
+        Intent open = new Intent(ctx, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        PendingIntent pi = PendingIntent.getActivity(ctx, 7, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification n = new NotificationCompat.Builder(ctx, CH_ACTION)
+                .setSmallIcon(android.R.drawable.ic_popup_reminder)
+                .setContentTitle("Nova – Erinnerung")
+                .setContentText(text)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .build();
+        ctx.getSystemService(NotificationManager.class).notify(500 + (int) (System.currentTimeMillis() % 400), n);
     }
 
     /** Klingeln lassen (vom Dienst bei Anrufen vom PC, oder als Test aus der App). */

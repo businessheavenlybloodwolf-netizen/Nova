@@ -140,6 +140,16 @@ Das Handy wird zur Fernbedienung für Nova auf Ihrem PC (der PC muss an sein).
 Nova ist dann nur für Ihre eigenen Tailscale-Geräte erreichbar (nicht öffentlich im Internet) und
 zusätzlich mit PIN geschützt. "Neue PIN" meldet alle Handys ab.
 
+PC UND HANDY TEILEN SICH ALLES
+-----------------------------
+Sind PC und Handy-App gekoppelt, gleichen sie automatisch ab – im WLAN direkt, unterwegs über die Fernverbindung:
+ - Gedächtnis: was sich eine Nova merkt oder vergisst, weiß/vergisst die andere auch.
+ - Termine & Erinnerungen ("Erinnere mich morgen um 9 an …", "Termin am 24.12. um 18 Uhr …"): egal wo angelegt,
+   stehen sie auf beiden Seiten. Ausgelöst werden sie am PC; aufs Handy kommt eine Benachrichtigung bzw. ein
+   Anruf (wenn "mit Anruf"). Ist der PC aus, erinnert die App selbst (solange sie offen ist).
+ - "Was wurde gemacht": beide kennen das gemeinsame Protokoll ("Was hast du vorhin am PC gemacht?").
+Ansehen: am PC ⚙ -> Persönlichkeit & Gedächtnis; in der App ⚙ -> Gedächtnis ("↻ Jetzt abgleichen").
+
 ANRUFE – NOVA RUFT SIE AN
 -------------------------
 Nova klingelt mit einem eigenen Klingelton (Glockenspiel). Ändern: Android-Einstellungen -> Apps -> Nova ->

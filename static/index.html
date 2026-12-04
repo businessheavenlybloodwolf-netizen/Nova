@@ -242,6 +242,7 @@
   <div class="row" style="margin-top:0;gap:14px"><button class="small" id="editPersona">Persönlichkeit bearbeiten ↗</button>
     <label><input type="checkbox" id="sMemory"> Gedächtnis an</label></div>
   <div id="memList" class="usage"></div>
+  <div id="syncList" class="usage" style="font-size:13px"></div>
   <div class="row"><input type="checkbox" id="sConvo"> Gesprächsmodus: nach Novas Antwort ohne Codewort weiter zuhören –
     Ende nach <input type="text" id="sConvoTime" inputmode="numeric" style="width:44px!important;padding:4px!important"> s Stille oder „tschüss“</div>
   <span class="field">Overlay (Partikel-Kugel über allen Programmen)</span>
@@ -1227,9 +1228,28 @@ function loadMemory() {
     });
   }).catch(() => {});
 }
+function loadSync() {
+  fetch('/sync/overview').then(r => r.json()).then(d => {
+    const box = $('syncList'); box.innerHTML = '';
+    const h = t => { const e = document.createElement('div'); e.style.cssText = 'font-weight:600;margin:4px 0 2px'; e.textContent = t; box.append(e); };
+    h('Termine & Erinnerungen (mit der Handy-App abgeglichen)');
+    if (!d.reminders.length) box.append('Keine.');
+    d.reminders.forEach(r => {
+      const row = document.createElement('div'); row.className = 'mem';
+      const t = document.createElement('span'); t.textContent = `${r.origin === 'handy' ? '📱' : '🖥'} ${r.when}: ${r.text}${r.call ? ' 📞' : ''}`;
+      const x = document.createElement('button'); x.textContent = '✕'; x.title = 'Löschen';
+      x.onclick = () => fetch('/reminders/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: r.id }) }).then(loadSync);
+      row.append(t, x); box.append(row);
+    });
+    if (d.log.length) {
+      h('Zuletzt erledigt (PC 🖥 und Handy 📱)');
+      d.log.forEach(e => { const r = document.createElement('div'); r.style.opacity = '.8'; r.textContent = `${e.origin === 'handy' ? '📱' : '🖥'} ${e.when} – ${e.text}`; box.append(r); });
+    }
+  }).catch(() => {});
+}
 $('editPersona').onclick = () => fetch('/personality/open', { method: 'POST' }).then(r => r.json())
   .then(r => { if (!r.ok) alert('Konnte die Datei nicht öffnen: ' + r.error); });
-$('setBtn').onclick = () => { openSettings(); refreshUpdateInfo(false); fillDevices(); loadRemote(); loadPhone(); loadCalls(); };
+$('setBtn').onclick = () => { openSettings(); refreshUpdateInfo(false); fillDevices(); loadRemote(); loadPhone(); loadCalls(); loadSync(); };
 
 /* ================= Geräteauswahl ================= */
 async function fillDevices() {

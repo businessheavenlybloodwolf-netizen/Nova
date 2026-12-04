@@ -318,18 +318,153 @@ function addUsage(model, u) {
 function showCost() { const u = usage(); $('cost').textContent = u.usd ? `$${u.usd.toFixed(u.usd < 1 ? 3 : 2)}` : ''; }
 showCost();
 
-/* ================= Gedächtnis (Handy) ================= */
-const notes = () => store.get('notes', []);
+/* ================= Gedächtnis, Termine, Protokoll (mit Nova am PC abgeglichen) ================= */
+const nowS = () => Date.now() / 1000;
+const rnd = () => Math.random().toString(36).slice(2, 12);
+const normTxt = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+function SY() { return { memory: [], reminders: [], tomb: {}, log: [], since: 0, lastPush: 0, ...store.get('sync', {}) }; }
+function sySave(d) { d.log = d.log.slice(-200); store.set('sync', d); }
+(function migrateNotes() {                                   // ältere Version: einfache Liste -> Einträge mit Kennung
+  const old = store.get('notes', null);
+  if (!old || !old.length) return;
+  const d = SY(), t = nowS();
+  for (const f of old) if (!d.memory.some(m => normTxt(m.fact) === normTxt(f))) d.memory.push({ id: 'h' + rnd(), fact: f, mt: t });
+  sySave(d); store.set('notes', []);
+})();
+let dirtyTimer = null;
+function markDirty() { clearTimeout(dirtyTimer); dirtyTimer = setTimeout(() => syncNow().catch(() => {}), 2000); }
+function addMemory(fact) {
+  const d = SY(); fact = String(fact || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  if (!fact || d.memory.some(m => normTxt(m.fact) === normTxt(fact))) return false;
+  d.memory.push({ id: 'h' + rnd(), fact, mt: nowS() }); sySave(d); markDirty(); return true;
+}
+function forgetMemory(pred) {
+  const d = SY(), t = nowS(), gone = d.memory.filter(pred);
+  for (const m of gone) d.tomb['mem:' + m.id] = t;
+  d.memory = d.memory.filter(m => !pred(m)); sySave(d); if (gone.length) markDirty(); return gone;
+}
+function phoneLog(text) {
+  const d = SY(); d.log.push({ id: rnd(), ts: nowS(), origin: 'handy', text: String(text).replace(/\s+/g, ' ').slice(0, 180) }); sySave(d); markDirty();
+}
+// "15:30" | "morgen 9:00" | "übermorgen 8" | "24.12. 18:00" | "2026-12-24 18:00" -> Sekunden
+function parseWhen(at) {
+  const now = new Date(); let a = String(at || '').toLowerCase().trim(), day = new Date(now), explicit = false, m;
+  if ((m = a.match(/(\d{4})-(\d{1,2})-(\d{1,2})/))) { day = new Date(+m[1], +m[2] - 1, +m[3]); explicit = true; a = a.replace(m[0], ' '); }
+  else if ((m = a.match(/(\d{1,2})\.(\d{1,2})\.(\d{2,4})?/))) {
+    let y = m[3] ? +m[3] : now.getFullYear(); if (y < 100) y += 2000;
+    day = new Date(y, +m[2] - 1, +m[1]); explicit = true; a = a.replace(m[0], ' ');
+    if (!m[3] && day < new Date(now.getFullYear(), now.getMonth(), now.getDate())) day.setFullYear(y + 1);
+  } else if (/übermorgen|uebermorgen/.test(a)) { day.setDate(day.getDate() + 2); explicit = true; }
+  else if (/morgen/.test(a)) { day.setDate(day.getDate() + 1); explicit = true; }
+  const t = a.match(/(\d{1,2})(?:[:.](\d{2}))?\s*(?:uhr)?/);
+  if (!t && !explicit) return null;
+  const d = new Date(day.getFullYear(), day.getMonth(), day.getDate(), t ? +t[1] % 24 : 9, t ? +(t[2] || 0) : 0);
+  let ts = d.getTime() / 1000;
+  if (!explicit && ts <= nowS()) ts += 86400;
+  return ts;
+}
+const whenTxt = ts => { const d = new Date(ts * 1000), n = new Date(); const diff = Math.round((new Date(d.toDateString()) - new Date(n.toDateString())) / 864e5);
+  return (diff === 0 ? 'heute' : diff === 1 ? 'morgen' : d.toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric' })) + ' um ' + d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + ' Uhr'; };
+function addReminder(text, due, call) {
+  const d = SY(); const r = { id: 'h' + rnd(), text: String(text || 'Erinnerung').slice(0, 200), due, mt: nowS(), origin: 'handy' };
+  if (call) r.call = true;
+  d.reminders.push(r); sySave(d); scheduleLocalReminders(); markDirty(); return r;
+}
+// Solange der PC eine Erinnerung noch nicht kennt, erinnert die App selbst (wenn sie offen ist)
+const localTimers = {};
+function scheduleLocalReminders() {
+  const d = SY();
+  for (const r of d.reminders) {
+    if (r.pcAck || localTimers[r.id] || r.due * 1000 - Date.now() > 864e5) continue;
+    localTimers[r.id] = setTimeout(() => {
+      const cur = SY(); const still = cur.reminders.find(x => x.id === r.id);
+      if (!still || still.pcAck) return;
+      addMsg('bot', '⏰ ' + r.text); sayText('Sir, Ihre Erinnerung: ' + r.text);
+      try { if (window.Notification && Notification.permission === 'granted') new Notification('Nova', { body: r.text, icon: 'icon-192.png' }); } catch {}
+      cur.reminders = cur.reminders.filter(x => x.id !== r.id); cur.tomb['rem:' + r.id] = nowS(); sySave(cur); markDirty();
+    }, Math.max(0, r.due * 1000 - Date.now()));
+  }
+}
+function mergeIncoming(d, res) {
+  for (const [k, v] of Object.entries(res.tomb || {})) if (v > (d.tomb[k] || 0)) d.tomb[k] = v;
+  const dead = (k, mt) => (d.tomb[k] || 0) >= (mt || 0);
+  for (const m of res.memory || []) {
+    if (dead('mem:' + m.id, m.mt)) continue;
+    const ex = d.memory.find(x => x.id === m.id);
+    if (ex) { if ((m.mt || 0) > (ex.mt || 0)) Object.assign(ex, m); }
+    else if (!d.memory.some(x => normTxt(x.fact) === normTxt(m.fact))) d.memory.push(m);
+  }
+  d.memory = d.memory.filter(m => !dead('mem:' + m.id, m.mt));
+  for (const r of res.reminders || []) {
+    if (dead('rem:' + r.id, r.mt)) continue;
+    const ex = d.reminders.find(x => x.id === r.id);
+    if (ex) { if ((r.mt || 0) >= (ex.mt || 0)) Object.assign(ex, r); ex.pcAck = true; }
+    else d.reminders.push({ ...r, pcAck: true });
+  }
+  d.reminders = d.reminders.filter(r => !dead('rem:' + r.id, r.mt) && r.due > nowS() - 3600);
+  const have = new Set(d.log.map(e => e.id));
+  for (const e of res.log || []) if (!have.has(e.id)) d.log.push(e);
+  d.log.sort((a, b) => a.ts - b.ts);
+}
+let syncing = false;
+async function syncNow() {
+  if (!pc || syncing) return false;
+  syncing = true;
+  try {
+    const d = SY(), pushAt = nowS(), lp = d.lastPush || 0;
+    const data = { memory: d.memory.filter(m => (m.mt || 0) > lp), reminders: d.reminders.filter(r => (r.mt || 0) > lp).map(({ pcAck, ...r }) => r),
+      tomb: Object.fromEntries(Object.entries(d.tomb).filter(([, v]) => v > lp)), log: d.log.filter(e => e.origin === 'handy' && e.ts > lp) };
+    let res = null;
+    if (pcOnline) {
+      const r = await pcFetch('/phone/sync2', { method: 'POST', body: JSON.stringify({ since: d.since || 0, data }) }, 15000);
+      if (r.ok) res = await r.json();
+    } else if (hasRelay()) res = await relaySync2(d.since || 0, data);
+    if (!res) return false;
+    const cur = SY();                                  // inzwischen Neues? auf dem neuesten Stand zusammenführen
+    for (const r of cur.reminders) if ((r.mt || 0) <= pushAt) r.pcAck = true;
+    mergeIncoming(cur, res);
+    cur.since = res.now; cur.lastPush = pushAt; sySave(cur);
+    scheduleLocalReminders();
+    if ($('settings').style.display === 'block') renderNotes();
+    return true;
+  } catch (e) { console.warn('Abgleich', e); return false; }
+  finally { syncing = false; }
+}
 function renderNotes() {
-  const n = notes(), box = $('notes'); box.innerHTML = '';
-  if (!n.length && !cfg.memory) { box.textContent = 'Noch nichts gemerkt. Sagen Sie z. B. „Merk dir, dass …“.'; return; }
-  if (cfg.memory) { const p = document.createElement('div'); p.textContent = 'Vom PC übernommen: ' + cfg.memory.slice(0, 300) + (cfg.memory.length > 300 ? ' …' : ''); box.append(p); }
-  n.forEach((f, i) => {
-    const row = document.createElement('div'); row.style.margin = '4px 0';
-    const x = document.createElement('button'); x.className = 'btn sec'; x.style.cssText = 'padding:2px 8px;margin:0 6px 0 0'; x.textContent = '✕';
-    x.onclick = () => { const a = notes(); a.splice(i, 1); store.set('notes', a); renderNotes(); };
-    row.append(x, f); box.append(row);
-  });
+  const d = SY(), box = $('notes'); box.innerHTML = '';
+  const head = t => { const h = document.createElement('div'); h.style.cssText = 'margin:8px 0 2px;opacity:.85;font-weight:600'; h.textContent = t; box.append(h); };
+  const row = (txt, onDel) => {
+    const r = document.createElement('div'); r.style.margin = '4px 0';
+    const x = document.createElement('button'); x.className = 'btn sec'; x.style.cssText = 'padding:2px 8px;margin:0 6px 0 0'; x.textContent = '✕'; x.onclick = onDel;
+    r.append(x, txt); box.append(r);
+  };
+  const sync = document.createElement('div');
+  sync.textContent = pc ? (d.since ? `Mit Nova am PC abgeglichen: ${new Date(d.since * 1000).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}` : 'Noch nicht mit dem PC abgeglichen.') : 'Nicht mit einem PC gekoppelt.';
+  box.append(sync);
+  if (pc) { const b = document.createElement('button'); b.className = 'btn sec'; b.textContent = '↻ Jetzt abgleichen'; b.onclick = async () => { b.textContent = 'Gleiche ab …'; const ok = await syncNow(); b.textContent = ok ? '✓ Abgeglichen' : '✗ PC nicht erreichbar'; }; box.append(b); }
+  const up = d.reminders.filter(r => r.due > nowS()).sort((a, b) => a.due - b.due);
+  head(`Termine & Erinnerungen (${up.length})`);
+  if (!up.length) box.append('Keine.');
+  for (const r of up) row(`${whenTxt(r.due)}: ${r.text}${r.call ? ' 📞' : ''}`, () => {
+    const c = SY(); c.reminders = c.reminders.filter(x => x.id !== r.id); c.tomb['rem:' + r.id] = nowS(); sySave(c); markDirty(); renderNotes(); });
+  head(`Gedächtnis (${d.memory.length})`);
+  if (!d.memory.length && !cfg.memory) box.append('Noch nichts gemerkt. Sagen Sie z. B. „Merk dir, dass …“.');
+  for (const m of d.memory) row(m.fact, () => { forgetMemory(x => x.id === m.id); renderNotes(); });
+  const recent = d.log.slice(-8).reverse();
+  if (recent.length) {
+    head('Zuletzt erledigt (PC und Handy)');
+    for (const e of recent) { const r = document.createElement('div'); r.style.cssText = 'margin:2px 0;opacity:.8'; r.textContent = `${e.origin === 'handy' ? '📱' : '🖥'} ${new Date(e.ts * 1000).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })} – ${e.text}`; box.append(r); }
+  }
+}
+function syncPromptText() {
+  const d = SY(), out = [];
+  const mem = d.memory.length ? d.memory.map(m => '- ' + m.fact).join('\n') : (cfg.memory || '');
+  if (mem) out.push('Was du über den Nutzer weißt:\n' + mem);
+  const up = d.reminders.filter(r => r.due > nowS()).sort((a, b) => a.due - b.due).slice(0, 6);
+  if (up.length) out.push('Anstehende Termine/Erinnerungen:\n' + up.map(r => `- ${whenTxt(r.due)}: ${r.text}`).join('\n'));
+  const rec = d.log.filter(e => e.ts > nowS() - 3 * 86400).slice(-8);
+  if (rec.length) out.push('Zuletzt erledigt (PC und Handy-App teilen das):\n' + rec.map(e => `- [${e.origin === 'handy' ? 'Handy' : 'PC'}, ${new Date(e.ts * 1000).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}] ${e.text}`).join('\n'));
+  return out.join('\n');
 }
 
 /* ================= Gehirn unterwegs: Claude direkt ================= */
@@ -347,11 +482,11 @@ function systemBlocks() {
   const rules = `Du läufst gerade als App auf dem Handy des Nutzers (unterwegs). Die Eingaben kommen oft aus einer Spracherkennung und können Hörfehler enthalten – interpretiere sie sinnvoll.
 ${hasRelay() ? 'Für alles, was den PC zu Hause betrifft, nutzt du "pc_auftrag" – Nova am PC erledigt es und meldet das Ergebnis.' : 'Den PC kannst du von hier aus nicht steuern. Möchte der Nutzer etwas am PC, sag ihm kurz, dass das klappt, sobald das Handy zu Hause im WLAN ist.'}
 Für aktuelle Infos (Nachrichten, Wetter, Preise, Öffnungszeiten, Ergebnisse) suchst du im Web und fasst in eigenen Worten zusammen, gesprochen in 2-4 Sätzen, ohne Links vorzulesen.
-${canPhone() ? 'Mit "handy" steuerst du dieses Handy (Apps öffnen, anrufen, Wecker, Timer, Navigation, Lautstärke, Lautlos, Taschenlampe, Musik, Akku). SMS/WhatsApp bereitest du nur vor – senden tippt der Nutzer selbst.\n' : ''}Mit "merken" speicherst du dauerhaft etwas über den Nutzer, wenn er darum bittet oder es offensichtlich wichtig ist. Mit "erinnerung" stellst du eine Erinnerung (klappt nur, solange die App offen ist – sag das dazu).`;
+${canPhone() ? 'Mit "handy" steuerst du dieses Handy (Apps öffnen, anrufen, Wecker, Timer, Navigation, Lautstärke, Lautlos, Taschenlampe, Musik, Akku). SMS/WhatsApp bereitest du nur vor – senden tippt der Nutzer selbst.\n' : ''}Mit "merken" speicherst du dauerhaft etwas über den Nutzer, wenn er darum bittet oder es offensichtlich wichtig ist, mit "vergessen" löschst du es. Mit "erinnerung" legst du Termine und Erinnerungen an (in X Minuten oder zu einem Zeitpunkt; anrufen=true, wenn Nova dann anrufen soll). Gedächtnis, Termine und was erledigt wurde, gleicht die App mit Nova am PC ab.`;
   const dyn = [`Aktuelle Zeit: ${new Date().toLocaleString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })} Uhr.`];
   if (cfg.city) dyn.push(`Der Nutzer wohnt in/bei ${cfg.city}.`);
-  const mem = [cfg.memory, ...notes().map(n => '- ' + n)].filter(Boolean).join('\n');
-  if (mem) dyn.push('Was du über den Nutzer weißt:\n' + mem);
+  const sp = syncPromptText();
+  if (sp) dyn.push(sp);
   return [{ type: 'text', text: personalityText() + '\n\n' + rules, cache_control: { type: 'ephemeral', ttl: '1h' } },
           { type: 'text', text: dyn.join('\n') }];
 }
@@ -363,10 +498,12 @@ function tools(model) {
   const phoneTool = canPhone() ? [{ name: 'handy', description: HANDY_DESC,
     input_schema: { type: 'object', properties: HANDY_PROPS, required: ['aktion'], additionalProperties: false } }] : [];
   return [ws, ...pcTool, ...phoneTool,
-    { name: 'merken', description: 'Merkt sich dauerhaft eine Information über den Nutzer (z. B. Vorlieben, Namen, Termine).',
+    { name: 'merken', description: 'Merkt sich dauerhaft eine Information über den Nutzer (z. B. Vorlieben, Namen).',
       input_schema: { type: 'object', properties: { fakt: { type: 'string', description: 'kurzer Satz' } }, required: ['fakt'], additionalProperties: false } },
-    { name: 'erinnerung', description: 'Erinnert den Nutzer nach einigen Minuten an etwas (nur solange die App offen ist).',
-      input_schema: { type: 'object', properties: { minuten: { type: 'number' }, text: { type: 'string' } }, required: ['minuten', 'text'], additionalProperties: false },
+    { name: 'vergessen', description: 'Löscht Gemerktes, das zu "was" passt.',
+      input_schema: { type: 'object', properties: { was: { type: 'string' } }, required: ['was'], additionalProperties: false } },
+    { name: 'erinnerung', description: "Legt einen Termin/eine Erinnerung an: in minuten Minuten ODER zeit ('15:30', 'morgen 9:00', '24.12. 18:00'). anrufen=true: Nova ruft dann an. Wird mit Nova am PC abgeglichen.",
+      input_schema: { type: 'object', properties: { text: { type: 'string' }, minuten: { type: 'number' }, zeit: { type: 'string' }, anrufen: { type: 'boolean' } }, required: ['text'], additionalProperties: false },
       cache_control: { type: 'ephemeral', ttl: '1h' } }];
 }
 async function runTool(name, input) {
@@ -374,18 +511,28 @@ async function runTool(name, input) {
   if (name === 'handy') return await runHandy(input);
   if (name === 'merken') {
     const f = String(input.fakt || '').trim().slice(0, 300);
-    if (f) { const a = notes(); a.push(f); store.set('notes', a.slice(-80)); addMsg('tool', '🧠 gemerkt: ' + f); }
-    return 'Gespeichert.';
+    if (!f) return 'Was soll ich mir merken?';
+    if (!addMemory(f)) return 'Wusste ich schon.';
+    addMsg('tool', '🧠 gemerkt: ' + f); phoneLog('Gemerkt: ' + f);
+    return 'Gespeichert (wird mit Nova am PC abgeglichen).';
+  }
+  if (name === 'vergessen') {
+    const words = normTxt(input.was).split(' ').filter(w => w.length > 2);
+    const gone = words.length ? forgetMemory(m => words.every(w => normTxt(m.fact).includes(w))) : [];
+    if (gone.length) { addMsg('tool', '🧠 vergessen: ' + gone.map(m => m.fact).join('; ')); phoneLog('Vergessen: ' + gone.map(m => m.fact).join('; ')); }
+    return gone.length ? 'Vergessen: ' + gone.map(m => m.fact).join('; ') : 'Dazu hatte ich mir nichts gemerkt.';
   }
   if (name === 'erinnerung') {
-    const min = Math.max(0.1, Math.min(Number(input.minuten) || 1, 24 * 60)), text = String(input.text || 'Erinnerung');
-    setTimeout(() => {
-      addMsg('bot', '⏰ ' + text); sayText('Sir, Ihre Erinnerung: ' + text);
-      try { if (Notification.permission === 'granted') new Notification('Nova', { body: text, icon: 'icon-192.png' }); } catch {}
-    }, min * 60000);
+    const text = String(input.text || 'Erinnerung').slice(0, 200);
+    let due = null;
+    if (input.zeit) due = parseWhen(input.zeit);
+    if (!due && input.minuten) due = nowS() + Math.max(0.1, Math.min(Number(input.minuten), 60 * 24 * 365)) * 60;
+    if (!due) return 'Wann soll ich erinnern? (minuten oder zeit)';
+    const r = addReminder(text, due, !!input.anrufen);
     try { if (window.Notification && Notification.permission === 'default') Notification.requestPermission(); } catch {}
-    addMsg('tool', `⏰ Erinnerung in ${Math.round(min)} Min.: ${text}`);
-    return `Erinnerung gestellt (${Math.round(min)} Minuten).`;
+    const msg = `Termin ${whenTxt(due)}: ${text}${r.call ? ' (mit Anruf)' : ''}`;
+    addMsg('tool', '⏰ ' + msg); phoneLog(msg);
+    return msg + (hasRelay() || pc ? ' – wird mit Nova am PC abgeglichen.' : ' – erinnert, solange die App offen ist.');
   }
   return 'Unbekanntes Werkzeug.';
 }
@@ -471,7 +618,12 @@ const canPhone = () => !!(NATIVE && NovaPhone);
 async function runHandy(input) {
   if (!canPhone()) return 'Die Handy-Steuerung gibt es nur in der installierten Nova-App.';
   const { aktion, ...args } = input || {};
-  try { const r = await NovaPhone.run({ action: String(aktion || ''), args }); if (r.text) addMsg('tool', '📱 ' + r.text); return r.text || (r.ok ? 'Erledigt.' : 'Hat nicht geklappt.'); }
+  try {
+    const r = await NovaPhone.run({ action: String(aktion || ''), args });
+    if (r.text) addMsg('tool', '📱 ' + r.text);
+    if (r.ok && r.text && aktion !== 'akku') phoneLog(r.text);
+    return r.text || (r.ok ? 'Erledigt.' : 'Hat nicht geklappt.');
+  }
   catch (e) { return 'Fehler: ' + e.message; }
 }
 
@@ -539,10 +691,12 @@ function gemTools() {
   const decl = [
     { name: 'websuche', description: 'Sucht aktuelle Infos im Internet (Nachrichten, Wetter, Preise, Öffnungszeiten, Ergebnisse, Fakten, die sich ändern können).',
       parameters: { type: 'object', properties: { frage: { type: 'string', description: 'Die Suchfrage, vollständig, mit Ort/Datum falls wichtig' } }, required: ['frage'] } },
-    { name: 'merken', description: 'Merkt sich dauerhaft eine Information über den Nutzer (z. B. Vorlieben, Namen, Termine).',
+    { name: 'merken', description: 'Merkt sich dauerhaft eine Information über den Nutzer (z. B. Vorlieben, Namen).',
       parameters: { type: 'object', properties: { fakt: { type: 'string' } }, required: ['fakt'] } },
-    { name: 'erinnerung', description: 'Erinnert den Nutzer nach einigen Minuten an etwas (nur solange die App offen ist).',
-      parameters: { type: 'object', properties: { minuten: { type: 'number' }, text: { type: 'string' } }, required: ['minuten', 'text'] } }];
+    { name: 'vergessen', description: 'Löscht Gemerktes, das zu "was" passt.',
+      parameters: { type: 'object', properties: { was: { type: 'string' } }, required: ['was'] } },
+    { name: 'erinnerung', description: "Legt einen Termin/eine Erinnerung an: in minuten Minuten ODER zeit ('15:30', 'morgen 9:00', '24.12. 18:00'). anrufen=true: Nova ruft dann an. Wird mit Nova am PC abgeglichen.",
+      parameters: { type: 'object', properties: { text: { type: 'string' }, minuten: { type: 'number' }, zeit: { type: 'string' }, anrufen: { type: 'boolean' } }, required: ['text'] } }];
   if (canPhone()) decl.unshift({ name: 'handy', description: HANDY_DESC,
     parameters: { type: 'object', properties: HANDY_PROPS, required: ['aktion'] } });
   if (hasRelay()) decl.unshift({ name: 'pc_auftrag', description: 'Lässt Nova auf dem PC des Nutzers eine Aufgabe erledigen oder etwas nachsehen (Programme öffnen/schließen, Lautstärke, Dateien, Musik, Herunterfahren, Fragen zum PC …). Der PC ist zu Hause; die Antwort kommt von dort zurück.',
@@ -823,6 +977,7 @@ async function unseal(text, topic) {
   return JSON.parse(new TextDecoder().decode(pt));
 }
 const rid = () => b64u(crypto.getRandomValues(new Uint8Array(9)));
+const rid_ = rid;
 async function relaySend(obj) {
   obj = { id: rid(), ...obj, ts: Date.now(), from: 'phone' };
   let msg = await seal(obj, topicPc());
@@ -894,6 +1049,25 @@ async function relaySync() {
   for (const k of ['city', 'fast', 'strong']) if (got[k]) cfg[k] = got[k];
   if (got.limit && !cfg.limit) cfg.limit = got.limit;
   saveCfg(); applyName(); return true;
+}
+async function relaySync2(since, data) {
+  const rid = rid_(), ctl = new AbortController(), t0 = Math.floor(Date.now() / 1000) - 5;
+  // in Teile aufteilen (eine Nachricht darf höchstens ~4 KB groß sein)
+  const parts = [], cur = () => parts[parts.length - 1];
+  const fresh = () => parts.push({ memory: [], reminders: [], tomb: {}, log: [] });
+  fresh();
+  const size = p => JSON.stringify(p).length;
+  for (const [k, list] of [['memory', data.memory], ['reminders', data.reminders], ['log', data.log]]) for (const it of list) { if (size(cur()) + JSON.stringify(it).length > 2200) fresh(); cur()[k].push(it); }
+  for (const [k, v] of Object.entries(data.tomb)) { if (size(cur()) > 2200) fresh(); cur().tomb[k] = v; }
+  let got = null;
+  const l = relayListen(t0, async o => { if (o.rid === rid && o.t === 'sync2_data') { got = o; return true; } return false; }, 25000, ctl);
+  await new Promise(r => setTimeout(r, 300));
+  for (let i = 0; i < parts.length; i++) await relaySend({ t: 'sync2', rid, since, data: parts[i], last: i === parts.length - 1 });
+  await l;
+  if (!got || !got._att) return null;
+  const raw = await fetchBytes(got._att);
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(0, 12), additionalData: new TextEncoder().encode(topicPh()) }, await rKey(), raw.slice(12));
+  return JSON.parse(new TextDecoder().decode(pt));
 }
 async function relayPing() {
   const id = rid(), ctl = new AbortController(), since = Math.floor(Date.now() / 1000) - 5;
@@ -1157,6 +1331,7 @@ if (!NATIVE && (!SR || !window.isSecureContext)) hint(SERVED_BY_PC ? 'Direkt vom
   if (pc && (justPaired || pcOnline)) await syncFromPc(justPaired);
   else if (pc && hasRelay() && !cfg.key && !cfg.gemKey) relaySync().catch(() => {});
   setupCalls(false); pollCall();
+  scheduleLocalReminders(); syncNow().catch(() => {});
   if (!pc && !cfg.key && !cfg.gemKey) {
     const m = addMsg('tool', NATIVE ? 'Willkommen! Zum Koppeln am PC in Nova ⚙ → „Handy-App“ öffnen und hier tippen, um den QR-Code zu scannen.'
       : 'Willkommen! Koppeln Sie die App einmal zu Hause: am PC in Nova ⚙ → „Handy-App“ → QR-Code scannen.');
@@ -1164,13 +1339,15 @@ if (!NATIVE && (!SR || !window.isSecureContext)) hint(SERVED_BY_PC ? 'Direkt vom
   }
 })();
 setInterval(() => { if (!document.hidden && !pcBusy) checkPc(); }, 20000);
+setInterval(() => { if (!document.hidden && !pcBusy) syncNow().catch(() => {}); }, 120000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(() => syncNow().catch(() => {}), 1500); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkPc(); else stopListening(); });
 if (!NATIVE && 'serviceWorker' in navigator && window.isSecureContext && !SERVED_BY_PC) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 /* ================= QR-Code scannen / Link einfügen ================= */
 async function afterPairing() {
   addMsg('tool', '🔗 Kopplungsdaten übernommen – verbinde …');
-  await checkPc(); await syncFromPc(true); showMode(); setupCalls(true, true);
+  await checkPc(); await syncFromPc(true); showMode(); setupCalls(true, true); syncNow().catch(() => {});
   if ($('settings').style.display === 'block') renderPc();
 }
 async function scanPairing() {
