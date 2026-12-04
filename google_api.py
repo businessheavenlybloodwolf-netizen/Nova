@@ -1,7 +1,10 @@
 """
 Google-Dienste für Nova: Kalender, Gmail, Aufgaben, Drive, Kontakte, YouTube (alle für Privatnutzer kostenlos).
 
-Anmeldung: OAuth 2.0 "Desktop-App" mit eigenem Google-Cloud-Projekt des Nutzers. Der Browser leitet nach der
+Zwei Wege:
+1. Einfach (empfohlen): Google Apps Script – der Nutzer fügt google_apps_script.gs unter script.google.com ein und
+   stellt es als Web-App bereit. Keine Cloud Console nötig; Nova ruft die Web-App mit einem geheimen Schlüssel auf.
+2. Fortgeschritten: OAuth 2.0 "Desktop-App" mit eigenem Google-Cloud-Projekt des Nutzers. Der Browser leitet nach der
 Anmeldung auf Nova selbst zurück (http://127.0.0.1:<port>/). Die Zugangsdaten (Refresh-Token) liegen nur
 lokal in google_token.json.
 """
@@ -53,12 +56,51 @@ class Google:
     def configured(self):
         return bool(self.cfg("GOOGLE_CLIENT_ID") and self.cfg("GOOGLE_CLIENT_SECRET"))
 
+    def script_url(self):
+        u = (self.cfg("GOOGLE_SCRIPT_URL") or "").strip()
+        return u if u.startswith("https://script.google.com/") or u.startswith("https://script.googleusercontent.com/") \
+            or (self.cfg("GOOGLE_SCRIPT_ANY_URL") and u.startswith("http")) else ""
+
     def connected(self):
-        return bool(self.tok.get("refresh_token"))
+        return bool(self.script_url() and self.cfg("GOOGLE_SCRIPT_TOKEN")) or bool(self.tok.get("refresh_token"))
 
     def status(self):
         return {"configured": self.configured(), "connected": self.connected(), "email": self.tok.get("email", ""),
-                "scopes": self.tok.get("scope", "")}
+                "scopes": self.tok.get("scope", ""), "script": bool(self.script_url()),
+                "mode": "script" if self.script_url() else ("oauth" if self.tok.get("refresh_token") else "")}
+
+    # ---------- Apps-Script-Brücke ----------
+    async def _script(self, action, a):
+        args = dict(a)
+        ms = lambda ts: int(ts * 1000)
+        if action == "kalender_termine":
+            start, end = self._range(a.get("zeitraum", "heute"))
+            args.update(start_ms=ms(start.timestamp()), end_ms=ms(end.timestamp()))
+        elif action == "kalender_anlegen":
+            start = self._ts(a.get("start"))
+            if not start:
+                return "Wann soll der Termin sein? (z. B. 'morgen 15:00' oder '24.12. 18:00')"
+            end = self._ts(a.get("ende")) or start + float(a.get("dauer_minuten") or 60) * 60
+            args.update(start_ms=ms(start), end_ms=ms(end))
+        elif action == "aufgabe_anlegen":
+            due = self._ts(a.get("faellig"))
+            if due:
+                args["faellig_ms"] = ms(due)
+        async with httpx.AsyncClient(timeout=60, follow_redirects=True) as c:
+            r = await c.post(self.script_url(), content=json.dumps(
+                {"token": self.cfg("GOOGLE_SCRIPT_TOKEN"), "action": action, "args": args}),
+                headers={"Content-Type": "text/plain;charset=utf-8"})
+        try:
+            d = r.json()
+        except ValueError:
+            if "accounts.google.com" in str(r.url) or "ServiceLogin" in r.text:
+                raise RuntimeError("Die Google-Brücke verlangt eine Anmeldung – bei der Bereitstellung "
+                                   "„Zugriff: Jeder“ wählen und neu bereitstellen.")
+            raise RuntimeError(f"Google-Brücke antwortet nicht wie erwartet (HTTP {r.status_code}). "
+                               "Ist die Web-App-Adresse richtig (endet auf /exec)?")
+        if not d.get("ok"):
+            raise RuntimeError(d.get("text") or "Google-Brücke: unbekannter Fehler")
+        return d.get("text", "")
 
     def auth_url(self, redirect):
         verifier = secrets.token_urlsafe(48)
@@ -113,7 +155,7 @@ class Google:
 
     async def _token(self):
         if not self.connected():
-            raise RuntimeError("Nicht mit Google verbunden (am PC ⚙ → Google → „Mit Google verbinden“).")
+            raise RuntimeError("Nicht mit Google verbunden (am PC ⚙ → Google einrichten).")
         if time.time() < self.tok.get("expires_at", 0) and self.tok.get("access_token"):
             return self.tok["access_token"]
         async with httpx.AsyncClient(timeout=20) as c:
@@ -174,10 +216,12 @@ class Google:
         fn = getattr(self, "a_" + action, None)
         if action not in ACTIONS or not fn:
             return f"Unbekannte Google-Aktion {action}."
+        if self.script_url() and self.cfg("GOOGLE_SCRIPT_TOKEN"):
+            return await self._script(action, a)
         return await fn(a)
 
-    async def a_kalender_termine(self, a):
-        z = str(a.get("zeitraum", "heute")).lower()
+    def _range(self, z):
+        z = str(z or "heute").lower()
         now = datetime.now()
         start = now.replace(hour=0, minute=0, second=0, microsecond=0)
         if "morgen" in z and "über" not in z:
@@ -190,8 +234,12 @@ class Google:
             end = start + timedelta(days=1)
         else:
             ts = self._ts(z)
-            start = datetime.fromtimestamp(ts).replace(hour=0, minute=0) if ts else start
+            start = datetime.fromtimestamp(ts).replace(hour=0, minute=0, second=0, microsecond=0) if ts else start
             end = start + timedelta(days=1)
+        return start, end
+
+    async def a_kalender_termine(self, a):
+        start, end = self._range(a.get("zeitraum", "heute"))
         params = {"timeMin": start.astimezone().isoformat(), "timeMax": end.astimezone().isoformat(), "singleEvents": "true",
                   "orderBy": "startTime", "maxResults": 25}
         if a.get("suche"):

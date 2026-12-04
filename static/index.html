@@ -291,7 +291,28 @@
   <span class="field">Google – Kalender, Gmail, Aufgaben, Drive, Kontakte, YouTube</span>
   <div id="googleBox" class="usage" style="margin-top:0;font-size:13px;line-height:1.55">
     <div id="googleInfo"></div>
-    <details id="googleHelp" style="margin:6px 0"><summary style="cursor:pointer">Einmalige Einrichtung (ca. 5 Minuten, kostenlos)</summary>
+    <details id="gScriptHelp" style="margin:6px 0"><summary style="cursor:pointer"><b>Einfach einrichten (empfohlen, ohne Cloud Console, ca. 3 Minuten)</b></summary>
+      <ol style="margin:6px 0 0 18px;padding:0">
+        <li><a href="https://script.google.com/home/projects/create" target="_blank">script.google.com → Neues Projekt öffnen ↗</a>
+          (normale Google-Anmeldung, wie bei Gmail).</li>
+        <li>Den vorhandenen Code im Editor komplett löschen, dann <button class="small" id="gCopy">Nova-Skript kopieren</button> und dort einfügen
+          (Strg+V). Oben auf 💾 Speichern.</li>
+        <li>Optional für Aufgaben, Kontakte, YouTube: links bei „Dienste“ auf <b>+</b> → „Tasks API“, „People API“,
+          „YouTube Data API“ jeweils hinzufügen.</li>
+        <li>Oben rechts <b>„Bereitstellen“ → „Neue Bereitstellung“</b> → Zahnrad → <b>„Web-App“</b>.
+          „Ausführen als: <b>Ich</b>“, „Zugriff: <b>Jeder</b>“ → „Bereitstellen“.</li>
+        <li>Google fragt nach Zugriff → Konto wählen → bei „Google hat diese App nicht überprüft“: „Erweitert“ →
+          „Zu Unbenanntes Projekt wechseln“ (es ist Ihr eigenes Skript) → „Zulassen“.</li>
+        <li>Die <b>Web-App-URL</b> (endet auf <code>/exec</code>) kopieren, unten einfügen → „Speichern &amp; testen“.</li>
+      </ol>
+      <div style="opacity:.7;margin-top:4px">Sicherheit: Das Skript läuft nur in Ihrem Google-Konto und antwortet nur mit dem geheimen
+        Schlüssel, der schon im kopierten Code steht. Nicht weitergeben.</div></details>
+    <div class="row" style="gap:8px;flex-wrap:wrap">
+      <input id="gScriptUrl" placeholder="Web-App-URL (https://script.google.com/macros/s/…/exec)" style="flex:1;min-width:260px">
+      <button class="small" id="gScriptSave">Speichern &amp; testen</button>
+    </div>
+    <details id="gAdv" style="margin:8px 0 0"><summary style="cursor:pointer;opacity:.8">Fortgeschritten: eigenes Google-Cloud-Projekt (OAuth)</summary>
+    <details id="googleHelp" style="margin:6px 0" open><summary style="cursor:pointer">Einmalige Einrichtung (ca. 5 Minuten, kostenlos)</summary>
       <ol style="margin:6px 0 0 18px;padding:0">
         <li><a href="https://console.cloud.google.com/projectcreate" target="_blank">Google-Cloud-Projekt anlegen ↗</a> (Name z. B. „Nova“).</li>
         <li>Schnittstellen aktivieren (jeweils „Aktivieren“ klicken):
@@ -314,6 +335,9 @@
     </div>
     <div class="row" style="gap:8px;flex-wrap:wrap">
       <button class="small" id="gConnect">Mit Google verbinden</button>
+    </details>
+    <div class="row" style="gap:8px;flex-wrap:wrap">
+      <button class="small" id="gTest" style="display:none">Testen</button>
       <button class="small" id="gDisconnect" style="display:none">Trennen</button>
     </div>
   </div>
@@ -991,10 +1015,13 @@ $('ttsTest').onclick = async () => {
 function showGoogle(g) {
   $('gClientId').value = g.clientId || ''; $('gSecret').value = ''; $('gSecret').placeholder = g.hasSecret ? 'Clientschlüssel (gespeichert)' : 'Clientschlüssel';
   $('gDisconnect').style.display = g.connected ? '' : 'none';
-  $('gConnect').textContent = g.connected ? 'Neu verbinden' : 'Mit Google verbinden';
-  $('googleInfo').textContent = g.connected ? `✓ Verbunden mit ${g.email || 'Ihrem Google-Konto'} – Nova kann Kalender, Gmail, Aufgaben, Drive, Kontakte und YouTube nutzen (auch über die Handy-App).`
-    : g.configured ? 'Noch nicht verbunden – „Mit Google verbinden“ klicken.' : 'Noch nicht eingerichtet – siehe Anleitung.';
-  $('googleHelp').open = !g.configured;
+  $('gTest').style.display = g.connected ? '' : 'none';
+  $('gScriptUrl').value = g.scriptUrl || '';
+  $('gConnect').textContent = g.mode === 'oauth' ? 'Neu verbinden' : 'Mit Google verbinden';
+  $('googleInfo').textContent = g.connected ? `✓ Verbunden${g.mode === 'script' ? ' über Ihr Apps-Script' : ' mit ' + (g.email || 'Ihrem Google-Konto')} – Nova kann Kalender, Gmail, Aufgaben, Drive, Kontakte und YouTube nutzen (auch über die Handy-App).`
+    : g.configured ? 'Noch nicht verbunden – „Mit Google verbinden“ klicken.' : 'Noch nicht eingerichtet – am einfachsten über „Einfach einrichten“ unten.';
+  $('gScriptHelp').open = !g.connected && !g.configured;
+  $('gAdv').open = g.mode === 'oauth' || (!g.connected && g.configured);
 }
 function loadGoogle() { if (IS_REMOTE) { $('googleBox').style.display = 'none'; return; } fetch('/google/status').then(r => r.json()).then(showGoogle).catch(() => {}); }
 $('gConnect').onclick = async () => {
@@ -1009,6 +1036,27 @@ $('gConnect').onclick = async () => {
     if (g.connected || Date.now() - t0 > 300000) { clearInterval(iv); if (g.connected) showGoogle(g); }
   }, 2500);
 };
+$('gCopy').onclick = async (ev) => {
+  ev.preventDefault();
+  const code = await fetch('/google/script').then(r => r.text());
+  try { await navigator.clipboard.writeText(code); $('gCopy').textContent = '✓ Kopiert'; }
+  catch (e) { const t = document.createElement('textarea'); t.value = code; document.body.appendChild(t); t.select();
+    document.execCommand('copy'); t.remove(); $('gCopy').textContent = '✓ Kopiert'; }
+  setTimeout(() => $('gCopy').textContent = 'Nova-Skript kopieren', 3000);
+};
+async function googleTest() {
+  $('googleInfo').textContent = 'Teste die Verbindung zu Google …';
+  const r = await fetch('/google/test', { method: 'POST' }).then(r => r.json()).catch(e => ({ ok: false, text: String(e) }));
+  const g = await fetch('/google/status').then(r => r.json()); showGoogle(g);
+  $('googleInfo').textContent = (r.ok ? '✓ Funktioniert! Heute im Kalender: ' : '⚠ ') + r.text;
+}
+$('gScriptSave').onclick = async () => {
+  const r = await fetch('/google/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ scriptUrl: $('gScriptUrl').value.trim() }) }).then(r => r.json());
+  if (r.error) { $('googleInfo').textContent = '⚠ ' + r.error; return; }
+  showGoogle(r); if (r.connected) googleTest();
+};
+$('gTest').onclick = googleTest;
 $('gDisconnect').onclick = async () => { if (confirm('Verbindung zu Google trennen?')) showGoogle(await fetch('/google/disconnect', { method: 'POST' }).then(r => r.json())); };
 
 /* ---- Anrufe (Einstellungen) ---- */

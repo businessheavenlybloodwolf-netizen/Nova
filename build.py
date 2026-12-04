@@ -19,6 +19,7 @@ PyInstaller.__main__.run([
     "--add-data", f"update_repo.txt{sep}.",
     "--add-data", f"personality_default.txt{sep}.",
     "--add-data", f"personality_kumpel.txt{sep}.",
+    "--add-data", f"google_apps_script.gs{sep}.",
     "--add-data", f"mobile{sep}mobile",                 # Handy-App (auch direkt vom PC abrufbar)
     "--collect-submodules", "uvicorn",
     "--collect-submodules", "websockets",

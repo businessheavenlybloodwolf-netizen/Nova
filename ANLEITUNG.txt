@@ -156,6 +156,17 @@ Nach der einmaligen Einrichtung (am PC ⚙ -> Google, Schritt-für-Schritt-Anlei
 "Was steht morgen in meinem Kalender?", "Trag Essen mit Anna am Freitag 19 Uhr ein", "Hab ich neue Mails?",
 "Lies mir die Mail von Anna vor", "Schreib Anna, dass ich komme" (Senden nur nach Ihrem Ja), "Setz Milch auf meine
 Aufgabenliste", "Such in Drive nach der Steuererklärung", "Welche Nummer hat Anna?", "Such auf YouTube Lo-Fi-Musik".
+Einrichtung ohne Google Cloud Console (empfohlen, auch wenn die Cloud Console wegen der
+Zwei-Faktor-Anmeldung streikt): am PC ⚙ -> Google -> "Einfach einrichten":
+ 1. script.google.com -> Neues Projekt (normale Google-Anmeldung).
+ 2. Code im Editor löschen, in Nova "Nova-Skript kopieren" klicken, einfügen, speichern.
+ 3. Optional links bei "Dienste" + "Tasks API", "People API", "YouTube Data API" hinzufügen.
+ 4. "Bereitstellen" -> "Neue Bereitstellung" -> Web-App, "Ausführen als: Ich", "Zugriff: Jeder".
+ 5. Zugriff erlauben ("Erweitert" -> "Zu ... wechseln", es ist Ihr eigenes Skript).
+ 6. Die Web-App-URL (endet auf /exec) in Nova einfügen -> "Speichern & testen".
+Das Skript läuft nur in Ihrem Google-Konto und antwortet nur mit dem geheimen Schlüssel aus dem kopierten Code.
+Ändern Sie später etwas am Skript: "Bereitstellen" -> "Bereitstellungen verwalten" -> Bearbeiten -> "Neue Version".
+
 Das geht am PC und in der Handy-App (die App nutzt Google über Nova am PC). Ihre Google-Anmeldung bleibt nur auf
 Ihrem PC. Nicht kostenlos und daher nicht eingebaut: Google Maps, Übersetzer (Google Keep gibt es nur für Firmen).
 

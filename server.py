@@ -54,7 +54,7 @@ from pathlib import Path
 import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 FROZEN = getattr(sys, "frozen", False)                         # True, wenn als Nova.exe gestartet
@@ -125,6 +125,7 @@ DEFAULTS = {
     "PHONE_LAN_PORT": "8770",
     "PHONE_SHARE_KEY": "1",                    # Claude-Key beim Koppeln an die Handy-App geben
     "CLAUDE_CACHE_TTL": "1h",                  # fester Teil (Persönlichkeit, Regeln, Werkzeuge): 1h oder 5m im Cache
+    "GOOGLE_SCRIPT_URL": "", "GOOGLE_SCRIPT_TOKEN": "",   # einfacher Weg: Apps-Script-Web-App (ohne Cloud Console)
     "GOOGLE_CLIENT_ID": "", "GOOGLE_CLIENT_SECRET": "",   # eigenes Google-Cloud-Projekt (OAuth "Desktop-App")
     "CALLS": "1",                              # Nova darf anrufen (zuerst über die Handy-App, dann per Telefon)
     "CALL_RING_SECONDS": "45",                 # so lange klingelt die App, bevor der Telefonanruf kommt
@@ -3239,7 +3240,7 @@ async def tts_test(req: Request):
 
 @app.get("/google/status")
 async def google_status():
-    return JSONResponse({**GOOGLE.status(), "clientId": cfg("GOOGLE_CLIENT_ID"), "hasSecret": bool(cfg("GOOGLE_CLIENT_SECRET"))})
+    return JSONResponse({**GOOGLE.status(), "scriptUrl": cfg("GOOGLE_SCRIPT_URL"), "clientId": cfg("GOOGLE_CLIENT_ID"), "hasSecret": bool(cfg("GOOGLE_CLIENT_SECRET"))})
 
 
 @app.post("/google/settings")
@@ -3250,6 +3251,11 @@ async def google_settings(req: Request):
         vals["GOOGLE_CLIENT_ID"] = str(d["clientId"]).strip()[:200]
     if d.get("secret"):
         vals["GOOGLE_CLIENT_SECRET"] = str(d["secret"]).strip()[:200]
+    if "scriptUrl" in d:
+        u = str(d["scriptUrl"] or "").strip()[:400]
+        if u and not u.startswith("https://script.google.com/"):
+            return JSONResponse({"error": "Die Adresse muss mit https://script.google.com/ beginnen (Web-App-URL, endet auf /exec)."}, 400)
+        vals["GOOGLE_SCRIPT_URL"] = u
     if vals:
         save_settings(vals)
     return await google_status()
@@ -3271,8 +3277,35 @@ async def google_connect():
 
 @app.post("/google/disconnect")
 async def google_disconnect():
+    if cfg("GOOGLE_SCRIPT_URL"):
+        save_settings({"GOOGLE_SCRIPT_URL": ""})
     await asyncio.to_thread(GOOGLE.disconnect)
     return await google_status()
+
+
+def google_script_token():
+    tok = cfg("GOOGLE_SCRIPT_TOKEN")
+    if not tok:
+        tok = secrets.token_urlsafe(24)
+        save_settings({"GOOGLE_SCRIPT_TOKEN": tok})
+    return tok
+
+
+@app.get("/google/script")
+async def google_script():
+    """Das Apps-Script für die Google-Brücke – mit dem geheimen Schlüssel dieses PCs schon eingesetzt."""
+    code = (BASE / "google_apps_script.gs").read_text(encoding="utf-8")
+    return PlainTextResponse(code.replace("__NOVA_TOKEN__", google_script_token()))
+
+
+@app.post("/google/test")
+async def google_test():
+    if not GOOGLE.connected():
+        return JSONResponse({"ok": False, "text": "Noch nicht eingerichtet."})
+    try:
+        return JSONResponse({"ok": True, "text": await GOOGLE.run("kalender_termine", {"zeitraum": "heute"})})
+    except Exception as e:
+        return JSONResponse({"ok": False, "text": str(e)})
 
 
 @app.get("/calls/status")
@@ -4178,6 +4211,8 @@ def selftest():
             results.append(f"{'FEHLER' if required else 'HINWEIS'} {name}: {type(e).__name__}: {e}")
 
     def static_files():
+        if not (BASE / "google_apps_script.gs").exists():
+            raise RuntimeError("google_apps_script.gs fehlt")
         for f in ("index.html", "three.module.min.js"):
             if not (BASE / "static" / f).exists():
                 raise FileNotFoundError(f)
