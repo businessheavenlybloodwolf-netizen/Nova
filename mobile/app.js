@@ -10,6 +10,7 @@ const CAP = window.Capacitor;
 const NATIVE = !!(CAP && CAP.isNativePlatform && CAP.isNativePlatform());
 const plugin = name => (NATIVE && CAP.registerPlugin ? CAP.registerPlugin(name) : null);
 const SpeechRec = plugin('SpeechRecognition'), NativeTTS = plugin('TextToSpeech'), Scanner = plugin('BarcodeScanner');
+const NovaPhone = plugin('NovaPhone');
 let APP_BUILD = '', relayKey = null;
 
 /* ================= Speicher ================= */
@@ -346,7 +347,7 @@ function systemBlocks() {
   const rules = `Du läufst gerade als App auf dem Handy des Nutzers (unterwegs). Die Eingaben kommen oft aus einer Spracherkennung und können Hörfehler enthalten – interpretiere sie sinnvoll.
 ${hasRelay() ? 'Für alles, was den PC zu Hause betrifft, nutzt du "pc_auftrag" – Nova am PC erledigt es und meldet das Ergebnis.' : 'Den PC kannst du von hier aus nicht steuern. Möchte der Nutzer etwas am PC, sag ihm kurz, dass das klappt, sobald das Handy zu Hause im WLAN ist.'}
 Für aktuelle Infos (Nachrichten, Wetter, Preise, Öffnungszeiten, Ergebnisse) suchst du im Web und fasst in eigenen Worten zusammen, gesprochen in 2-4 Sätzen, ohne Links vorzulesen.
-Mit "merken" speicherst du dauerhaft etwas über den Nutzer, wenn er darum bittet oder es offensichtlich wichtig ist. Mit "erinnerung" stellst du eine Erinnerung (klappt nur, solange die App offen ist – sag das dazu).`;
+${canPhone() ? 'Mit "handy" steuerst du dieses Handy (Apps öffnen, anrufen, Wecker, Timer, Navigation, Lautstärke, Lautlos, Taschenlampe, Musik, Akku). SMS/WhatsApp bereitest du nur vor – senden tippt der Nutzer selbst.\n' : ''}Mit "merken" speicherst du dauerhaft etwas über den Nutzer, wenn er darum bittet oder es offensichtlich wichtig ist. Mit "erinnerung" stellst du eine Erinnerung (klappt nur, solange die App offen ist – sag das dazu).`;
   const dyn = [`Aktuelle Zeit: ${new Date().toLocaleString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })} Uhr.`];
   if (cfg.city) dyn.push(`Der Nutzer wohnt in/bei ${cfg.city}.`);
   const mem = [cfg.memory, ...notes().map(n => '- ' + n)].filter(Boolean).join('\n');
@@ -359,7 +360,9 @@ function tools(model) {
   if (cfg.city) ws.user_location = { type: 'approximate', city: cfg.city, country: 'DE', timezone: 'Europe/Berlin' };
   const pcTool = hasRelay() ? [{ name: 'pc_auftrag', description: 'Lässt Nova auf dem PC des Nutzers eine Aufgabe erledigen oder etwas nachsehen (Programme öffnen/schließen, Lautstärke, Dateien, Musik, Herunterfahren, Fragen zum PC …). Der PC ist zu Hause; die Antwort kommt von dort zurück.',
     input_schema: { type: 'object', properties: { auftrag: { type: 'string', description: 'Der Auftrag in eigenen Worten, vollständig' } }, required: ['auftrag'], additionalProperties: false } }] : [];
-  return [ws, ...pcTool,
+  const phoneTool = canPhone() ? [{ name: 'handy', description: HANDY_DESC,
+    input_schema: { type: 'object', properties: HANDY_PROPS, required: ['aktion'], additionalProperties: false } }] : [];
+  return [ws, ...pcTool, ...phoneTool,
     { name: 'merken', description: 'Merkt sich dauerhaft eine Information über den Nutzer (z. B. Vorlieben, Namen, Termine).',
       input_schema: { type: 'object', properties: { fakt: { type: 'string', description: 'kurzer Satz' } }, required: ['fakt'], additionalProperties: false } },
     { name: 'erinnerung', description: 'Erinnert den Nutzer nach einigen Minuten an etwas (nur solange die App offen ist).',
@@ -368,6 +371,7 @@ function tools(model) {
 }
 async function runTool(name, input) {
   if (name === 'pc_auftrag') return await relayTask(String(input.auftrag || ''));
+  if (name === 'handy') return await runHandy(input);
   if (name === 'merken') {
     const f = String(input.fakt || '').trim().slice(0, 300);
     if (f) { const a = notes(); a.push(f); store.set('notes', a.slice(-80)); addMsg('tool', '🧠 gemerkt: ' + f); }
@@ -456,6 +460,21 @@ function friendly(e) {
   return 'Verzeihung, Sir, da ist etwas schiefgegangen: ' + (e.status ? `Fehler ${e.status}` : e.message);
 }
 
+/* ================= Handy-Steuerung (nur Android-App) ================= */
+const HANDY_DESC = 'Steuert dieses Handy: aktion = app_oeffnen (ziel=App-Name), anrufen (ziel=Kontaktname oder Nummer), sms / whatsapp '
+  + '(ziel=Kontakt, text=Nachricht – wird nur vorbereitet, der Nutzer tippt Senden), wecker (zeit=HH:MM, text=Bezeichnung), timer (sekunden, text), '
+  + 'navigation (ziel=Adresse/Ort), webseite (ziel=URL oder Suchbegriff), lautstaerke (wert=0-100, lauter, leiser, stumm), '
+  + 'klingelmodus (wert=normal, vibrieren, lautlos), taschenlampe (wert=an/aus), musik (wert=play, pause, weiter, zurück), akku.';
+const HANDY_PROPS = { aktion: { type: 'string', enum: ['app_oeffnen', 'anrufen', 'sms', 'whatsapp', 'wecker', 'timer', 'navigation', 'webseite', 'lautstaerke', 'klingelmodus', 'taschenlampe', 'musik', 'akku'] },
+  ziel: { type: 'string' }, text: { type: 'string' }, zeit: { type: 'string' }, sekunden: { type: 'number' }, wert: { type: 'string' } };
+const canPhone = () => !!(NATIVE && NovaPhone);
+async function runHandy(input) {
+  if (!canPhone()) return 'Die Handy-Steuerung gibt es nur in der installierten Nova-App.';
+  const { aktion, ...args } = input || {};
+  try { const r = await NovaPhone.run({ action: String(aktion || ''), args }); if (r.text) addMsg('tool', '📱 ' + r.text); return r.text || (r.ok ? 'Erledigt.' : 'Hat nicht geklappt.'); }
+  catch (e) { return 'Fehler: ' + e.message; }
+}
+
 /* ================= Gehirn unterwegs: Gemini (Google) direkt =================
  * Googles eigene Schnittstelle (generativelanguage.googleapis.com). Websuche über "Google-Suche" als Werkzeug. */
 function brainNow() {
@@ -524,6 +543,8 @@ function gemTools() {
       parameters: { type: 'object', properties: { fakt: { type: 'string' } }, required: ['fakt'] } },
     { name: 'erinnerung', description: 'Erinnert den Nutzer nach einigen Minuten an etwas (nur solange die App offen ist).',
       parameters: { type: 'object', properties: { minuten: { type: 'number' }, text: { type: 'string' } }, required: ['minuten', 'text'] } }];
+  if (canPhone()) decl.unshift({ name: 'handy', description: HANDY_DESC,
+    parameters: { type: 'object', properties: HANDY_PROPS, required: ['aktion'] } });
   if (hasRelay()) decl.unshift({ name: 'pc_auftrag', description: 'Lässt Nova auf dem PC des Nutzers eine Aufgabe erledigen oder etwas nachsehen (Programme öffnen/schließen, Lautstärke, Dateien, Musik, Herunterfahren, Fragen zum PC …). Der PC ist zu Hause; die Antwort kommt von dort zurück.',
     parameters: { type: 'object', properties: { auftrag: { type: 'string', description: 'Der Auftrag in eigenen Worten, vollständig' } }, required: ['auftrag'] } });
   return [{ functionDeclarations: decl }];
@@ -982,7 +1003,7 @@ function renderPc() {
 $('setBtn').onclick = () => {
   $('sKey').value = cfg.key; $('sGemKey').value = cfg.gemKey; $('sBrain').value = cfg.brain || 'auto'; $('sName').value = cfg.name; $('sCity').value = cfg.city; $('sLimit').value = cfg.limit;
   $('sConvo').checked = !!cfg.convo; $('sUsePc').checked = !!cfg.usePc; $('sPers').value = cfg.personality;
-  $('sVoice').value = cfg.voice || ''; $('sPcVoice').checked = cfg.pcVoice !== false; $('sCalls').checked = cfg.calls !== false; renderCalls();
+  $('sVoice').value = cfg.voice || ''; $('sPcVoice').checked = cfg.pcVoice !== false; $('sCalls').checked = cfg.calls !== false; renderCalls(); renderPhoneCtl();
   const u = usage();
   $('usage').textContent = 'Diesen Monat unterwegs: Claude $' + u.usd.toFixed(3) + (u.gemini ? ' · Gemini ' + u.gemini + ' Anfragen' : '')
     + ' (' + u.calls + ' Anfragen gesamt). Kosten im Heimnetz zählt Nova am PC.';
@@ -1024,6 +1045,19 @@ async function setupCalls(askPermissions, explicit = false) {
     if (on && askPermissions && !st.notifications) await NovaCall.requestNotifications();
   } catch (e) { console.warn('Anrufe', e); }
 }
+async function renderPhoneCtl() {
+  const box = $('phoneCtlStatus'), btns = $('phoneCtlButtons'); if (!box) return;
+  btns.innerHTML = '';
+  if (!canPhone()) { box.textContent = 'Nur in der installierten Nova-App (APK).'; return; }
+  let st = {}; try { st = await NovaPhone.status(); } catch {}
+  const mk = (label, fn) => { const b = document.createElement('button'); b.className = 'btn sec'; b.textContent = label; b.onclick = async () => { try { await fn(); } catch (e) { addMsg('err', e.message); } setTimeout(renderPhoneCtl, 900); }; btns.append(b); };
+  const parts = [st.assistant ? '✓ Nova ist Ihr Standard-Assistent (Taste lang drücken)' : '○ Nova ist noch nicht Standard-Assistent',
+                 st.contacts ? '✓ Kontakte' : '○ Kontakte (für „Ruf Mama an“)', st.phone ? '✓ direkt anrufen' : '○ direkt anrufen', st.dnd ? '✓ Lautlos' : '○ ganz lautlos (sonst Vibration)'];
+  box.textContent = parts.join(' · ');
+  if (!st.assistant) mk('Nova als Standard-Assistent wählen', () => NovaPhone.openAssistantSettings());
+  if (!st.contacts || !st.phone) mk('Kontakte & Anrufen erlauben', () => NovaPhone.requestPermissions());
+  if (!st.dnd) mk('Lautlos-Zugriff erlauben', () => NovaPhone.openDndSettings());
+}
 async function renderCalls() {
   const box = $('callStatus'), btns = $('callButtons'); if (!box) return;
   btns.innerHTML = '';
@@ -1036,6 +1070,12 @@ async function renderCalls() {
   if (!st.notifications) { todo.push('Benachrichtigungen sind aus'); mk('Benachrichtigungen erlauben', () => NovaCall.requestNotifications()); }
   if (!st.fullScreen) { todo.push('Vollbild-Anruf auf dem Sperrbildschirm ist aus'); mk('Vollbild-Anrufe erlauben', () => NovaCall.openFullScreenSettings()); }
   if (!st.battery) { todo.push('Android kann Nova im Hintergrund schlafen legen'); mk('Akku-Optimierung für Nova ausschalten', () => NovaCall.openBatterySettings()); }
+  mk('🔔 Klingeln hier testen (ohne PC)', async () => { $('settings').style.display = 'none'; await NovaCall.testRing({ name: cfg.name || 'Nova' }); });
+  mk('📞 Testanruf vom PC in 10 Sek.', async () => {
+    await relaySend({ t: 'call_test', delay: 10, mode: 'auto' });
+    addMsg('tool', 'Testanruf angefordert – in etwa 10 Sekunden klingelt es (Bildschirm ruhig sperren). Nimmt niemand ab, kommt der Telefonanruf.');
+    $('settings').style.display = 'none';
+  });
   box.textContent = !st.enabled ? 'Anrufe sind aus.' : todo.length ? '⚠ ' + todo.join(' · ') + ' – bitte unten einschalten, damit Anrufe sicher ankommen.' : '✓ Nova kann Sie anrufen – auch bei geschlossener App und gesperrtem Bildschirm.';
 }
 function callScreen(mode, call) {
@@ -1065,7 +1105,9 @@ function startCall(call) {
   if (!call || inCall) return;
   inCall = call; callSilence = 0;
   callScreen('active', call);
-  relaySend({ t: 'call_answer', rid: call.id, answered: true }).catch(() => {});
+  (async () => {                                     // dem PC melden: angenommen (bis zu 3 Versuche)
+    for (let i = 0; i < 3; i++) { try { await relaySend({ t: 'call_answer', rid: call.id, answered: true }); return; } catch { await new Promise(r => setTimeout(r, 1500 * (i + 1))); } }
+  })();
   stopSpeech();
   const text = call.text || 'Sie wollten, dass ich anrufe.';
   addMsg('bot', '📞 ' + text);
@@ -1100,6 +1142,12 @@ async function pollCall() {
   } catch {}
 }
 if (NATIVE) { setInterval(pollCall, 1500); document.addEventListener('visibilitychange', pollCall); }
+// Als Standard-Assistent gestartet (Taste lang drücken / Headset-Taste) -> sofort zuhören
+async function checkAssist() {
+  if (!canPhone() || document.hidden || inCall) return;
+  try { const r = await NovaPhone.takeAssist(); if (r && r.assist && !listening) { stopSpeech(); setTimeout(() => listen(false), 250); } } catch {}
+}
+if (NATIVE) { document.addEventListener('visibilitychange', checkAssist); setInterval(checkAssist, 1000); }
 
 /* ================= Start ================= */
 applyName(); showMode();

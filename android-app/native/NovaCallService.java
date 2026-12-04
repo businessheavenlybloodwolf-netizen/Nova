@@ -30,6 +30,7 @@ import org.json.JSONObject;
 public class NovaCallService extends Service {
     static final String PREFS = "nova_call";
     static final String CH_RUN = "nova_bereit";
+    static final String CH_ACTION = "nova_aktion";
     static final String CH_CALL = "nova_anruf_v2";       // v2: eigener Nova-Klingelton (Ton eines Kanals ist nachträglich nicht änderbar)
     static final int ID_RUN = 1;
     static final int ID_CALL = 2;
@@ -52,6 +53,9 @@ public class NovaCallService extends Service {
         run.setShowBadge(false);
         nm.createNotificationChannel(run);
         nm.deleteNotificationChannel("nova_anruf_v1");
+        NotificationChannel act = new NotificationChannel(CH_ACTION, "Aufträge von Nova", NotificationManager.IMPORTANCE_HIGH);
+        act.setDescription("Wenn Nova vom PC aus etwas auf dem Handy öffnen möchte");
+        nm.createNotificationChannel(act);
         NotificationChannel call = new NotificationChannel(CH_CALL, "Anrufe von Nova", NotificationManager.IMPORTANCE_HIGH);
         call.setDescription("Klingelt mit dem Nova-Klingelton, wenn Nova Sie anruft (änderbar in den Android-Einstellungen)");
         Uri tone = ringtone(c);
@@ -140,10 +144,15 @@ public class NovaCallService extends Service {
                     p.edit().putString("since", ev.optString("id", since)).apply();
                     JSONObject obj;
                     try { obj = NovaCrypto.open(ev.optString("message"), key, topic); } catch (Exception e) { continue; }
-                    if (!"pc".equals(obj.optString("from")) || !"call".equals(obj.optString("t"))) continue;
-                    if (Math.abs(System.currentTimeMillis() - obj.optLong("ts", 0)) > 120000) continue;   // alter Anruf
-                    android.util.Log.i("NovaCall", "Anruf empfangen");
-                    ring(obj);
+                    if (!"pc".equals(obj.optString("from"))) continue;
+                    if (Math.abs(System.currentTimeMillis() - obj.optLong("ts", 0)) > 120000) continue;   // alte Nachricht
+                    String t = obj.optString("t");
+                    if ("call".equals(t)) {
+                        android.util.Log.i("NovaCall", "Anruf empfangen");
+                        showCall(this, obj);
+                    } else if ("phone_cmd".equals(t)) {          // Nova am PC steuert das Handy
+                        handleCommand(obj, server, rid, key);
+                    }
                 }
             } catch (Exception e) {
                 try { Thread.sleep(backoff); } catch (InterruptedException ie) { return; }
@@ -154,20 +163,41 @@ public class NovaCallService extends Service {
         }
     }
 
-    private void ring(JSONObject call) {
-        SharedPreferences p = prefs(this);
+    private void handleCommand(JSONObject obj, String server, String rid, String key) {
+        new Thread(() -> {
+            JSONObject args = obj.optJSONObject("args");
+            JSONObject res = PhoneActions.run(this, obj.optString("action"), args != null ? args : new JSONObject(), true);
+            try {
+                JSONObject msg = new JSONObject();
+                msg.put("t", "phone_result");
+                msg.put("rid", obj.optString("id"));
+                msg.put("ok", res.optBoolean("ok"));
+                msg.put("text", res.optString("text"));
+                for (int i = 0; i < 3; i++) {
+                    try { NovaCrypto.publish(server, rid, key, new JSONObject(msg.toString())); break; }
+                    catch (Exception e) { Thread.sleep(1500L * (i + 1)); }
+                }
+            } catch (Exception ignored) {}
+        }).start();
+    }
+
+    /** Klingeln lassen (vom Dienst bei Anrufen vom PC, oder als Test aus der App). */
+    static void showCall(Context ctx, JSONObject call) {
+        Context self = ctx;
+        createChannels(ctx);
+        SharedPreferences p = prefs(ctx);
         long ringMs = Math.max(15, Math.min(90, p.getInt("ring", 45))) * 1000L;
         p.edit().putString("ringing", call.toString()).putLong("ringingUntil", System.currentTimeMillis() + ringMs).apply();
         String name = call.optString("name", "Nova");
         String reason = call.optString("reason", "");
-        Intent ringI = new Intent(this, MainActivity.class).setAction(ACTION_RING).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        Intent answerI = new Intent(this, MainActivity.class).setAction(ACTION_ANSWER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        Intent declineI = new Intent(this, NovaCallReceiver.class).setAction(ACTION_DECLINE);
+        Intent ringI = new Intent(self, MainActivity.class).setAction(ACTION_RING).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        Intent answerI = new Intent(self, MainActivity.class).setAction(ACTION_ANSWER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        Intent declineI = new Intent(self, NovaCallReceiver.class).setAction(ACTION_DECLINE);
         int f = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
-        PendingIntent ringP = PendingIntent.getActivity(this, 1, ringI, f);
-        PendingIntent answerP = PendingIntent.getActivity(this, 2, answerI, f);
-        PendingIntent declineP = PendingIntent.getBroadcast(this, 3, declineI, f);
-        NotificationCompat.Builder b = new NotificationCompat.Builder(this, CH_CALL)
+        PendingIntent ringP = PendingIntent.getActivity(self, 1, ringI, f);
+        PendingIntent answerP = PendingIntent.getActivity(self, 2, answerI, f);
+        PendingIntent declineP = PendingIntent.getBroadcast(self, 3, declineI, f);
+        NotificationCompat.Builder b = new NotificationCompat.Builder(self, CH_CALL)
                 .setSmallIcon(android.R.drawable.stat_sys_phone_call)
                 .setContentTitle(name + " ruft an")
                 .setContentText(reason.isEmpty() ? "Tippen zum Annehmen" : reason)
@@ -182,10 +212,10 @@ public class NovaCallService extends Service {
                 .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Ablehnen", declineP)
                 .addAction(android.R.drawable.sym_action_call, "Annehmen", answerP);
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            b.setSound(ringtone(this)).setVibrate(new long[]{0, 800, 600, 800});
+            b.setSound(ringtone(self)).setVibrate(new long[]{0, 800, 600, 800});
         }
         Notification n = b.build();
         n.flags |= Notification.FLAG_INSISTENT;        // Klingelton wiederholen, bis angenommen/abgelehnt
-        getSystemService(NotificationManager.class).notify(ID_CALL, n);
+        self.getSystemService(NotificationManager.class).notify(ID_CALL, n);
     }
 }

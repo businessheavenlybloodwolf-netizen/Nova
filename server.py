@@ -398,6 +398,8 @@ def _schema(props=None, required=()):
 
 
 _S = {"type": "string"}
+PHONE_ACTIONS_LIST = ("app_oeffnen", "anrufen", "sms", "whatsapp", "wecker", "timer", "navigation", "webseite",
+                      "lautstaerke", "klingelmodus", "taschenlampe", "musik", "akku")
 _PATH = {"type": "string", "description": "Pfad, z. B. 'Downloads/rechnung.pdf' oder 'C:\\\\Users\\\\...'"}
 
 TOOLS = [
@@ -472,6 +474,13 @@ TOOLS = [
      "('HH:MM'). text = woran erinnert werden soll. call=true: den Nutzer dann auf dem Handy anrufen "
      "(z. B. 'ruf mich um 15 Uhr an', oder wenn er unterwegs ist).",
      "input_schema": _schema({"text": _S, "minutes": {"type": "number"}, "at": _S, "call": {"type": "boolean"}}, ["text"])},
+    {"name": "phone_control", "description": "Steuert das Handy des Nutzers über die Nova-App (auch unterwegs): "
+     "aktion = app_oeffnen (ziel=App), anrufen (ziel=Kontakt/Nummer), sms/whatsapp (ziel, text – nur vorbereitet), "
+     "wecker (zeit=HH:MM, text), timer (sekunden, text), navigation (ziel), webseite (ziel), lautstaerke (wert=0-100/lauter/leiser/stumm), "
+     "klingelmodus (wert=normal/vibrieren/lautlos), taschenlampe (wert=an/aus), musik (wert=play/pause/weiter/zurück), akku. "
+     "Fenster/Apps öffnet Android aus dem Hintergrund nicht direkt – dann liegt eine Benachrichtigung zum Antippen bereit.",
+     "input_schema": _schema({"aktion": {"type": "string", "enum": list(PHONE_ACTIONS_LIST)}, "ziel": _S, "text": _S, "zeit": _S,
+                              "sekunden": {"type": "number"}, "wert": _S}, ["aktion"])},
     {"name": "call_user", "description": "Ruft den Nutzer JETZT auf dem Handy an und sagt ihm text (zuerst klingelt die "
      "Nova-App, nimmt er nicht ab, kommt ein normaler Telefonanruf). Nur wenn er darum bittet oder etwas wirklich "
      "Wichtiges/Dringendes passiert ist. Für einen späteren Anruf set_reminder mit call=true.",
@@ -916,6 +925,37 @@ async def call_user(text, reason="", mode="auto"):
     return result
 
 
+PHONE_CMDS = {}
+PHONE_ACTIONS = PHONE_ACTIONS_LIST
+
+
+async def phone_command(action, args):
+    r = RELAY["r"]
+    if not r:
+        return "Ich erreiche Ihr Handy nicht: Die Nova-App ist nicht mit Fernverbindung gekoppelt (⚙ → Handy-App)."
+    rid = secrets.token_hex(6)
+    fut = asyncio.get_running_loop().create_future()
+    PHONE_CMDS[rid] = fut
+    try:
+        await r.send({"t": "phone_cmd", "id": rid, "action": action, "args": args})
+        res = await asyncio.wait_for(fut, 25)
+        return res.get("text") or ("Erledigt." if res.get("ok") else "Hat nicht geklappt.")
+    except asyncio.TimeoutError:
+        return "Das Handy antwortet nicht (kein Internet, oder die Nova-App ist dort nicht eingerichtet)."
+    finally:
+        PHONE_CMDS.pop(rid, None)
+
+
+def t_phone_control(aktion, ziel=None, text=None, zeit=None, sekunden=None, wert=None):
+    if aktion not in PHONE_ACTIONS:
+        return f"Unbekannte Handy-Aktion {aktion}."
+    loop = OVERLAY["loop"]
+    if not loop:
+        return "Gerade nicht möglich."
+    args = {k: v for k, v in (("ziel", ziel), ("text", text), ("zeit", zeit), ("sekunden", sekunden), ("wert", wert)) if v not in (None, "")}
+    return asyncio.run_coroutine_threadsafe(phone_command(aktion, args), loop).result(35)
+
+
 def t_call_user(text):
     """Werkzeug: Anruf im Hintergrund starten (das Klingeln dauert, Nova soll derweil weiterreden)."""
     if cfg("CALLS") != "1":
@@ -966,7 +1006,8 @@ IMPL = {"open": t_open, "run_command": t_run_command, "screenshot": t_screenshot
         "rename": pc.rename, "move": pc.move, "copy": pc.copy, "delete": pc.delete, "read_file": pc.read_file,
         "clipboard": pc.clipboard, "web_search": t_web_search, "web_fetch": t_web_fetch,
         "set_reminder": t_set_reminder, "list_reminders": t_list_reminders, "cancel_reminder": t_cancel_reminder,
-        "remember": t_remember, "forget": t_forget, "call_user": lambda text: t_call_user(text)}
+        "remember": t_remember, "forget": t_forget, "call_user": lambda text: t_call_user(text),
+        "phone_control": t_phone_control}
 SLOW_TOOLS = {"web_search": "web", "web_fetch": "web", "find_files": "files"}
 ACTION_LOG = DATA_DIR / "actions.log"
 LAST_POWER = {"ts": 0.0}
@@ -2775,6 +2816,18 @@ async def relay_message(obj):
         except Exception as e:
             print("Fernverbindung – Stimme:", repr(e))
             await r.send({"t": "tts_audio", "rid": obj.get("id"), "error": str(e)[:200]})
+    elif kind == "call_test":                    # Testanruf, vom Handy aus angefordert
+        delay = max(0, min(60, int(obj.get("delay") or 0)))
+        mode = obj.get("mode") if obj.get("mode") in ("auto", "app", "phone") else "auto"
+
+        async def later():
+            await asyncio.sleep(delay)
+            await call_user("Das ist Ihr Testanruf, Sir. Wenn Sie mich hören, funktioniert alles.", "Test", mode)
+        asyncio.create_task(later())
+    elif kind == "phone_result":                 # Ergebnis eines Handy-Befehls
+        fut = PHONE_CMDS.get(obj.get("rid"))
+        if fut and not fut.done():
+            fut.set_result(obj)
     elif kind == "call_answer":                  # Handy: Anruf angenommen / abgelehnt
         fut = CALLS["pending"].get(obj.get("rid"))
         if fut and not fut.done():

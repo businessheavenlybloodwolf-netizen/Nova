@@ -152,8 +152,21 @@ an den Zahnarzt"), auf Auftrag ("Ruf mich an, wenn …") oder wenn etwas wirklic
  2. Nimmt niemand ab, ruft Nova Ihre normale Handynummer an und liest die Nachricht vor (optional, über Twilio,
     kostet ein paar Cent pro Minute). Abgelehnt = kein Telefonanruf.
 Einrichten am PC: ⚙ -> "Anrufe" (Twilio-Angaben optional) -> "Testanruf über die App" / "aufs Telefon".
+Testen unterwegs: in der App ⚙ -> "Anrufe von Nova" -> "Klingeln hier testen" (ohne PC) oder
+"Testanruf vom PC in 10 Sek." (kompletter Weg; Bildschirm ruhig sperren).
 In der App: ⚙ -> "Anrufe von Nova" – dort die Hinweise befolgen (Benachrichtigungen, Vollbild-Anrufe,
 Akku-Optimierung aus), damit Anrufe sicher ankommen.
+
+HANDY STEUERN & STANDARD-ASSISTENT (Android-App)
+-----------------------------------------------
+Nova kann Ihr Handy steuern: "Öffne Spotify", "Ruf Mama an", "Schreib Lisa per WhatsApp, dass ich später komme"
+(SMS/WhatsApp werden nur vorbereitet – Senden tippen Sie), "Stell einen Wecker auf 6:30", "Timer 10 Minuten",
+"Navigiere nach Hause", "Lautstärke 30 Prozent", "Handy lautlos", "Taschenlampe an", "Nächstes Lied", "Wie voll ist
+mein Akku?" – in der App und auch vom PC aus ("Stell mein Handy auf lautlos"). Vom PC aus kann Android keine Apps
+direkt öffnen; dann liegt eine Benachrichtigung zum Antippen bereit.
+In der App: ⚙ -> "Handy-Steuerung & Assistent" -> Kontakte & Anrufen erlauben, Lautlos-Zugriff erlauben.
+Standard-Assistent: dort "Nova als Standard-Assistent wählen" -> "Digitaler Assistent" -> Nova. Danach startet
+Nova beim langen Drücken der Power-/Home-Taste (bzw. der Headset-Taste) und hört sofort zu.
 
 STIMME
 ------

@@ -32,6 +32,27 @@ def main():
                         "name": "Nova", "ts": int(time.time() * 1000), "from": "pc"}, t_ph)
         r = httpx.post(f"{URL}/{t_ph}", content=msg.encode(), timeout=20)
         print("Anruf gesendet:", r.status_code)
+    elif cmd == "cmd":                                       # Handy-Befehl wie von Nova am PC
+        action, args = sys.argv[2], json.loads(sys.argv[3]) if len(sys.argv) > 3 else {}
+        rid = "befehl" + str(int(time.time()))
+        msg = box.seal({"t": "phone_cmd", "id": rid, "action": action, "args": args, "ts": int(time.time() * 1000), "from": "pc"}, t_ph)
+        since = str(int(time.time()) - 2)
+        httpx.post(f"{URL}/{t_ph}", content=msg.encode(), timeout=20)
+        async def run():
+            async with httpx.AsyncClient(timeout=httpx.Timeout(10, read=40)) as c:
+                async with c.stream("GET", f"{URL}/{t_pc}/json", params={"since": since}) as r:
+                    async for line in r.aiter_lines():
+                        ev = json.loads(line)
+                        if ev.get("event") != "message":
+                            continue
+                        obj = box.open(ev["message"], t_pc)
+                        if obj.get("rid") == rid:
+                            print(f"HANDY-BEFEHL {action}:", obj.get("ok"), obj.get("text"))
+                            return
+        try:
+            asyncio.run(asyncio.wait_for(run(), 35))
+        except Exception as e:
+            print(f"HANDY-BEFEHL {action}: keine Antwort", repr(e))
     elif cmd == "wait":
         async def run():
             async with httpx.AsyncClient(timeout=httpx.Timeout(10, read=60)) as c:

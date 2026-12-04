@@ -40,7 +40,19 @@ x = man.read_text()
 if "NovaCallService" not in x:
     perms = "\n".join(f'    <uses-permission android:name="android.permission.{p}" />' for p in (
         "REQUEST_INSTALL_PACKAGES", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_SPECIAL_USE", "POST_NOTIFICATIONS",
-        "USE_FULL_SCREEN_INTENT", "RECEIVE_BOOT_COMPLETED", "WAKE_LOCK", "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", "VIBRATE"))
+        "USE_FULL_SCREEN_INTENT", "RECEIVE_BOOT_COMPLETED", "WAKE_LOCK", "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", "VIBRATE",
+        "READ_CONTACTS", "CALL_PHONE", "ACCESS_NOTIFICATION_POLICY"))
+    perms += '\n    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />'
+    # Welche Apps sich öffnen lassen (Android 11+ zeigt sonst nur wenige)
+    perms += """
+    <queries>
+        <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="geo" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="google.navigation" /></intent>
+        <intent><action android:name="android.intent.action.DIAL" /></intent>
+        <intent><action android:name="android.intent.action.SENDTO" /><data android:scheme="smsto" /></intent>
+        <intent><action android:name="android.intent.action.SET_ALARM" /></intent>
+    </queries>"""
     x = x.replace('<uses-permission android:name="android.permission.INTERNET" />',
                   '<uses-permission android:name="android.permission.INTERNET" />\n' + perms, 1)
     comps = """
@@ -55,6 +67,20 @@ if "NovaCallService" not in x:
         </receiver>
     </application>"""
     x = x.replace("    </application>", comps, 1)
+    # Standard-Assistent: Nova beantwortet "Assistent starten" (Taste lang drücken) und die Headset-Sprachtaste
+    assist = """
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data android:name="com.android.systemui.action_assist_icon" android:resource="@mipmap/ic_launcher" />"""
+    marker = '<category android:name="android.intent.category.LAUNCHER" />\n            </intent-filter>'
+    assert marker in x, "Launcher-Filter nicht gefunden"
+    x = x.replace(marker, marker + assist, 1)
     assert "NovaCallService" in x and "POST_NOTIFICATIONS" in x, "Manifest unerwartet"
     man.write_text(x)
 print("Android angepasst:", version, code)

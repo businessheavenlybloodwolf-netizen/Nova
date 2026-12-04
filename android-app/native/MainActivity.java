@@ -17,6 +17,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(NovaUpdaterPlugin.class);
         registerPlugin(NovaCallPlugin.class);
+        registerPlugin(NovaPhonePlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         handleCall(getIntent());
@@ -36,6 +37,12 @@ public class MainActivity extends BridgeActivity {
     private void handleCall(Intent intent) {
         if (intent == null || intent.getAction() == null) return;
         String a = intent.getAction();
+        // Als Standard-Assistent gestartet (Taste lang drücken / Headset): auch über dem Sperrbildschirm, sofort zuhören
+        if (Intent.ACTION_ASSIST.equals(a) || Intent.ACTION_VOICE_COMMAND.equals(a) || "android.intent.action.SEARCH_LONG_PRESS".equals(a)) {
+            if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true); }
+            NovaCallService.prefs(this).edit().putLong("assistAt", System.currentTimeMillis()).apply();
+            return;
+        }
         if (!NovaCallService.ACTION_RING.equals(a) && !NovaCallService.ACTION_ANSWER.equals(a)) return;
         if (Build.VERSION.SDK_INT >= 27) {
             setShowWhenLocked(true);

@@ -136,6 +136,23 @@ public class NovaCallPlugin extends Plugin {
         call.resolve(r);
     }
 
+    /** Klingeln auf diesem Handy testen (ohne PC). */
+    @PluginMethod
+    public void testRing(PluginCall call) {
+        try {
+            JSONObject c = new JSONObject();
+            c.put("id", "lokal-" + System.currentTimeMillis());
+            c.put("text", call.getString("text", "Das ist ein Testanruf. Wenn Sie mich hören, funktioniert alles."));
+            c.put("reason", "Test");
+            c.put("name", call.getString("name", "Nova"));
+            c.put("local", true);
+            NovaCallService.showCall(getContext(), c);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject(e.getMessage());
+        }
+    }
+
     @PluginMethod
     public void decline(PluginCall call) {
         Intent i = new Intent(getContext(), NovaCallReceiver.class).setAction(NovaCallService.ACTION_DECLINE);
