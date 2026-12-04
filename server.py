@@ -124,6 +124,7 @@ DEFAULTS = {
     "PHONE_TOKEN": "",                         # Kopplungsschlüssel der Handy-App
     "PHONE_LAN_PORT": "8770",
     "PHONE_SHARE_KEY": "1",                    # Claude-Key beim Koppeln an die Handy-App geben
+    "CLAUDE_CACHE_TTL": "1h",                  # fester Teil (Persönlichkeit, Regeln, Werkzeuge): 1h oder 5m im Cache
     "CALLS": "1",                              # Nova darf anrufen (zuerst über die Handy-App, dann per Telefon)
     "CALL_RING_SECONDS": "45",                 # so lange klingelt die App, bevor der Telefonanruf kommt
     "TWILIO_SID": "", "TWILIO_TOKEN": "", "TWILIO_FROM": "", "CALL_NUMBER": "",
@@ -145,6 +146,15 @@ DEFAULTS = {
                                                # eigene Sätze mit | getrennt, oder leer = still
     "LAST_MODE": "window",                     # window | overlay – so startet Nova beim nächsten Mal
     "TTS_VOICE": "de-DE-ConradNeural",
+    "TTS_ENGINE": "edge",                      # edge (Microsoft, kostenlos) | gemini (Google, steuerbar) | elevenlabs
+    "GEMINI_TTS_VOICE": "Charon",              # Gemini-Stimme (männlich, ruhig)
+    "GEMINI_TTS_MODEL": "auto",
+    "TTS_STYLE": ("Lies den folgenden Text auf Deutsch vor – wie ein erfahrener, kultivierter britischer Butler: "
+                  "ruhig, warm und würdevoll, mit feinem, trockenem Humor, natürlichem Tempo und echten kleinen Pausen "
+                  "zum Atmen. Klinge wie ein Mensch, nicht wie eine Ansage. Lies nur den Text, füge nichts hinzu:"),
+    "ELEVEN_API_KEY": "",
+    "ELEVEN_VOICE": "JBFqnCBsd6RMkjVDRZzb",    # "George" – warmer britischer Erzähler (spricht auch Deutsch)
+    "ELEVEN_MODEL": "eleven_multilingual_v2",
     "TTS_RATE": "+8%",
     "CONFIRM_COMMANDS": "1",
     "WINDOW_MODE": "app",       # app = eigenes Programmfenster, edge = Edge-App-Fenster (alt)
@@ -1052,7 +1062,107 @@ async def exec_tool(name, inp, ask):
 # --------------------------------------------------------------------------
 # Sprachausgabe: satzweise, damit Nova schon beim ersten Satz losredet
 # --------------------------------------------------------------------------
+TTS_ENGINES = ("edge", "gemini", "elevenlabs")
+TTS_STATE = {"pause_until": {}, "gemini_model": None, "last_error": ""}
+
+
 async def tts_bytes(text):
+    """Sprachausgabe als MP3. Natürlichere Dienste (Gemini/ElevenLabs) mit automatischem Rückfall auf Microsoft."""
+    eng = cfg("TTS_ENGINE")
+    if eng in ("gemini", "elevenlabs") and time.time() > TTS_STATE["pause_until"].get(eng, 0):
+        try:
+            data = await (tts_gemini(text) if eng == "gemini" else tts_eleven(text))
+            TTS_STATE["last_error"] = ""
+            return data
+        except Exception as e:
+            msg = f"{type(e).__name__}: {e}"[:200]
+            TTS_STATE["last_error"] = msg
+            # Kontingent/Schlüssel-Problem: eine Weile direkt Microsoft nehmen statt jedes Mal zu warten
+            wait = 600 if re.search(r"\b(401|403|429|quota|RESOURCE_EXHAUSTED|credits?)\b", msg, re.I) else 60
+            TTS_STATE["pause_until"][eng] = time.time() + wait
+            print(f"Stimme {eng} nicht verfügbar ({msg}) – nehme Microsoft.")
+    return await tts_edge(text)
+
+
+def pcm_to_mp3(pcm: bytes, rate: int) -> bytes:
+    """Rohes 16-Bit-PCM (mono) -> MP3 (für alle Wiedergabewege gleich)."""
+    import io as _io
+
+    import av
+    import numpy as np
+    out = _io.BytesIO()
+    cont = av.open(out, "w", format="mp3")
+    st = cont.add_stream("libmp3lame", rate=rate)
+    st.layout = "mono"
+    frame = av.AudioFrame.from_ndarray(np.frombuffer(pcm, dtype="<i2").reshape(1, -1), format="s16", layout="mono")
+    frame.sample_rate = rate
+    for p in st.encode(frame):
+        cont.mux(p)
+    for p in st.encode(None):
+        cont.mux(p)
+    cont.close()
+    return out.getvalue()
+
+
+async def gemini_tts_model(key):
+    """Bestes verfügbares Gemini-Sprachmodell (Flash bevorzugt: schneller)."""
+    m = cfg("GEMINI_TTS_MODEL")
+    if m and m != "auto":
+        return m
+    if TTS_STATE["gemini_model"]:
+        return TTS_STATE["gemini_model"]
+    chosen = "gemini-2.5-flash-preview-tts"
+    try:
+        async with httpx.AsyncClient(timeout=15) as c:
+            r = await c.get("https://generativelanguage.googleapis.com/v1beta/models", params={"key": key, "pageSize": 200})
+        ids = [x["name"].replace("models/", "") for x in r.json().get("models", [])]
+        cands = []
+        for i in ids:
+            mm = re.match(r"gemini-(\d+(?:\.\d+)?)-(flash|pro)(-lite)?(?:-preview)?-tts", i)
+            if mm:
+                cands.append((mm.group(3) is None, mm.group(2) == "flash", float(mm.group(1)), "preview" not in i, i))
+        if cands:
+            chosen = sorted(cands, reverse=True)[0][-1]
+    except Exception as e:
+        print("Gemini-Sprachmodelle:", e)
+    TTS_STATE["gemini_model"] = chosen
+    return chosen
+
+
+async def tts_gemini(text):
+    key = os.getenv("GEMINI_API_KEY", "")
+    if not key:
+        raise RuntimeError("kein Gemini-Key")
+    model = await gemini_tts_model(key)
+    body = {"contents": [{"parts": [{"text": f"{cfg('TTS_STYLE')}\n\n{text}"}]}],
+            "generationConfig": {"responseModalities": ["AUDIO"],
+                                 "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": cfg("GEMINI_TTS_VOICE") or "Charon"}}}}}
+    async with httpx.AsyncClient(timeout=40) as c:
+        r = await c.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                         params={"key": key}, json=body)
+    if r.status_code >= 300:
+        raise RuntimeError(f"{r.status_code} {r.text[:150]}")
+    part = r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]
+    mm = re.search(r"rate=(\d+)", part.get("mimeType", ""))
+    return await asyncio.to_thread(pcm_to_mp3, base64.b64decode(part["data"]), int(mm.group(1)) if mm else 24000)
+
+
+async def tts_eleven(text):
+    key = cfg("ELEVEN_API_KEY")
+    if not key:
+        raise RuntimeError("kein ElevenLabs-Key")
+    voice = cfg("ELEVEN_VOICE") or "JBFqnCBsd6RMkjVDRZzb"
+    async with httpx.AsyncClient(timeout=40) as c:
+        r = await c.post(f"https://api.elevenlabs.io/v1/text-to-speech/{voice}", params={"output_format": "mp3_44100_128"},
+                         headers={"xi-api-key": key},
+                         json={"text": text, "model_id": cfg("ELEVEN_MODEL") or "eleven_multilingual_v2",
+                               "voice_settings": {"stability": 0.45, "similarity_boost": 0.8, "style": 0.25, "use_speaker_boost": True}})
+    if r.status_code >= 300:
+        raise RuntimeError(f"{r.status_code} {r.text[:150]}")
+    return r.content
+
+
+async def tts_edge(text):
     import edge_tts
     comm = edge_tts.Communicate(text, cfg("TTS_VOICE"), rate=cfg("TTS_RATE"))
     buf = bytearray()
@@ -1403,7 +1513,9 @@ def model_prices(model, role=None):
 
 def usage_cost(model, u, role=None):
     inp, out, cread, cwrite = model_prices(model, role)
-    return (u["input"] * inp + u["output"] * out + u["cache_read"] * cread + u["cache_write"] * cwrite) / 1e6
+    w1h = min(u.get("cache_write_1h", 0), u["cache_write"])          # 1-Stunden-Cache schreiben kostet 2x Eingabe
+    return (u["input"] * inp + u["output"] * out + u["cache_read"] * cread
+            + (u["cache_write"] - w1h) * cwrite + w1h * 2 * inp) / 1e6
 
 
 def _month_key(ts=None):
@@ -1447,6 +1559,10 @@ def record_usage(model, usage, role, purpose="antwort"):
     u = {"input": getattr(usage, "input_tokens", 0) or 0, "output": getattr(usage, "output_tokens", 0) or 0,
          "cache_read": getattr(usage, "cache_read_input_tokens", 0) or 0,
          "cache_write": getattr(usage, "cache_creation_input_tokens", 0) or 0}
+    cc = getattr(usage, "cache_creation", None)
+    w1h = int(getattr(cc, "ephemeral_1h_input_tokens", 0) or 0) if cc else 0
+    if w1h:
+        u["cache_write_1h"] = w1h
     usd = usage_cost(model, u, role)
     stu = getattr(usage, "server_tool_use", None)
     searches = int(getattr(stu, "web_search_requests", 0) or 0) if stu else 0
@@ -1576,8 +1692,11 @@ def claude_request_parts(role="fast"):
     if server_search:
         tools.insert(0, server_search)
     tools.append(dict(ESCALATE_TOOL))
-    tools[-1]["cache_control"] = {"type": "ephemeral"}
-    system = [{"type": "text", "text": static, "cache_control": {"type": "ephemeral"}},
+    # Fester Teil bleibt 1 Stunde im Cache (zwischen zwei Gesprächen liegen oft mehr als 5 Minuten);
+    # der wachsende Verlauf wird mit dem automatischen 5-Minuten-Cache am Ende mitgecacht.
+    mark = {"type": "ephemeral", "ttl": "1h"} if cfg("CLAUDE_CACHE_TTL") == "1h" else {"type": "ephemeral"}
+    tools[-1]["cache_control"] = dict(mark)
+    system = [{"type": "text", "text": static, "cache_control": dict(mark)},
               {"type": "text", "text": dynamic}]
     return system, tools
 
@@ -2755,6 +2874,28 @@ def phone_pair_info():
             "last_seen": int(PHONE["last_seen"]) if PHONE["last_seen"] else 0}
 
 
+@app.post("/tts/test")
+async def tts_test(req: Request):
+    """Probehören: kurzer Satz mit der gerade gewählten Stimme (MP3 als base64)."""
+    d = await req.json()
+    keep = {k: os.environ.get(k) for k in ("TTS_ENGINE", "TTS_VOICE", "GEMINI_TTS_VOICE", "ELEVEN_VOICE")}
+    for k, f in (("TTS_ENGINE", "engine"), ("TTS_VOICE", "voice"), ("GEMINI_TTS_VOICE", "gemini_voice"), ("ELEVEN_VOICE", "eleven_voice")):
+        if d.get(f):
+            os.environ[k] = str(d[f])
+    TTS_STATE["pause_until"].clear()
+    try:
+        data = await tts_bytes(d.get("text") or "Guten Abend, Sir. Ich habe mir erlaubt, Ihren Tee bereits aufzusetzen. "
+                                               "Darf es sonst noch etwas sein?")
+        err = TTS_STATE["last_error"]
+    finally:
+        for k, v in keep.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    return JSONResponse({"audio": base64.b64encode(data).decode(), "fallback": bool(err), "error": err})
+
+
 @app.get("/calls/status")
 async def calls_status():
     return JSONResponse({"enabled": cfg("CALLS") == "1", "relay": bool(RELAY["r"]), "twilio": twilio_ready(),
@@ -2855,6 +2996,8 @@ def public_config():
         "GEMINI_MODEL": cfg("GEMINI_MODEL"), "CLAUDE_MODEL": cfg("CLAUDE_MODEL"),
         **{k: cfg(k) for k in CLAUDE_SETTING_KEYS}, "GREETING": greeting_setting(),
         "TTS_VOICE": cfg("TTS_VOICE"), "CONFIRM_COMMANDS": cfg("CONFIRM_COMMANDS") == "1",
+        "TTS_ENGINE": cfg("TTS_ENGINE"), "GEMINI_TTS_VOICE": cfg("GEMINI_TTS_VOICE"), "ELEVEN_VOICE": cfg("ELEVEN_VOICE"),
+        "TTS_STYLE": cfg("TTS_STYLE"), "hasElevenKey": bool(cfg("ELEVEN_API_KEY")), "ttsError": TTS_STATE["last_error"],
         "MIC_DEVICE": cfg("MIC_DEVICE"), "CAM_DEVICE": cfg("CAM_DEVICE"),
         "STT_ENGINE": cfg("STT_ENGINE"), "STT_MODEL": cfg("STT_MODEL"), "WINDOW_MODE": cfg("WINDOW_MODE"),
         "appWindow": bool(WINDOW["win"]), "hasSearchKey": bool(os.getenv("SEARCH_API_KEY")),
@@ -2917,6 +3060,7 @@ async def config():
 async def settings(req: Request):
     data = await req.json()
     allowed = {"PROVIDER", "OLLAMA_MODEL", "GEMINI_MODEL", "CLAUDE_MODEL", "TTS_VOICE", "ASSISTANT_NAME",
+               "TTS_ENGINE", "GEMINI_TTS_VOICE", "ELEVEN_VOICE", "ELEVEN_API_KEY", "TTS_STYLE",
                "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "STT_ENGINE", "STT_MODEL", "WINDOW_MODE"} | set(CLAUDE_SETTING_KEYS)
     values = {k: str(v).strip() for k, v in data.items() if k in allowed and str(v).strip()}
     for k in CLEARABLE_KEYS:                         # leer = kein Limit / Standard
@@ -2948,6 +3092,10 @@ async def settings(req: Request):
     if values.get("NOISE_REDUCTION", "normal") not in ("off", "normal", "strong") or \
             values.get("MIC_GATE", "off") not in ("off", "medium", "strong"):
         return JSONResponse({"error": "ungültige Mikrofon-Einstellung"}, status_code=400)
+    if values.get("TTS_ENGINE", "edge") not in TTS_ENGINES:
+        return JSONResponse({"error": "unbekannter Stimmen-Dienst"}, status_code=400)
+    if "TTS_ENGINE" in values or "GEMINI_TTS_VOICE" in values or "ELEVEN_VOICE" in values:
+        TTS_STATE["pause_until"].clear()                 # neue Wahl -> gleich wieder versuchen
     if values.get("GRAPHICS", "normal") not in ("high", "normal", "eco"):
         return JSONResponse({"error": "ungültige Grafik-Einstellung"}, status_code=400)
     if values.get("OVERLAY_CORNER", "top_right") not in ("top_right", "top_left", "bottom_right", "bottom_left"):

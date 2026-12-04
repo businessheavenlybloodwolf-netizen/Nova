@@ -30,7 +30,7 @@ import org.json.JSONObject;
 public class NovaCallService extends Service {
     static final String PREFS = "nova_call";
     static final String CH_RUN = "nova_bereit";
-    static final String CH_CALL = "nova_anruf_v1";
+    static final String CH_CALL = "nova_anruf_v2";       // v2: eigener Nova-Klingelton (Ton eines Kanals ist nachträglich nicht änderbar)
     static final int ID_RUN = 1;
     static final int ID_CALL = 2;
     static final String ACTION_RING = "de.nova.assistent.RING";
@@ -51,9 +51,10 @@ public class NovaCallService extends Service {
         run.setDescription("Zeigt an, dass Nova Sie anrufen kann");
         run.setShowBadge(false);
         nm.createNotificationChannel(run);
+        nm.deleteNotificationChannel("nova_anruf_v1");
         NotificationChannel call = new NotificationChannel(CH_CALL, "Anrufe von Nova", NotificationManager.IMPORTANCE_HIGH);
-        call.setDescription("Klingelt, wenn Nova Sie anruft");
-        Uri tone = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+        call.setDescription("Klingelt mit dem Nova-Klingelton, wenn Nova Sie anruft (änderbar in den Android-Einstellungen)");
+        Uri tone = ringtone(c);
         call.setSound(tone, new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
@@ -62,6 +63,13 @@ public class NovaCallService extends Service {
         call.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         call.setBypassDnd(false);
         nm.createNotificationChannel(call);
+    }
+
+    /** Eigener Nova-Klingelton (res/raw/nova_ring), sonst der Standard-Klingelton des Handys. */
+    static Uri ringtone(Context c) {
+        int id = c.getResources().getIdentifier("nova_ring", "raw", c.getPackageName());
+        return id != 0 ? Uri.parse("android.resource://" + c.getPackageName() + "/" + id)
+                       : RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
     }
 
     @Override
@@ -173,7 +181,7 @@ public class NovaCallService extends Service {
                 .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Ablehnen", declineP)
                 .addAction(android.R.drawable.sym_action_call, "Annehmen", answerP);
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            b.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)).setVibrate(new long[]{0, 800, 600, 800});
+            b.setSound(ringtone(this)).setVibrate(new long[]{0, 800, 600, 800});
         }
         Notification n = b.build();
         n.flags |= Notification.FLAG_INSISTENT;        // Klingelton wiederholen, bis angenommen/abgelehnt

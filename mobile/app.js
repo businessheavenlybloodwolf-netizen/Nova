@@ -309,8 +309,9 @@ function usage() { const u = store.get('usage', {}); return u.month === monthKey
 function addUsage(model, u) {
   if (!u) return;
   const p = priceOf(model);
+  const w1h = Math.min((u.cache_creation && u.cache_creation.ephemeral_1h_input_tokens) || 0, u.cache_creation_input_tokens || 0);
   const usd = ((u.input_tokens || 0) * p.in + (u.output_tokens || 0) * p.out + (u.cache_read_input_tokens || 0) * p.cr
-    + (u.cache_creation_input_tokens || 0) * p.cw) / 1e6 + ((u.server_tool_use && u.server_tool_use.web_search_requests) || 0) * 0.01;
+    + ((u.cache_creation_input_tokens || 0) - w1h) * p.cw + w1h * 2 * p.in) / 1e6 + ((u.server_tool_use && u.server_tool_use.web_search_requests) || 0) * 0.01;
   const cur = usage(); cur.usd += usd; cur.calls += 1; store.set('usage', cur); showCost();
 }
 function showCost() { const u = usage(); $('cost').textContent = u.usd ? `$${u.usd.toFixed(u.usd < 1 ? 3 : 2)}` : ''; }
@@ -350,7 +351,7 @@ Mit "merken" speicherst du dauerhaft etwas über den Nutzer, wenn er darum bitte
   if (cfg.city) dyn.push(`Der Nutzer wohnt in/bei ${cfg.city}.`);
   const mem = [cfg.memory, ...notes().map(n => '- ' + n)].filter(Boolean).join('\n');
   if (mem) dyn.push('Was du über den Nutzer weißt:\n' + mem);
-  return [{ type: 'text', text: personalityText() + '\n\n' + rules, cache_control: { type: 'ephemeral' } },
+  return [{ type: 'text', text: personalityText() + '\n\n' + rules, cache_control: { type: 'ephemeral', ttl: '1h' } },
           { type: 'text', text: dyn.join('\n') }];
 }
 function tools(model) {
@@ -363,7 +364,7 @@ function tools(model) {
       input_schema: { type: 'object', properties: { fakt: { type: 'string', description: 'kurzer Satz' } }, required: ['fakt'], additionalProperties: false } },
     { name: 'erinnerung', description: 'Erinnert den Nutzer nach einigen Minuten an etwas (nur solange die App offen ist).',
       input_schema: { type: 'object', properties: { minuten: { type: 'number' }, text: { type: 'string' } }, required: ['minuten', 'text'], additionalProperties: false },
-      cache_control: { type: 'ephemeral' } }];
+      cache_control: { type: 'ephemeral', ttl: '1h' } }];
 }
 async function runTool(name, input) {
   if (name === 'pc_auftrag') return await relayTask(String(input.auftrag || ''));
@@ -636,13 +637,15 @@ async function askClaude(text, voice) {
   try {
     for (let round = 0; round < 6; round++) {
       const body = { model, max_tokens: 2048, system: systemBlocks(), tools: tools(model), messages,
-        output_config: { effort: model === cfg.strong ? 'medium' : 'low' } };
+        output_config: { effort: model === cfg.strong ? 'medium' : 'low' },
+        cache_control: { type: 'ephemeral' } };          // Gesprächsverlauf automatisch mitcachen (5 Min.)
       if (model === cfg.strong) body.fallbacks = 'default';
       let res;
       for (let attempt = 0; ; attempt++) {
         try { res = await claudeStream(body, onText, abortCtl.signal); break; }
         catch (e) {
           if (e.status === 400 && body.fallbacks && /fallback|beta/i.test(e.body)) { delete body.fallbacks; continue; }
+          if (e.status === 400 && body.cache_control && /cache_control|ttl/i.test(e.body)) { delete body.cache_control; continue; }
           if ((e.status === 529 || e.status === 503) && attempt < 2 && !reply) { await new Promise(r => setTimeout(r, 1500 * (attempt + 1))); continue; }
           throw e;
         }

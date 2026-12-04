@@ -167,12 +167,33 @@
     </div></label>
   <span class="field">Name / Codewort</span><input type="text" id="sName">
   <span class="field">Stimme</span>
+  <select id="sTtsEngine">
+    <option value="edge">Microsoft (kostenlos)</option>
+    <option value="gemini">Google Gemini – sehr natürlich, im Butler-Stil steuerbar (Gemini-Key)</option>
+    <option value="elevenlabs">ElevenLabs – klingt wie ein echter Mensch (eigener Key, kostet)</option>
+  </select>
+  <div id="ttsGemini" style="display:none;margin-top:6px">
+    <select id="sGemVoice">
+      <option value="Charon">Charon – ruhig, sachlich (männlich, empfohlen)</option><option value="Sadaltager">Sadaltager – kundig, gelassen (männlich)</option>
+      <option value="Iapetus">Iapetus – klar (männlich)</option><option value="Orus">Orus – bestimmt (männlich)</option>
+      <option value="Algenib">Algenib – rau, tief (männlich)</option><option value="Rasalgethi">Rasalgethi – erzählend (männlich)</option>
+    </select>
+    <textarea id="sTtsStyle" rows="3" style="width:100%;margin-top:6px;font-size:12px" title="Wie die Stimme sprechen soll"></textarea>
+    <div style="font-size:11px;opacity:.6">Sprechstil – frei änderbar (z. B. „etwas schneller“, „mit britischem Akzent“). Nutzt Ihren Gemini-Key.</div>
+  </div>
+  <div id="ttsEleven" style="display:none;margin-top:6px" class="row">
+    <input id="sElevenKey" type="password" placeholder="ElevenLabs API-Key" style="flex:1">
+    <input id="sElevenVoice" placeholder="Voice-ID (Standard: George)" style="flex:1">
+    <a href="https://elevenlabs.io/app/voice-library" target="_blank" style="align-self:center;font-size:12px">Stimmen ↗</a>
+  </div>
+  <div id="ttsEdge" style="margin-top:6px">
   <select id="sVoice">
     <option value="de-DE-ConradNeural">Conrad (männlich)</option><option value="de-DE-KillianNeural">Killian (männlich)</option>
     <option value="de-DE-FlorianMultilingualNeural">Florian (männlich, sehr natürlich)</option>
     <option value="de-DE-KatjaNeural">Katja (weiblich)</option><option value="de-DE-AmalaNeural">Amala (weiblich)</option>
     <option value="de-DE-SeraphinaMultilingualNeural">Seraphina (weiblich, sehr natürlich)</option>
-  </select>
+  </select></div>
+  <div class="row" style="gap:8px;align-items:center"><button class="small" id="ttsTest">▶ Probehören</button><span id="ttsInfo" style="font-size:12px;opacity:.75"></span></div>
   <span class="field">Spracherkennung</span>
   <select id="sStt">
     <option value="whisper:base">Whisper Base – lokal, schnell, ca. 150 MB</option>
@@ -918,6 +939,24 @@ $('phoneCopy').onclick = async () => {
 };
 $('phoneOff').onclick = async () => { await fetch('/handy/disable', { method: 'POST' }); loadPhone(); };
 
+/* ---- Stimme (Einstellungen) ---- */
+function showTtsEngine() {
+  const e = $('sTtsEngine').value;
+  $('ttsGemini').style.display = e === 'gemini' ? '' : 'none';
+  $('ttsEleven').style.display = e === 'elevenlabs' ? 'flex' : 'none';
+  $('ttsEdge').style.display = e === 'edge' ? '' : 'none';
+}
+$('sTtsEngine').onchange = showTtsEngine;
+$('ttsTest').onclick = async () => {
+  $('ttsInfo').textContent = 'Erzeuge Hörprobe …';
+  try {
+    const r = await fetch('/tts/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+      engine: $('sTtsEngine').value, voice: $('sVoice').value, gemini_voice: $('sGemVoice').value, eleven_voice: $('sElevenVoice').value }) }).then(r => r.json());
+    $('ttsInfo').textContent = r.fallback ? '⚠ Nicht verfügbar (' + r.error + ') – das ist die Microsoft-Ersatzstimme. Key gespeichert?' : '';
+    new Audio('data:audio/mpeg;base64,' + r.audio).play();
+  } catch (e) { $('ttsInfo').textContent = String(e); }
+};
+
 /* ---- Anrufe (Einstellungen) ---- */
 function showCalls(c) {
   $('callOn').checked = !!c.enabled; $('twSid').value = c.sid || ''; $('twFrom').value = c.from || ''; $('callNumber').value = c.number || '';
@@ -1153,7 +1192,11 @@ function openSettings() {
   $('sClaudeKey').placeholder = cfg.hasClaudeKey ? 'gespeichert ✓ (leer lassen = behalten)' : 'sk-ant-…';
   $('sStt').value = (cfg.STT_ENGINE || 'whisper') === 'browser' ? 'browser' : 'whisper:' + (cfg.STT_MODEL || 'small');
   $('sWin').value = cfg.WINDOW_MODE || 'app';
-  $('sName').value = NAME; $('sVoice').value = cfg.TTS_VOICE; $('sConsole').checked = cfg.ALLOW_CONSOLE === '1';
+  $('sName').value = NAME; $('sVoice').value = cfg.TTS_VOICE;
+  $('sTtsEngine').value = cfg.TTS_ENGINE || 'edge'; $('sGemVoice').value = cfg.GEMINI_TTS_VOICE || 'Charon';
+  $('sTtsStyle').value = cfg.TTS_STYLE || ''; $('sElevenVoice').value = cfg.ELEVEN_VOICE || '';
+  $('sElevenKey').value = ''; $('sElevenKey').placeholder = cfg.hasElevenKey ? 'ElevenLabs API-Key (gespeichert)' : 'ElevenLabs API-Key';
+  showTtsEngine(); $('ttsInfo').textContent = cfg.ttsError ? 'Zuletzt nicht verfügbar – Microsoft sprang ein: ' + cfg.ttsError : ''; $('sConsole').checked = cfg.ALLOW_CONSOLE === '1';
   $('sSearchProv').value = cfg.SEARCH_PROVIDER || 'auto'; $('sClaudeSearch').value = cfg.CLAUDE_SEARCH || 'server';
   $('sSearchKey').value = ''; $('sSearchKey').placeholder = cfg.hasSearchKey ? 'gespeichert ✓ (leer lassen = behalten)' : 'Brave- oder Tavily-Key';
   $('sMaxSearch').value = cfg.WEB_SEARCH_MAX_USES || '3'; $('sCity').value = cfg.SEARCH_CITY || '';
@@ -1289,7 +1332,9 @@ $('sSave').onclick = async () => {
     CLAUDE_HISTORY: $('sClaudeHistory').value, CLAUDE_LIMIT_USD: $('sClaudeLimit').value,
     CLAUDE_SUMMARY: $('sClaudeSummary').checked ? '1' : '0',
     GEMINI_API_KEY: $('sGeminiKey').value, ANTHROPIC_API_KEY: $('sClaudeKey').value,
-    ASSISTANT_NAME: $('sName').value, TTS_VOICE: $('sVoice').value, ALLOW_CONSOLE: $('sConsole').checked,
+    ASSISTANT_NAME: $('sName').value, TTS_VOICE: $('sVoice').value,
+    TTS_ENGINE: $('sTtsEngine').value, GEMINI_TTS_VOICE: $('sGemVoice').value, TTS_STYLE: $('sTtsStyle').value,
+    ELEVEN_VOICE: $('sElevenVoice').value, ELEVEN_API_KEY: $('sElevenKey').value, ALLOW_CONSOLE: $('sConsole').checked,
     SEARCH_PROVIDER: $('sSearchProv').value, SEARCH_API_KEY: $('sSearchKey').value, CLAUDE_SEARCH: $('sClaudeSearch').value,
     WEB_SEARCH_MAX_USES: $('sMaxSearch').value, SEARCH_CITY: $('sCity').value,
     MEMORY_ENABLED: $('sMemory').checked, BARGE_IN: $('sBargeIn').checked,

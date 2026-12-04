@@ -31,6 +31,10 @@ java = here / "android/app/src/main/java/de/nova/assistent"
 # Eigene Bausteine: App-Update, Anrufe von Nova (Hintergrunddienst), angepasste Hauptansicht
 for f in (here / "native").glob("*.java"):
     (java / f.name).write_text(f.read_text())
+raw = res / "raw"
+raw.mkdir(exist_ok=True)
+for f in (here / "native/res").glob("*.mp3"):            # z. B. der Nova-Klingelton
+    (raw / f.name).write_bytes(f.read_bytes())
 man = here / "android/app/src/main/AndroidManifest.xml"
 x = man.read_text()
 if "NovaCallService" not in x:

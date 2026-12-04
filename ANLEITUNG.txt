@@ -142,6 +142,8 @@ zusätzlich mit PIN geschützt. "Neue PIN" meldet alle Handys ab.
 
 ANRUFE – NOVA RUFT SIE AN
 -------------------------
+Nova klingelt mit einem eigenen Klingelton (Glockenspiel). Ändern: Android-Einstellungen -> Apps -> Nova ->
+Benachrichtigungen -> "Anrufe von Nova" -> Ton.
 Nova kann Sie anrufen, wenn Sie nicht zu Hause sind – für Erinnerungen ("Ruf mich um 15 Uhr an und erinnere mich
 an den Zahnarzt"), auf Auftrag ("Ruf mich an, wenn …") oder wenn etwas wirklich Wichtiges passiert.
  1. Zuerst klingelt die Nova-App auf dem Handy wie ein echter Anruf – auch bei geschlossener App und gesperrtem
@@ -152,6 +154,17 @@ an den Zahnarzt"), auf Auftrag ("Ruf mich an, wenn …") oder wenn etwas wirklic
 Einrichten am PC: ⚙ -> "Anrufe" (Twilio-Angaben optional) -> "Testanruf über die App" / "aufs Telefon".
 In der App: ⚙ -> "Anrufe von Nova" – dort die Hinweise befolgen (Benachrichtigungen, Vollbild-Anrufe,
 Akku-Optimierung aus), damit Anrufe sicher ankommen.
+
+STIMME
+------
+⚙ -> Stimme:
+ - Microsoft (kostenlos): "Florian" ist die natürlichste männliche Stimme.
+ - Google Gemini: klingt deutlich menschlicher und spricht im Butler-Stil (ruhig, würdevoll, trockener Humor).
+   Den Sprechstil können Sie im Textfeld frei ändern. Nutzt Ihren Gemini-Key (geringe Kosten / Gratis-Kontingent).
+ - ElevenLabs: am menschlichsten, z. B. "George" (britischer Erzähler, spricht auch Deutsch). Eigener Key nötig,
+   kostenpflichtig (ab ca. 5 $/Monat).
+"▶ Probehören" spielt einen Beispielsatz. Ist ein Dienst nicht erreichbar oder das Kontingent aufgebraucht,
+spricht Nova automatisch mit der Microsoft-Stimme weiter. Die gewählte Stimme gilt auch für die Handy-App.
 
 PERSÖNLICHKEIT
 --------------
