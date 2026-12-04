@@ -482,7 +482,7 @@ function systemBlocks() {
   const rules = `Du läufst gerade als App auf dem Handy des Nutzers (unterwegs). Die Eingaben kommen oft aus einer Spracherkennung und können Hörfehler enthalten – interpretiere sie sinnvoll.
 ${hasRelay() ? 'Für alles, was den PC zu Hause betrifft, nutzt du "pc_auftrag" – Nova am PC erledigt es und meldet das Ergebnis.' : 'Den PC kannst du von hier aus nicht steuern. Möchte der Nutzer etwas am PC, sag ihm kurz, dass das klappt, sobald das Handy zu Hause im WLAN ist.'}
 Für aktuelle Infos (Nachrichten, Wetter, Preise, Öffnungszeiten, Ergebnisse) suchst du im Web und fasst in eigenen Worten zusammen, gesprochen in 2-4 Sätzen, ohne Links vorzulesen.
-${canPhone() ? 'Mit "handy" steuerst du dieses Handy (Apps öffnen, anrufen, Wecker, Timer, Navigation, Lautstärke, Lautlos, Taschenlampe, Musik, Akku). SMS/WhatsApp bereitest du nur vor – senden tippt der Nutzer selbst.\n' : ''}Mit "merken" speicherst du dauerhaft etwas über den Nutzer, wenn er darum bittet oder es offensichtlich wichtig ist, mit "vergessen" löschst du es. Mit "erinnerung" legst du Termine und Erinnerungen an (in X Minuten oder zu einem Zeitpunkt; anrufen=true, wenn Nova dann anrufen soll). Gedächtnis, Termine und was erledigt wurde, gleicht die App mit Nova am PC ab.`;
+${canGoogle() ? 'Mit "google" nutzt du Google-Kalender, Gmail, Aufgaben, Drive, Kontakte und YouTube des Nutzers (über Nova am PC).\n' : ''}${canPhone() ? 'Mit "handy" steuerst du dieses Handy (Apps öffnen, anrufen, Wecker, Timer, Navigation, Lautstärke, Lautlos, Taschenlampe, Musik, Akku). SMS/WhatsApp bereitest du nur vor – senden tippt der Nutzer selbst.\n' : ''}Mit "merken" speicherst du dauerhaft etwas über den Nutzer, wenn er darum bittet oder es offensichtlich wichtig ist, mit "vergessen" löschst du es. Mit "erinnerung" legst du Termine und Erinnerungen an (in X Minuten oder zu einem Zeitpunkt; anrufen=true, wenn Nova dann anrufen soll). Gedächtnis, Termine und was erledigt wurde, gleicht die App mit Nova am PC ab.`;
   const dyn = [`Aktuelle Zeit: ${new Date().toLocaleString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })} Uhr.`];
   if (cfg.city) dyn.push(`Der Nutzer wohnt in/bei ${cfg.city}.`);
   const sp = syncPromptText();
@@ -497,7 +497,9 @@ function tools(model) {
     input_schema: { type: 'object', properties: { auftrag: { type: 'string', description: 'Der Auftrag in eigenen Worten, vollständig' } }, required: ['auftrag'], additionalProperties: false } }] : [];
   const phoneTool = canPhone() ? [{ name: 'handy', description: HANDY_DESC,
     input_schema: { type: 'object', properties: HANDY_PROPS, required: ['aktion'], additionalProperties: false } }] : [];
-  return [ws, ...pcTool, ...phoneTool,
+  const googleTool = canGoogle() ? [{ name: 'google', description: GOOGLE_DESC,
+    input_schema: { type: 'object', properties: GOOGLE_PROPS, required: ['aktion'], additionalProperties: false } }] : [];
+  return [ws, ...pcTool, ...phoneTool, ...googleTool,
     { name: 'merken', description: 'Merkt sich dauerhaft eine Information über den Nutzer (z. B. Vorlieben, Namen).',
       input_schema: { type: 'object', properties: { fakt: { type: 'string', description: 'kurzer Satz' } }, required: ['fakt'], additionalProperties: false } },
     { name: 'vergessen', description: 'Löscht Gemerktes, das zu "was" passt.',
@@ -509,6 +511,7 @@ function tools(model) {
 async function runTool(name, input) {
   if (name === 'pc_auftrag') return await relayTask(String(input.auftrag || ''));
   if (name === 'handy') return await runHandy(input);
+  if (name === 'google') return await runGoogle(input);
   if (name === 'merken') {
     const f = String(input.fakt || '').trim().slice(0, 300);
     if (!f) return 'Was soll ich mir merken?';
@@ -627,6 +630,31 @@ async function runHandy(input) {
   catch (e) { return 'Fehler: ' + e.message; }
 }
 
+/* ================= Google-Dienste (über Nova am PC) ================= */
+const GOOGLE_ACTIONS = ['kalender_termine', 'kalender_anlegen', 'kalender_loeschen', 'mails_suchen', 'mail_lesen', 'mail_entwurf', 'mail_senden',
+  'aufgaben', 'aufgabe_anlegen', 'aufgabe_erledigt', 'drive_suchen', 'kontakt_suchen', 'youtube_suchen'];
+const GOOGLE_DESC = 'Google-Dienste des Nutzers (laufen über Nova am PC): aktion = kalender_termine (zeitraum=heute/morgen/woche/monat, suche), '
+  + "kalender_anlegen (titel, start='morgen 15:00', dauer_minuten, ort), kalender_loeschen (suche), mails_suchen (suche=Gmail-Suche, anzahl), "
+  + 'mail_lesen (id), mail_entwurf / mail_senden (an=E-Mail, betreff, text), aufgaben, aufgabe_anlegen (titel, faellig), aufgabe_erledigt (suche), '
+  + 'drive_suchen (suche), kontakt_suchen (name), youtube_suchen (suche). Senden/Löschen bestätigt der Nutzer.';
+const GOOGLE_PROPS = { aktion: { type: 'string', enum: GOOGLE_ACTIONS }, zeitraum: { type: 'string' }, suche: { type: 'string' }, titel: { type: 'string' },
+  start: { type: 'string' }, dauer_minuten: { type: 'number' }, ort: { type: 'string' }, id: { type: 'string' }, an: { type: 'string' },
+  betreff: { type: 'string' }, text: { type: 'string' }, anzahl: { type: 'number' }, faellig: { type: 'string' }, name: { type: 'string' } };
+const canGoogle = () => !!(cfg.google && pc);
+async function runGoogle(input) {
+  const { aktion, ...args } = input || {};
+  if (aktion === 'mail_senden' && !(await askConfirm(`Mail an ${args.an || '?'} senden?`, `Betreff: ${args.betreff || ''}\n\n${args.text || ''}`))) return 'Der Nutzer hat abgelehnt – nicht gesendet.';
+  if (aktion === 'kalender_loeschen' && !(await askConfirm(`Termin „${args.suche || ''}“ löschen?`, 'Google-Kalender'))) return 'Der Nutzer hat abgelehnt.';
+  setState('thinking', 'frage Google');
+  try {
+    if (pcOnline) {
+      const r = await pcFetch('/phone/google', { method: 'POST', body: JSON.stringify({ action: aktion, args }) }, 60000);
+      return (await r.json()).text;
+    }
+    return await relayGoogle(aktion, args);
+  } catch (e) { return 'Google gerade nicht erreichbar: ' + e.message; }
+}
+
 /* ================= Gehirn unterwegs: Gemini (Google) direkt =================
  * Googles eigene Schnittstelle (generativelanguage.googleapis.com). Websuche über "Google-Suche" als Werkzeug. */
 function brainNow() {
@@ -697,6 +725,7 @@ function gemTools() {
       parameters: { type: 'object', properties: { was: { type: 'string' } }, required: ['was'] } },
     { name: 'erinnerung', description: "Legt einen Termin/eine Erinnerung an: in minuten Minuten ODER zeit ('15:30', 'morgen 9:00', '24.12. 18:00'). anrufen=true: Nova ruft dann an. Wird mit Nova am PC abgeglichen.",
       parameters: { type: 'object', properties: { text: { type: 'string' }, minuten: { type: 'number' }, zeit: { type: 'string' }, anrufen: { type: 'boolean' } }, required: ['text'] } }];
+  if (canGoogle()) decl.unshift({ name: 'google', description: GOOGLE_DESC, parameters: { type: 'object', properties: GOOGLE_PROPS, required: ['aktion'] } });
   if (canPhone()) decl.unshift({ name: 'handy', description: HANDY_DESC,
     parameters: { type: 'object', properties: HANDY_PROPS, required: ['aktion'] } });
   if (hasRelay()) decl.unshift({ name: 'pc_auftrag', description: 'Lässt Nova auf dem PC des Nutzers eine Aufgabe erledigen oder etwas nachsehen (Programme öffnen/schließen, Lautstärke, Dateien, Musik, Herunterfahren, Fragen zum PC …). Der PC ist zu Hause; die Antwort kommt von dort zurück.',
@@ -906,6 +935,7 @@ async function syncFromPc(announce) {
     if (s.gemini_key) cfg.gemKey = s.gemini_key;
     if (s.provider) cfg.pcProvider = s.provider;
     if (s.gemini_model) cfg.gemModel = s.gemini_model;
+    if ('google' in s) cfg.google = !!s.google;
     gemModels = null;
     if (s.name) cfg.name = s.name;
     if (s.personality) cfg.pcPersonality = s.personality;
@@ -1043,6 +1073,7 @@ async function relaySync() {
   if (got.gemini_key) cfg.gemKey = got.gemini_key;
   if (got.provider) cfg.pcProvider = got.provider;
   if (got.gemini_model) cfg.gemModel = got.gemini_model;
+  if ('google' in got) cfg.google = !!got.google;
   gemModels = null;
   if (got.name) cfg.name = got.name;
   cfg.memory = got.memory || cfg.memory;
@@ -1068,6 +1099,21 @@ async function relaySync2(since, data) {
   const raw = await fetchBytes(got._att);
   const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(0, 12), additionalData: new TextEncoder().encode(topicPh()) }, await rKey(), raw.slice(12));
   return JSON.parse(new TextDecoder().decode(pt));
+}
+async function relayGoogle(action, args) {
+  const id = rid(), ctl = new AbortController(), since = Math.floor(Date.now() / 1000) - 5;
+  let got = null;
+  const l = relayListen(since, async o => { if (o.rid === id && o.t === 'google_result') { got = o; return true; } return false; }, 60000, ctl);
+  await new Promise(r => setTimeout(r, 300));
+  await relaySend({ t: 'google', id, action, args });
+  await l;
+  if (!got) return 'Nova am PC antwortet nicht (aus, oder keine Verbindung).';
+  if (got.file && got._att) {
+    const raw = await fetchBytes(got._att);
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(0, 12), additionalData: new TextEncoder().encode(topicPh()) }, await rKey(), raw.slice(12));
+    return new TextDecoder().decode(pt);
+  }
+  return got.text || 'Erledigt.';
 }
 async function relayPing() {
   const id = rid(), ctl = new AbortController(), since = Math.floor(Date.now() / 1000) - 5;

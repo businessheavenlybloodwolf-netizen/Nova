@@ -125,6 +125,7 @@ DEFAULTS = {
     "PHONE_LAN_PORT": "8770",
     "PHONE_SHARE_KEY": "1",                    # Claude-Key beim Koppeln an die Handy-App geben
     "CLAUDE_CACHE_TTL": "1h",                  # fester Teil (Persönlichkeit, Regeln, Werkzeuge): 1h oder 5m im Cache
+    "GOOGLE_CLIENT_ID": "", "GOOGLE_CLIENT_SECRET": "",   # eigenes Google-Cloud-Projekt (OAuth "Desktop-App")
     "CALLS": "1",                              # Nova darf anrufen (zuerst über die Handy-App, dann per Telefon)
     "CALL_RING_SECONDS": "45",                 # so lange klingelt die App, bevor der Telefonanruf kommt
     "TWILIO_SID": "", "TWILIO_TOKEN": "", "TWILIO_FROM": "", "CALL_NUMBER": "",
@@ -398,6 +399,8 @@ def _schema(props=None, required=()):
 
 
 _S = {"type": "string"}
+import google_api
+GOOGLE_ACTIONS = google_api.ACTIONS
 PHONE_ACTIONS_LIST = ("app_oeffnen", "anrufen", "sms", "whatsapp", "wecker", "timer", "navigation", "webseite",
                       "lautstaerke", "klingelmodus", "taschenlampe", "musik", "akku")
 _PATH = {"type": "string", "description": "Pfad, z. B. 'Downloads/rechnung.pdf' oder 'C:\\\\Users\\\\...'"}
@@ -474,6 +477,16 @@ TOOLS = [
      "at ('HH:MM', 'morgen 9:00', '24.12. 18:00'). text = woran erinnert werden soll. Wird mit der Handy-App abgeglichen. call=true: den Nutzer dann auf dem Handy anrufen "
      "(z. B. 'ruf mich um 15 Uhr an', oder wenn er unterwegs ist).",
      "input_schema": _schema({"text": _S, "minutes": {"type": "number"}, "at": _S, "call": {"type": "boolean"}}, ["text"])},
+    {"name": "google", "description": "Google-Dienste des Nutzers: aktion = kalender_termine (zeitraum=heute/morgen/woche/monat "
+     "oder Datum, suche), kalender_anlegen (titel, start='morgen 15:00'/'24.12. 18:00', ende oder dauer_minuten, ort, beschreibung, "
+     "erinnerung_minuten), kalender_loeschen (suche), mails_suchen (suche=Gmail-Suche z. B. 'is:unread' oder 'from:anna', anzahl), "
+     "mail_lesen (id), mail_entwurf / mail_senden (an=E-Mail-Adresse, betreff, text), aufgaben, aufgabe_anlegen (titel, faellig, notiz), "
+     "aufgabe_erledigt (suche), drive_suchen (suche), kontakt_suchen (name), youtube_suchen (suche). "
+     "Mails vorher dem Nutzer kurz zusammenfassen; Senden und Löschen bestätigt das System beim Nutzer.",
+     "input_schema": _schema({"aktion": {"type": "string", "enum": list(GOOGLE_ACTIONS)}, "zeitraum": _S, "suche": _S, "titel": _S,
+                              "start": _S, "ende": _S, "dauer_minuten": {"type": "number"}, "ort": _S, "beschreibung": _S,
+                              "erinnerung_minuten": {"type": "number"}, "id": _S, "an": _S, "betreff": _S, "text": _S,
+                              "anzahl": {"type": "number"}, "faellig": _S, "notiz": _S, "name": _S}, ["aktion"])},
     {"name": "phone_control", "description": "Steuert das Handy des Nutzers über die Nova-App (auch unterwegs): "
      "aktion = app_oeffnen (ziel=App), anrufen (ziel=Kontakt/Nummer), sms/whatsapp (ziel, text – nur vorbereitet), "
      "wecker (zeit=HH:MM, text), timer (sekunden, text), navigation (ziel), webseite (ziel), lautstaerke (wert=0-100/lauter/leiser/stumm), "
@@ -1150,6 +1163,23 @@ def t_phone_control(aktion, ziel=None, text=None, zeit=None, sekunden=None, wert
     return asyncio.run_coroutine_threadsafe(phone_command(aktion, args), loop).result(35)
 
 
+GOOGLE = google_api.Google(DATA_DIR, cfg, parse_when=lambda t: parse_when(t))
+GOOGLE_WRITES = {"kalender_anlegen", "kalender_loeschen", "mail_entwurf", "mail_senden", "aufgabe_anlegen", "aufgabe_erledigt"}
+
+
+def t_google(aktion, **kw):
+    loop = OVERLAY["loop"]
+    if not loop:
+        return "Gerade nicht möglich."
+    try:
+        res = asyncio.run_coroutine_threadsafe(GOOGLE.run(aktion, kw), loop).result(60)
+    except Exception as e:
+        return f"Google: {e}"
+    if aktion in GOOGLE_WRITES and not str(res).startswith(("Wann", "An ", "Welche", "Kein", "Unbekannt")):
+        sync_log(res)
+    return res
+
+
 def t_call_user(text):
     """Werkzeug: Anruf im Hintergrund starten (das Klingeln dauert, Nova soll derweil weiterreden)."""
     if cfg("CALLS") != "1":
@@ -1203,7 +1233,7 @@ IMPL = {"open": t_open, "run_command": t_run_command, "screenshot": t_screenshot
         "clipboard": pc.clipboard, "web_search": t_web_search, "web_fetch": t_web_fetch,
         "set_reminder": t_set_reminder, "list_reminders": t_list_reminders, "cancel_reminder": t_cancel_reminder,
         "remember": t_remember, "forget": t_forget, "call_user": lambda text: t_call_user(text),
-        "phone_control": t_phone_control}
+        "phone_control": t_phone_control, "google": lambda aktion, **kw: t_google(aktion, **kw)}
 SLOW_TOOLS = {"web_search": "web", "web_fetch": "web", "find_files": "files"}
 ACTION_LOG = DATA_DIR / "actions.log"
 LAST_POWER = {"ts": 0.0}
@@ -1275,6 +1305,9 @@ async def exec_tool(name, inp, ask):
         if not await ask("Konsolenbefehl ausführen?", inp.get("command", ""), f"Ich würde jetzt {expl}. Soll ich?"):
             return "Der Nutzer hat die Ausführung abgelehnt."
     q = pc.needs_confirm(name, inp)
+    if name == "google" and inp.get("aktion") in google_api.CONFIRM:
+        q = (f"Soll ich die Mail an {inp.get('an')} wirklich senden?", f"Betreff: {inp.get('betreff', '')}\n\n{inp.get('text', '')}") \
+            if inp.get("aktion") == "mail_senden" else (f"Soll ich den Termin „{inp.get('suche', '')}“ wirklich löschen?", "Google-Kalender")
     if q and not await ask("Wirklich?", q[1], q[0]):
         return "Der Nutzer hat abgelehnt – nichts gemacht."
     if name == "wait":
@@ -1581,7 +1614,7 @@ Benutzerordner: {Path.home()}"""
 
 def client_tools(provider):
     """Werkzeugliste je Gehirn (bei Ollama eine kleinere Auswahl, damit der Kontext nicht überläuft)."""
-    tools = list(TOOLS)
+    tools = [t for t in TOOLS if t["name"] != "google" or GOOGLE.connected()]
     if cfg("ALLOW_CONSOLE") == "1":
         tools.append(CONSOLE_TOOL)
     if provider == "ollama":
@@ -2883,6 +2916,7 @@ async def phone_sync():
         "limit": cfg("CLAUDE_LIMIT_USD"), "price_fast": cfg("CLAUDE_PRICE_FAST"), "price_strong": cfg("CLAUDE_PRICE_STRONG"),
         "key": cfg("ANTHROPIC_API_KEY") if share else "",
         "gemini_key": cfg("GEMINI_API_KEY") if share else "", "provider": cfg("PROVIDER"), "gemini_model": cfg("GEMINI_MODEL"),
+        "google": GOOGLE.connected(),
     })
 
 
@@ -2924,6 +2958,21 @@ async def phone_sync2(req: Request):
     out = sync_export(d.get("since") or 0)
     out["merged"] = n
     return JSONResponse(out)
+
+
+@app.post("/phone/google")
+async def phone_google(req: Request):
+    """Handy nutzt Google über den PC (Heimnetz). Bestätigung fragt die App vorher selbst."""
+    d = await req.json()
+    if not GOOGLE.connected():
+        return JSONResponse({"text": "Nova am PC ist nicht mit Google verbunden (⚙ → Google)."})
+    try:
+        text = await GOOGLE.run(str(d.get("action", "")), d.get("args") or {})
+        if d.get("action") in GOOGLE_WRITES:
+            sync_log(text, "handy")
+    except Exception as e:
+        text = f"Google: {e}"
+    return JSONResponse({"text": text})
 
 
 @app.post("/phone/confirm")
@@ -3024,7 +3073,7 @@ async def relay_message(obj):
         await r.send({"t": "sync", "rid": obj.get("id"), "name": cfg("ASSISTANT_NAME"), "city": cfg("SEARCH_CITY"),
                       "key": cfg("ANTHROPIC_API_KEY") if cfg("PHONE_SHARE_KEY") == "1" else "",
                       "gemini_key": cfg("GEMINI_API_KEY") if cfg("PHONE_SHARE_KEY") == "1" else "",
-                      "provider": cfg("PROVIDER"), "gemini_model": cfg("GEMINI_MODEL"),
+                      "provider": cfg("PROVIDER"), "gemini_model": cfg("GEMINI_MODEL"), "google": GOOGLE.connected(),
                       "fast": cfg("CLAUDE_MODEL_FAST"), "strong": cfg("CLAUDE_MODEL_STRONG"), "limit": cfg("CLAUDE_LIMIT_USD"),
                       "memory": (memory_prompt() or "")[:1200]})
     elif kind == "tts":                          # Handy unterwegs möchte die PC-Stimme
@@ -3048,6 +3097,21 @@ async def relay_message(obj):
         if obj.get("last", True):
             blob = json.dumps(sync_export(obj.get("since") or 0), ensure_ascii=False).encode()
             await r.send_file({"t": "sync2_data", "rid": obj.get("rid") or obj.get("id")}, blob)
+    elif kind == "google":                       # Handy nutzt Google über den PC (Bestätigung fragt die App selbst)
+        action = str(obj.get("action", ""))
+        if not GOOGLE.connected():
+            text = "Nova am PC ist nicht mit Google verbunden (⚙ → Google)."
+        else:
+            try:
+                text = await GOOGLE.run(action, obj.get("args") or {})
+                if action in GOOGLE_WRITES:
+                    sync_log(text, "handy")
+            except Exception as e:
+                text = f"Google: {e}"
+        if len(text.encode()) > 2500:
+            await r.send_file({"t": "google_result", "rid": obj.get("id"), "file": True}, text.encode())
+        else:
+            await r.send({"t": "google_result", "rid": obj.get("id"), "text": text})
     elif kind == "phone_result":                 # Ergebnis eines Handy-Befehls
         fut = PHONE_CMDS.get(obj.get("rid"))
         if fut and not fut.done():
@@ -3173,6 +3237,44 @@ async def tts_test(req: Request):
     return JSONResponse({"audio": base64.b64encode(data).decode(), "fallback": bool(err), "error": err})
 
 
+@app.get("/google/status")
+async def google_status():
+    return JSONResponse({**GOOGLE.status(), "clientId": cfg("GOOGLE_CLIENT_ID"), "hasSecret": bool(cfg("GOOGLE_CLIENT_SECRET"))})
+
+
+@app.post("/google/settings")
+async def google_settings(req: Request):
+    d = await req.json()
+    vals = {}
+    if d.get("clientId"):
+        vals["GOOGLE_CLIENT_ID"] = str(d["clientId"]).strip()[:200]
+    if d.get("secret"):
+        vals["GOOGLE_CLIENT_SECRET"] = str(d["secret"]).strip()[:200]
+    if vals:
+        save_settings(vals)
+    return await google_status()
+
+
+@app.post("/google/connect")
+async def google_connect():
+    """Anmeldung im Browser starten; Google leitet danach auf Nova (http://127.0.0.1:<port>/) zurück."""
+    if not GOOGLE.configured():
+        return JSONResponse({"error": "Zuerst Client-ID und Client-Secret eintragen."}, 400)
+    url = GOOGLE.auth_url(f"http://127.0.0.1:{LIFE['port']}/")
+    try:
+        import webbrowser
+        webbrowser.open(url)
+    except Exception:
+        pass
+    return JSONResponse({"url": url})
+
+
+@app.post("/google/disconnect")
+async def google_disconnect():
+    await asyncio.to_thread(GOOGLE.disconnect)
+    return await google_status()
+
+
 @app.get("/calls/status")
 async def calls_status():
     return JSONResponse({"enabled": cfg("CALLS") == "1", "relay": bool(RELAY["r"]), "twilio": twilio_ready(),
@@ -3259,7 +3361,17 @@ async def phone_startup():
 
 
 @app.get("/")
-async def index():
+async def index(request: Request):
+    code, state = request.query_params.get("code"), request.query_params.get("state", "")
+    if (code or request.query_params.get("error")) and GOOGLE.is_callback(state):     # Rückkehr von der Google-Anmeldung
+        try:
+            if not code:
+                raise RuntimeError(request.query_params.get("error"))
+            email = await GOOGLE.finish(code, state)
+            msg = f"✓ Nova ist mit Google verbunden ({html_escape(email)}). Sie können dieses Fenster schließen."
+        except Exception as e:
+            msg = f"✗ Google-Anmeldung fehlgeschlagen: {html_escape(str(e))}"
+        return HTMLResponse(LOGIN_PAGE.replace("{BODY}", f"<p>{msg}</p>"))
     return FileResponse(BASE / "static" / "index.html")
 
 

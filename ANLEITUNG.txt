@@ -150,6 +150,15 @@ Sind PC und Handy-App gekoppelt, gleichen sie automatisch ab – im WLAN direkt,
  - "Was wurde gemacht": beide kennen das gemeinsame Protokoll ("Was hast du vorhin am PC gemacht?").
 Ansehen: am PC ⚙ -> Persönlichkeit & Gedächtnis; in der App ⚙ -> Gedächtnis ("↻ Jetzt abgleichen").
 
+GOOGLE (Kalender, Gmail, Aufgaben, Drive, Kontakte, YouTube)
+-----------------------------------------------------------
+Nach der einmaligen Einrichtung (am PC ⚙ -> Google, Schritt-für-Schritt-Anleitung dort, kostenlos) kann Nova z. B.:
+"Was steht morgen in meinem Kalender?", "Trag Essen mit Anna am Freitag 19 Uhr ein", "Hab ich neue Mails?",
+"Lies mir die Mail von Anna vor", "Schreib Anna, dass ich komme" (Senden nur nach Ihrem Ja), "Setz Milch auf meine
+Aufgabenliste", "Such in Drive nach der Steuererklärung", "Welche Nummer hat Anna?", "Such auf YouTube Lo-Fi-Musik".
+Das geht am PC und in der Handy-App (die App nutzt Google über Nova am PC). Ihre Google-Anmeldung bleibt nur auf
+Ihrem PC. Nicht kostenlos und daher nicht eingebaut: Google Maps, Übersetzer (Google Keep gibt es nur für Firmen).
+
 ANRUFE – NOVA RUFT SIE AN
 -------------------------
 Nova klingelt mit einem eigenen Klingelton (Glockenspiel). Ändern: Android-Einstellungen -> Apps -> Nova ->

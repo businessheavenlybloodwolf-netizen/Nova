@@ -54,6 +54,7 @@ PyInstaller.__main__.run([
     "--hidden-import", "audio_clean",
     "--hidden-import", "remote",
     "--hidden-import", "relay",
+    "--hidden-import", "google_api",
     "--collect-submodules", "cryptography",
     "--exclude-module", "torch",
     "--exclude-module", "matplotlib",

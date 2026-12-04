@@ -288,6 +288,35 @@
       Code mit der Handy-Kamera scannen → <span id="apkName">Nova.apk</span> herunterladen → öffnen → installieren.<br>
       <span style="opacity:.7">Android fragt einmalig, ob Chrome Apps installieren darf: „Zulassen“. Updates meldet die App selbst.</span></div>
   </div>
+  <span class="field">Google – Kalender, Gmail, Aufgaben, Drive, Kontakte, YouTube</span>
+  <div id="googleBox" class="usage" style="margin-top:0;font-size:13px;line-height:1.55">
+    <div id="googleInfo"></div>
+    <details id="googleHelp" style="margin:6px 0"><summary style="cursor:pointer">Einmalige Einrichtung (ca. 5 Minuten, kostenlos)</summary>
+      <ol style="margin:6px 0 0 18px;padding:0">
+        <li><a href="https://console.cloud.google.com/projectcreate" target="_blank">Google-Cloud-Projekt anlegen ↗</a> (Name z. B. „Nova“).</li>
+        <li>Schnittstellen aktivieren (jeweils „Aktivieren“ klicken):
+          <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com" target="_blank">Kalender</a> ·
+          <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank">Gmail</a> ·
+          <a href="https://console.cloud.google.com/apis/library/tasks.googleapis.com" target="_blank">Aufgaben</a> ·
+          <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank">Drive</a> ·
+          <a href="https://console.cloud.google.com/apis/library/people.googleapis.com" target="_blank">Kontakte</a> ·
+          <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank">YouTube</a></li>
+        <li><a href="https://console.cloud.google.com/auth/branding" target="_blank">OAuth-Zustimmung einrichten ↗</a>: Zielgruppe „Extern“,
+          Ihre E-Mail eintragen. Unter „Zielgruppe“ auf <b>„App veröffentlichen“</b> klicken (sonst läuft die Anmeldung nach 7 Tagen ab).</li>
+        <li><a href="https://console.cloud.google.com/auth/clients" target="_blank">Client erstellen ↗</a>: Typ <b>„Desktop-App“</b> →
+          Client-ID und Clientschlüssel unten eintragen.</li>
+        <li>„Mit Google verbinden“ → im Browser Ihr Konto wählen. Erscheint „Google hat diese App nicht überprüft“:
+          „Erweitert“ → „Zu Nova wechseln“ (es ist Ihre eigene App) und alle Häkchen setzen.</li>
+      </ol></details>
+    <div class="row" style="gap:8px;flex-wrap:wrap">
+      <input id="gClientId" placeholder="Client-ID (…apps.googleusercontent.com)" style="flex:2;min-width:220px">
+      <input id="gSecret" type="password" placeholder="Clientschlüssel" style="flex:1;min-width:150px">
+    </div>
+    <div class="row" style="gap:8px;flex-wrap:wrap">
+      <button class="small" id="gConnect">Mit Google verbinden</button>
+      <button class="small" id="gDisconnect" style="display:none">Trennen</button>
+    </div>
+  </div>
   <span class="field">Anrufe – Nova ruft Sie an (Erinnerungen, Aufträge, Wichtiges)</span>
   <div id="callBox" class="usage" style="margin-top:0;font-size:13px;line-height:1.55">
     <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="callOn"> Nova darf mich anrufen</label>
@@ -958,6 +987,30 @@ $('ttsTest').onclick = async () => {
   } catch (e) { $('ttsInfo').textContent = String(e); }
 };
 
+/* ---- Google (Einstellungen) ---- */
+function showGoogle(g) {
+  $('gClientId').value = g.clientId || ''; $('gSecret').value = ''; $('gSecret').placeholder = g.hasSecret ? 'Clientschlüssel (gespeichert)' : 'Clientschlüssel';
+  $('gDisconnect').style.display = g.connected ? '' : 'none';
+  $('gConnect').textContent = g.connected ? 'Neu verbinden' : 'Mit Google verbinden';
+  $('googleInfo').textContent = g.connected ? `✓ Verbunden mit ${g.email || 'Ihrem Google-Konto'} – Nova kann Kalender, Gmail, Aufgaben, Drive, Kontakte und YouTube nutzen (auch über die Handy-App).`
+    : g.configured ? 'Noch nicht verbunden – „Mit Google verbinden“ klicken.' : 'Noch nicht eingerichtet – siehe Anleitung.';
+  $('googleHelp').open = !g.configured;
+}
+function loadGoogle() { if (IS_REMOTE) { $('googleBox').style.display = 'none'; return; } fetch('/google/status').then(r => r.json()).then(showGoogle).catch(() => {}); }
+$('gConnect').onclick = async () => {
+  const st = await fetch('/google/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ clientId: $('gClientId').value.trim(), secret: $('gSecret').value.trim() }) }).then(r => r.json());
+  showGoogle(st);
+  const r = await fetch('/google/connect', { method: 'POST' }).then(r => r.json());
+  if (r.error) { $('googleInfo').textContent = '⚠ ' + r.error; return; }
+  $('googleInfo').textContent = 'Der Browser öffnet sich – dort anmelden und erlauben. Danach hier „Neu laden“ bzw. Einstellungen neu öffnen.';
+  const t0 = Date.now(), iv = setInterval(async () => {                 // warten, bis die Anmeldung durch ist
+    const g = await fetch('/google/status').then(r => r.json()).catch(() => ({}));
+    if (g.connected || Date.now() - t0 > 300000) { clearInterval(iv); if (g.connected) showGoogle(g); }
+  }, 2500);
+};
+$('gDisconnect').onclick = async () => { if (confirm('Verbindung zu Google trennen?')) showGoogle(await fetch('/google/disconnect', { method: 'POST' }).then(r => r.json())); };
+
 /* ---- Anrufe (Einstellungen) ---- */
 function showCalls(c) {
   $('callOn').checked = !!c.enabled; $('twSid').value = c.sid || ''; $('twFrom').value = c.from || ''; $('callNumber').value = c.number || '';
@@ -1249,7 +1302,7 @@ function loadSync() {
 }
 $('editPersona').onclick = () => fetch('/personality/open', { method: 'POST' }).then(r => r.json())
   .then(r => { if (!r.ok) alert('Konnte die Datei nicht öffnen: ' + r.error); });
-$('setBtn').onclick = () => { openSettings(); refreshUpdateInfo(false); fillDevices(); loadRemote(); loadPhone(); loadCalls(); loadSync(); };
+$('setBtn').onclick = () => { openSettings(); refreshUpdateInfo(false); fillDevices(); loadRemote(); loadPhone(); loadCalls(); loadSync(); loadGoogle(); };
 
 /* ================= Geräteauswahl ================= */
 async function fillDevices() {
