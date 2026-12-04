@@ -281,7 +281,7 @@ jobs:
             echo "=== Anruf-Test: Ablehnen ==="
             adb shell am broadcast -n de.nova.assistent/.NovaCallReceiver -a de.nova.assistent.DECLINE || true
             python3 src/android-app/ci/call_e2e.py wait || true
-            adb logcat -d | grep -E "NovaCall|AndroidRuntime|FATAL" | tail -20 || true
+            adb logcat -d | grep -E "NovaCall|AndroidRuntime|FATAL" | grep -v "Capacitor" | tail -20 || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

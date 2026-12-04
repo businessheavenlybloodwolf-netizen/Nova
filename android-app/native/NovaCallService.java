@@ -142,6 +142,7 @@ public class NovaCallService extends Service {
                     try { obj = NovaCrypto.open(ev.optString("message"), key, topic); } catch (Exception e) { continue; }
                     if (!"pc".equals(obj.optString("from")) || !"call".equals(obj.optString("t"))) continue;
                     if (Math.abs(System.currentTimeMillis() - obj.optLong("ts", 0)) > 120000) continue;   // alter Anruf
+                    android.util.Log.i("NovaCall", "Anruf empfangen");
                     ring(obj);
                 }
             } catch (Exception e) {
