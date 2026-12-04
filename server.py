@@ -2591,7 +2591,12 @@ async def lifespan(_app):
         t.cancel()
 
 
-app = FastAPI(lifespan=lifespan)
+try:
+    # Neuere FastAPI-Versionen haben eine eingebaute Telemetrie (OpenTelemetry). Nova braucht sie nicht –
+    # und eine unpassende OpenTelemetry-Version lässt sonst jede Anfrage abstürzen.
+    app = FastAPI(lifespan=lifespan, telemetry={"tracing": False, "metrics": False, "logs": False})
+except TypeError:
+    app = FastAPI(lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 CLIENTS = set()
 CLIENT_SENDS = {}            # Fenster -> send(), z. B. für Erinnerungen
