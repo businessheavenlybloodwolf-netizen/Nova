@@ -3353,6 +3353,50 @@ async def tablet_train_command(text, speaker):
     return True
 
 
+# ---- Brücke PC -> Tablet: du sprichst mit Nova am PC, das Tablet macht mit ----
+# Ist ein Tablet per USB verbunden, landet das Gespräch vom PC-Mikrofon auch auf dem Tablet, Zugbefehle
+# ("Bremse auf 30 Prozent") werden dort umgesetzt und Nova kennt beim Antworten die Live-Fahrdaten.
+# Die Stimme bleibt am PC (dort sitzt du); das Tablet zeigt an.
+def tablet_connected():
+    return TABLET["server"] is not None and time.time() - TABLET["last_seen"] < 30
+
+
+def tablet_mirror(send):
+    """send() des PC-Fensters, das Antworten zusätzlich aufs Tablet spiegelt (ohne Ton)."""
+    async def both(obj):
+        await send(obj)
+        t = obj.get("type") if isinstance(obj, dict) else None
+        if t in ("reply", "tool", "error") and obj.get("text"):
+            await tablet_send({"type": "pc_" + t, "text": obj["text"]})
+    return both
+
+
+async def tablet_from_pc(text, send, speaker):
+    """Vom PC-Fenster vor jeder Anfrage aufgerufen. Gibt (erledigt, Text für die KI, send) zurück."""
+    if not tablet_connected():
+        return False, text, send
+    await tablet_send({"type": "pc_user", "text": text})
+    cmd = parse_train_command(text)
+    if cmd and TSW.state.get("connected"):
+        kind, value, say = cmd
+        try:
+            if kind in ("power", "brake") and value > 0:
+                try:
+                    await TSW.set_control("brake" if kind == "power" else "power", 0.0)
+                except Exception:
+                    pass
+            await TSW.set_control(kind, value)
+        except Exception as e:
+            say = f"Das ging nicht: {e}"
+        await send({"type": "reply", "text": say})
+        await tablet_send({"type": "pc_reply", "text": say})
+        speaker.say(say)
+        await speaker.finish()
+        return True, text, send
+    live = TSW.summary()
+    return False, (f"{text}\n\n[{live}]" if live else text), tablet_mirror(send)
+
+
 @app.post("/phone/tablet/tsw/set")
 async def tablet_tsw_set(req: Request):
     """Touch-Führerstand: {"control": "power"|"brake"|"reverser", "value": Zahl}."""
@@ -4338,7 +4382,15 @@ async def ws_endpoint(ws: WebSocket):
                 continue
             speaker = Speaker(send)
             current["speaker"] = speaker
-            job = asyncio.create_task(handle(item, conv, send, ask, speaker))
+            try:                                   # Tablet per USB dran? Dann macht es mit (sonst unverändert)
+                done, item, tsend = await tablet_from_pc(item, send, speaker)
+            except Exception as e:
+                print("Tablet-Brücke:", repr(e))
+                done, tsend = False, send
+            if done:
+                current["speaker"] = None
+                continue
+            job = asyncio.create_task(handle(item, conv, tsend, ask, speaker))
             current["job"] = job
             try:
                 await job
@@ -4350,7 +4402,7 @@ async def ws_endpoint(ws: WebSocket):
             except Exception as e:
                 print("Fehler:", repr(e))
                 msg = friendly_error(e)
-                await send({"type": "error", "text": msg})
+                await tsend({"type": "error", "text": msg})          # (aufs Tablet gespiegelt, falls verbunden)
                 speaker.cancel()
                 # verständlich ansagen statt abstürzen; technische Details stehen nur im Fenster
                 spoken = msg if (claude_error_message(e) or not re.match(r"^\w+(Error|Exception)\b", msg)) else \

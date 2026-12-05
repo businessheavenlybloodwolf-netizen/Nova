@@ -113,6 +113,10 @@
         if (e.type === 'status') { if (busy) setOrb('thinking', e.text); }
         else if (e.type === 'tool' && e.text) addMsg('tool', e.text);
         else if (e.type === 'reply') addMsg('bot', e.text);
+        else if (e.type === 'pc_user') addMsg('me pc', 'PC: ' + e.text);
+        else if (e.type === 'pc_reply') addMsg('bot', e.text);
+        else if (e.type === 'pc_tool') addMsg('tool', e.text);
+        else if (e.type === 'pc_error') addMsg('err', e.text);
         else if (e.type === 'coach') { coachBanner(e.text); addMsg('tool', 'Beifahrer: ' + e.text); }
         else if (e.type === 'audio') { audioQ.push({ mp3: e.data }); playNext(); }
         else if (e.type === 'noaudio') { audioQ.push({ text: e.text }); playNext(); }

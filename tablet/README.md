@@ -46,6 +46,11 @@ oder ein Neustart des Tablets sind kein Problem. Braucht Android 5 oder neuer au
   Langsam bremsen.“), warnt bei zu hoher Geschwindigkeit und vergibt Punkte (Abzug für zu schnell und
   ruppiges Bremsen). An jedem Halt gibt es eine kurze Rückmeldung. „Neue Fahrt“ setzt die Punkte zurück.
 
+**Mit Nova am PC sprechen, das Tablet macht mit:** Ist das Tablet per USB verbunden, kannst du ganz normal
+mit Nova am PC reden (PC-Mikrofon). Das Gespräch erscheint zusätzlich auf dem Tablet (als „PC: …“),
+Zugbefehle wie „Bremse auf 30 Prozent“ werden im Spiel umgesetzt, und Nova kennt beim Antworten die
+Live-Fahrdaten. Die Stimme bleibt am PC. Ohne angeschlossenes Tablet verhält sich Nova am PC wie immer.
+
 **Alle Train-Sim-World-Teile:** Nova sucht die Datenschlüssel aller installierten Teile
 (`Dokumente\My Games\TrainSimWorld*`, Steam und Epic) und nimmt den, den das laufende Spiel annimmt.
 Für jeden Wert werden mehrere mögliche Datenpfade probiert. Teile, die die Schnittstelle nicht haben,
