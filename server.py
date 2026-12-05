@@ -2638,6 +2638,7 @@ async def lifespan(_app):
     if not SELFTEST:
         tasks.append(asyncio.create_task(reminder_loop()))
         tasks.append(asyncio.create_task(phone_startup()))
+        tasks.append(asyncio.create_task(tablet_startup()))        # Tablet per USB (falls eingerichtet)
     yield
     for t in tasks:
         t.cancel()
@@ -2846,14 +2847,28 @@ def _phone_cors(request, resp):
 async def phone_guard(request: Request, call_next):
     """/phone/… nur mit Kopplungsschlüssel. Über den Heimnetz-Port gibt es ausschließlich /phone/…"""
     path = request.url.path
-    on_lan_port = PHONE["port"] and (request.scope.get("server") or (None, None))[1] == PHONE["port"]
+    srv_port = (request.scope.get("server") or (None, None))[1]
+    on_lan_port = PHONE["port"] and srv_port == PHONE["port"]
+    # Tablet-Version: ausschließlich über den eigenen USB-Zugang (127.0.0.1, per "adb reverse" ans Kabel)
+    on_tablet_port = TABLET["port"] and srv_port == TABLET["port"]
+    if path.startswith("/phone/tablet/") or path == "/phone/tablet":
+        if not on_tablet_port:
+            return JSONResponse({"error": "nur per USB-Kabel"}, 404)
+        if path.startswith("/phone/tablet/app"):
+            return await call_next(request)             # die Seite selbst ist nicht geheim
+        if not tablet_token_ok(request.headers.get("x-nova-token")):
+            return JSONResponse({"error": "nicht gekoppelt"}, 401)
+        TABLET["last_seen"] = time.time()
+        return await call_next(request)
+    if on_tablet_port:
+        return JSONResponse({"error": "nicht gefunden"}, 404)
     if not path.startswith("/phone/"):
         if on_lan_port:
             return JSONResponse({"error": "nicht gefunden"}, 404)
         return await call_next(request)
     if request.method == "OPTIONS":
         return _phone_cors(request, Response(status_code=204))
-    if path.startswith(("/phone/app/", "/phone/tablet/app/")) or path in ("/phone/app", "/phone/tablet/app"):
+    if path.startswith("/phone/app/") or path == "/phone/app":
         return await call_next(request)                 # die App-Dateien selbst sind nicht geheim
     if cfg("PHONE_LAN") != "1" or not phone_token_ok(request.headers.get("x-nova-token")):
         return _phone_cors(request, JSONResponse({"error": "nicht gekoppelt"}, 401))
@@ -3035,12 +3050,131 @@ async def phone_app_file(name: str):
 
 
 # ---- Tablet-Version (eigenes Nova-Terminal mit Train-Sim-World-Fahrpult) ----
-# Eigenes Gespräch und eigene Ereignisse, getrennt von Handy-App und Desktop. Läuft über denselben
-# Heimnetz-Zugang und Kopplungsschlüssel wie die Handy-App (/phone/…).
+# Eigenes Gespräch und eigene Ereignisse, getrennt von Handy-App und Desktop.
+# Nur per USB-Kabel: Nova lauscht dafür ausschließlich auf 127.0.0.1:TABLET_PORT, und "adb reverse"
+# reicht diesen Port übers Kabel ans Tablet durch (dort ebenfalls http://127.0.0.1:TABLET_PORT).
+# Übers WLAN ist die Tablet-Version nicht erreichbar.
 import tsw as tsw_mod
 TABLET_APP_DIR = BASE / "tablet" / "web"
-TABLET = {"conv": None, "events": [], "seq": 0, "cond": None, "job": None, "speaker": None}
+TABLET = {"conv": None, "events": [], "seq": 0, "cond": None, "job": None, "speaker": None,
+          "server": None, "port": None, "task": None, "usb": None, "devices": [], "usb_error": "", "last_seen": 0}
 TSW = tsw_mod.TSW(DATA_DIR / "tsw_paths.json")
+
+
+def tablet_token_ok(tok):
+    want = cfg("TABLET_TOKEN")
+    return bool(want) and bool(tok) and secrets.compare_digest(str(tok), want)
+
+
+def adb_path():
+    """adb aus %APPDATA%\\Nova\\platform-tools (legt tablet/nova_tablet.py an) oder aus dem PATH."""
+    exe = "adb.exe" if os.name == "nt" else "adb"
+    for p in (DATA_DIR / "platform-tools" / exe, BASE / "tablet" / "platform-tools" / exe, shutil.which("adb")):
+        if p and Path(p).is_file():
+            return str(p)
+    return ""
+
+
+async def _adb(*args):
+    kw = {"creationflags": 0x08000000} if os.name == "nt" else {}      # kein Konsolenfenster
+    proc = await asyncio.create_subprocess_exec(adb_path(), *args, stdout=asyncio.subprocess.PIPE,
+                                                stderr=asyncio.subprocess.STDOUT, **kw)
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), 10)
+    except asyncio.TimeoutError:
+        proc.kill()
+        return 1, "adb antwortet nicht"
+    return proc.returncode, out.decode(errors="replace")
+
+
+async def tablet_usb_loop():
+    """Hält die Kabelverbindung: für jedes angesteckte Tablet den Nova-Port per "adb reverse" durchreichen.
+    Läuft auch nach Abziehen/Anstecken oder einem Neustart des Tablets einfach weiter."""
+    done = {}
+    while True:
+        try:
+            if not adb_path():
+                TABLET["usb_error"] = "adb fehlt (python tablet/nova_tablet.py einrichten lädt es)"
+                await asyncio.sleep(15)
+                continue
+            _, out = await _adb("devices")
+            devs = [l.split()[0] for l in out.splitlines()[1:] if l.strip().endswith("\tdevice")]
+            TABLET["devices"] = devs
+            TABLET["usb_error"] = "" if devs else "kein Tablet per USB angesteckt (USB-Debugging an?)"
+            port = TABLET["port"]
+            for d in devs:
+                code, out = await _adb("-s", d, "reverse", "--list")
+                if f"tcp:{port}" not in out:
+                    code, out = await _adb("-s", d, "reverse", f"tcp:{port}", f"tcp:{port}")
+                    if code:
+                        TABLET["usb_error"] = f"adb reverse geht nicht ({out.strip()[:120]}) – braucht Android 5 oder neuer"
+                    elif done.get(d) != port:
+                        print(f"Tablet {d}: per USB verbunden (Port {port})")
+                done[d] = port
+            await asyncio.sleep(4)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            TABLET["usb_error"] = f"USB: {e}"
+            await asyncio.sleep(8)
+
+
+async def tablet_usb_start():
+    """Eigenen Zugang nur auf 127.0.0.1 öffnen (in derselben Ereignisschleife) und die USB-Wache starten."""
+    if TABLET["server"] is None:
+        import contextlib
+        import uvicorn
+        port = int(cfg("TABLET_PORT") or 8771)
+        if not port_free(port, "127.0.0.1"):
+            return False, f"Port {port} ist belegt."
+        ucfg = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", log_config=None,
+                              http="h11" if FROZEN else "auto", ws="none", lifespan="off")
+        srv = uvicorn.Server(ucfg)
+        srv.capture_signals = contextlib.nullcontext
+        TABLET["server"], TABLET["port"] = srv, port
+        TABLET["task"] = asyncio.create_task(srv.serve())
+    if TABLET["usb"] is None or TABLET["usb"].done():
+        TABLET["usb"] = asyncio.create_task(tablet_usb_loop())
+    return True, ""
+
+
+async def tablet_startup():
+    if cfg("TABLET_USB") == "1":
+        ok, err = await tablet_usb_start()
+        if not ok:
+            print("Tablet (USB):", err)
+
+
+def tablet_info():
+    port = TABLET["port"] or int(cfg("TABLET_PORT") or 8771)
+    tok = cfg("TABLET_TOKEN")
+    return {"enabled": cfg("TABLET_USB") == "1", "running": TABLET["server"] is not None, "port": port,
+            "url": f"http://127.0.0.1:{port}/phone/tablet/app/" + (f"#t={tok}" if tok else ""),
+            "devices": TABLET["devices"], "usb_error": TABLET["usb_error"], "adb": adb_path(),
+            "last_seen": int(TABLET["last_seen"]) if TABLET["last_seen"] else 0, "tsw": TSW.state}
+
+
+@app.get("/tablet/status")
+async def tablet_status(request: Request):
+    if request_is_remote(request):
+        return JSONResponse({"error": "nur am PC"}, 403)
+    return JSONResponse(tablet_info())
+
+
+@app.post("/tablet/enable")
+async def tablet_enable(request: Request):
+    """Vom Einrichtungs-Werkzeug am PC aufgerufen: USB-Zugang einschalten (bleibt nach Neustarts an)."""
+    if request_is_remote(request):
+        return JSONResponse({"error": "nur am PC"}, 403)
+    vals = {"TABLET_USB": "1"}
+    if not cfg("TABLET_TOKEN"):
+        vals["TABLET_TOKEN"] = remote.new_token()
+    save_settings(vals)
+    ok, err = await tablet_usb_start()
+    info = tablet_info()
+    if not ok:
+        info["error"] = err
+    return JSONResponse(info)
 
 
 def tablet_state():

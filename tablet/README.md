@@ -23,7 +23,12 @@ Android 4.x → sehr schlanke Oberfläche oder neues System (Custom-ROM, abhäng
 
 ## Tablet-Version von Nova (mit Train-Sim-World-Fahrpult)
 
-Eine eigene Oberfläche nur fürs Tablet (`tablet/web/`), getrennt von Handy-App und Desktop:
+Eine eigene Oberfläche nur fürs Tablet (`tablet/web/`), getrennt von Handy-App und Desktop.
+
+**Nur per USB-Kabel:** Nova öffnet dafür einen eigenen Zugang ausschließlich auf `127.0.0.1:8771`
+und reicht ihn mit `adb reverse` übers Kabel ans Tablet durch. Übers WLAN ist die Tablet-Version nicht
+erreichbar (auch nicht über den Handy-Zugang). Nova hält die Kabelverbindung selbst: Abziehen, Anstecken
+oder ein Neustart des Tablets sind kein Problem. Braucht Android 5 oder neuer auf dem Tablet.
 
 - **NOVA**: mit Nova reden (Text oder Mikrofon, falls der Browser es kann). Nova antwortet mit Stimme vom PC.
   Das Gespräch ist eigenständig, Handy und PC sind nicht betroffen.
@@ -32,9 +37,14 @@ Eine eigene Oberfläche nur fürs Tablet (`tablet/web/`), getrennt von Handy-App
 - Fährt ein Zug, schaltet das Tablet automatisch aufs Fahrpult, danach zurück zu Nova.
   Fragt man Nova während der Fahrt („Wie schnell darf ich hier?“), kennt Nova die Live-Daten.
 
-Einrichten: Nova am PC starten, Tablet per USB, dann `python nova_tablet.py einrichten`.
-Train Sim World muss mit der Startoption `-HTTPAPI` laufen (Steam → Eigenschaften → Startoptionen).
+**Alle Train-Sim-World-Teile:** Nova sucht die Datenschlüssel aller installierten Teile
+(`Dokumente\My Games\TrainSimWorld*`, Steam und Epic) und nimmt den, den das laufende Spiel annimmt.
+Für jeden Wert werden mehrere mögliche Datenpfade probiert. Teile, die die Schnittstelle nicht haben,
+können keine Daten liefern; das Tablet zeigt dann, welche Teile gefunden wurden.
 
-Liefert ein Zug andere Datenpfade, zeigt `http://<PC>:8770/phone/tablet/tsw/scan` (mit Kopplungsschlüssel)
+Einrichten: Nova am PC starten, Tablet per USB, dann `python nova_tablet.py einrichten`.
+Train Sim World mit der Startoption `-HTTPAPI` starten (Steam/Epic → Eigenschaften → Startoptionen).
+
+Liefert ein Zug andere Datenpfade: `/phone/tablet/tsw/scan` (am Tablet bzw. per adb, mit Schlüssel) zeigt,
 was das Spiel anbietet. Eigene Pfade gehen in `%APPDATA%\Nova\tsw_paths.json`, z. B.
 `{"speed": ["CurrentDrivableActor.Function.HUD_GetSpeed", "ms"]}`.

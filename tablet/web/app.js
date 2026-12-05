@@ -124,7 +124,7 @@
     $('inp').value = '';
     busy = true; uiBusy(); setOrb('thinking');
     req('POST', '/phone/tablet/say', { text: text }, 8000, function (err, j) {
-      if (err || !j) { busy = false; uiBusy(); setOrb(''); addMsg('err', 'Nova am PC ist nicht erreichbar.'); return; }
+      if (err || !j) { busy = false; uiBusy(); setOrb(''); addMsg('err', 'Nova am PC ist nicht erreichbar – USB-Kabel und Nova prüfen.'); return; }
       after = j.after; round++; poll(round);
     });
   }
@@ -204,7 +204,7 @@
   }
   function tswLoop() {
     req('GET', '/phone/tablet/tsw', null, 3000, function (err, j) {
-      if (err) setStatus(err === 'timeout' || err === 'offline' ? 'PC nicht erreichbar' : ''); else setStatus('');
+      if (err) setStatus(err === 'timeout' || err === 'offline' ? 'Keine Verbindung – USB-Kabel prüfen' : ''); else setStatus('');
       render(err ? null : j);
       // im Fahrpult schnell (4x/s), sonst nur gelegentlich schauen, ob ein Zug losfährt
       setTimeout(tswLoop, view === 'train' && j && j.driving ? 250 : 2000);

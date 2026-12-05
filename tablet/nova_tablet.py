@@ -9,7 +9,8 @@ dann Entwickleroptionen -> "USB-Debugging" an, Tablet per USB anstecken, Abfrage
   python nova_tablet.py abspecken --ja schaltet es wirklich ab (Liste wird gesichert)
   python nova_tablet.py zurueck        schaltet alles Abgeschaltete wieder ein
   python nova_tablet.py installieren   Nova.apk (neueste Version von GitHub oder --apk DATEI) installieren
-  python nova_tablet.py einrichten     Tablet-Version von Nova (mit Train-Sim-World-Fahrpult) koppeln und öffnen
+  python nova_tablet.py einrichten     Tablet-Version von Nova (mit Train-Sim-World-Fahrpult) per USB-Kabel
+                                       koppeln und öffnen – das Tablet redet danach nur übers Kabel mit dem PC
 
 Abschalten heißt "pm disable-user": nichts wird gelöscht, alles lässt sich mit "zurueck" oder einem
 Zurücksetzen auf Werkseinstellungen wiederherstellen. Root oder Bootloader werden nicht angefasst.
@@ -18,7 +19,9 @@ import argparse, io, json, os, platform, shutil, subprocess, sys, time, urllib.r
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-TOOLS = HERE / "platform-tools"
+# adb in den Nova-Datenordner legen, damit Nova am PC die USB-Verbindung selbst halten kann
+NOVA_DATA = Path(os.environ.get("APPDATA", Path.home())) / "Nova"
+TOOLS = (NOVA_DATA if NOVA_DATA.is_dir() else HERE) / "platform-tools"
 BACKUP = HERE / "abgeschaltet.json"
 REPO = "businessheavenlybloodwolf-netizen/Nova"
 
@@ -80,7 +83,7 @@ def adb_pfad():
     url = f"https://dl.google.com/android/repository/platform-tools-latest-{sysname}.zip"
     print("adb fehlt – lade Android platform-tools von Google ...")
     data = urllib.request.urlopen(url, timeout=120).read()
-    zipfile.ZipFile(io.BytesIO(data)).extractall(HERE)
+    zipfile.ZipFile(io.BytesIO(data)).extractall(TOOLS.parent)
     p = TOOLS / exe
     if os.name != "nt":
         p.chmod(0o755)
@@ -225,25 +228,28 @@ def installieren(a):
 
 
 def einrichten(a):
-    """Nova am PC fragen (Heimnetz-Zugang einschalten), dann die Tablet-Seite gekoppelt auf dem Tablet öffnen."""
+    """USB-Zugang in Nova einschalten, Port übers Kabel durchreichen, Tablet-Seite auf dem Tablet öffnen."""
+    verbinden()                                   # lädt adb bei Bedarf in den Nova-Datenordner
+    if 0 < sdk() < 21:
+        print("ACHTUNG: Android", prop("ro.build.version.release"), "kann keine Verbindung per 'adb reverse' "
+              "(erst ab Android 5). Hier hilft nur ein neueres System auf dem Tablet.")
     nova = a.nova.rstrip("/")
     try:
-        info = json.load(urllib.request.urlopen(nova + "/handy/status", timeout=5))
-        if not info.get("enabled") or not info.get("running"):
-            r = urllib.request.Request(nova + "/handy/enable", data=b"{}", method="POST",
-                                       headers={"Content-Type": "application/json"})
-            info = json.load(urllib.request.urlopen(r, timeout=20))
+        r = urllib.request.Request(nova + "/tablet/enable", data=b"{}", method="POST",
+                                   headers={"Content-Type": "application/json"})
+        info = json.load(urllib.request.urlopen(r, timeout=20))
     except Exception as e:
         sys.exit(f"Nova am PC nicht erreichbar ({e}). Nova starten und nochmal versuchen.")
-    if info.get("error") or not info.get("local_url"):
-        sys.exit("Nova konnte den Heimnetz-Zugang nicht öffnen: " + str(info.get("error") or "keine IP gefunden"))
-    pair = info["local_url"].split("#pair=", 1)[1]
-    url = f"{info['lan_url']}/phone/tablet/app/#pair={pair}"
-    print("Tablet-Seite:", info["lan_url"] + "/phone/tablet/app/")
-    verbinden()
-    sh("settings put global stay_on_while_plugged_in 3")      # Bildschirm bleibt am Ladekabel an
-    print(sh(f"am start -a android.intent.action.VIEW -d '{url}'"))
-    print("Geöffnet. Im Browser-Menü 'Zum Startbildschirm hinzufügen', dann startet es wie eine App.")
+    if info.get("error"):
+        sys.exit("Nova konnte den USB-Zugang nicht öffnen: " + info["error"])
+    port = info["port"]
+    out = adb("reverse", f"tcp:{port}", f"tcp:{port}")          # Nova macht das danach selbst weiter
+    if "error" in out.lower():
+        sys.exit("adb reverse fehlgeschlagen: " + out)
+    sh("settings put global stay_on_while_plugged_in 3")        # Bildschirm bleibt am Kabel an
+    print(sh(f"am start -a android.intent.action.VIEW -d '{info['url']}'"))
+    print(f"Fertig: Das Tablet redet jetzt per USB mit Nova (Port {port}, kein WLAN nötig).")
+    print("Tipp: im Browser-Menü 'Zum Startbildschirm hinzufügen', dann startet es wie eine App.")
 
 
 def main():

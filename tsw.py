@@ -1,5 +1,9 @@
 """Train Sim World: Live-Daten aus der offiziellen Schnittstelle des Spiels (nur für die Tablet-Version).
 
+Funktioniert mit jedem Teil, der die Schnittstelle hat (Steam und Epic): Nova sucht die Schlüssel aller
+installierten Teile (TrainSimWorld, TrainSimWorld2 … TrainSimWorld7, auch …EGS) und nimmt den, den das
+gerade laufende Spiel annimmt. Teile ganz ohne Schnittstelle liefern keine Daten – das wird angezeigt.
+
 Das Spiel muss mit dem Startparameter -HTTPAPI laufen (Steam -> Train Sim World -> Eigenschaften ->
 Startoptionen). Es lauscht dann auf http://127.0.0.1:31270 und verlangt den Schlüssel aus
 Dokumente\\My Games\\TrainSimWorld<N>\\Saved\\Config\\CommAPIKey.txt im Header "DTGCommKey".
@@ -21,30 +25,66 @@ URL = os.getenv("TSW_URL", "http://127.0.0.1:31270")
 POLL = 0.25                  # Sekunden zwischen zwei Abfragen, solange ein Tablet zuschaut
 IDLE_AFTER = 15              # so lange nach der letzten Tablet-Abfrage weiterlesen, dann Pause
 
-# Name -> (Pfad, Umrechnung). Umrechnung "ms" = Meter/Sekunde -> km/h.
+# Name -> Liste möglicher Pfade (je nach Train-Sim-World-Teil/Zug heißen sie anders). Der erste, der
+# antwortet, wird gemerkt. Umrechnung "ms" = Meter/Sekunde -> km/h, "aid" = Datenblock zum Durchsuchen.
 PATHS = {
-    "speed":   ("CurrentDrivableActor.Function.HUD_GetSpeed", "ms"),
-    "power":   ("CurrentDrivableActor.Function.HUD_GetPowerHandle", ""),
-    "brake":   ("CurrentDrivableActor.Function.HUD_GetTrainBrakeHandle", ""),
-    "reverser": ("CurrentDrivableActor.Function.HUD_GetDirection", ""),
-    "aid":     ("DriverAid.Data", "aid"),          # Streckendaten: Geschwindigkeitsbegrenzung, Steigung …
-    "signal":  ("DriverAid.TrackData", "aid"),     # nächstes Signal / Halt (falls angeboten)
-    "time":    ("TimeOfDay.Data", "aid"),
+    "speed":    [("CurrentDrivableActor.Function.HUD_GetSpeed", "ms"),
+                 ("CurrentFormation/0.Function.HUD_GetSpeed", "ms")],
+    "power":    [("CurrentDrivableActor.Function.HUD_GetPowerHandle", ""),
+                 ("CurrentDrivableActor.Function.HUD_GetThrottle", ""),
+                 ("CurrentDrivableActor/Throttle(Lever).InputValue", "")],
+    "brake":    [("CurrentDrivableActor.Function.HUD_GetTrainBrakeHandle", ""),
+                 ("CurrentDrivableActor.Function.HUD_GetBrakeHandle", ""),
+                 ("CurrentDrivableActor/TrainBrake(Lever).InputValue", "")],
+    "reverser": [("CurrentDrivableActor.Function.HUD_GetDirection", ""),
+                 ("CurrentDrivableActor.Function.HUD_GetReverser", ""),
+                 ("CurrentDrivableActor/Reverser(Lever).InputValue", "")],
+    "aid":      [("DriverAid.Data", "aid")],          # Streckendaten: Geschwindigkeitsbegrenzung, Steigung …
+    "signal":   [("DriverAid.TrackData", "aid")],     # nächstes Signal / Halt
+    "player":   [("DriverAid.PlayerInfo", "aid")],    # Ausweich-Quelle für die Geschwindigkeit
+    "time":     [("TimeOfDay.Data", "aid")],
 }
 
 
-def key_file():
-    """CommAPIKey.txt der neuesten installierten Train-Sim-World-Version suchen."""
+def game_name(folder):
+    """'TrainSimWorld' -> 'Train Sim World', 'TrainSimWorld7EGS' -> 'Train Sim World 7 (Epic)'."""
+    m = re.match(r"TrainSimWorld(\d*)(.*)", folder)
+    if not m:
+        return folder
+    n, rest = m.groups()
+    name = "Train Sim World" + (f" {n}" if n else "")
+    if rest:
+        name += " (Epic)" if rest.upper().startswith("EGS") else f" ({rest})"
+    return name
+
+
+def _doc_dirs():
     homes = [Path(os.environ.get("USERPROFILE", Path.home())) / "Documents", Path.home() / "Documents"]
     if os.environ.get("OneDrive"):
         homes.insert(0, Path(os.environ["OneDrive"]) / "Documents")
-    found = []
+    seen, out = set(), []
     for h in homes:
         for d in (h / "My Games").glob("TrainSimWorld*"):
-            f = d / "Saved" / "Config" / "CommAPIKey.txt"
-            if f.is_file():
-                found.append(f)
-    return max(found, key=lambda f: f.stat().st_mtime) if found else None
+            r = d.resolve()
+            if r not in seen and d.is_dir():
+                seen.add(r)
+                out.append(d)
+    return out
+
+
+def installed():
+    """Alle Train-Sim-World-Teile mit Spielstand-Ordner: [(Name, Schlüsseldatei oder None)], neueste zuerst."""
+    out = []
+    for d in _doc_dirs():
+        f = d / "Saved" / "Config" / "CommAPIKey.txt"
+        out.append((game_name(d.name), f if f.is_file() else None, d.stat().st_mtime))
+    out.sort(key=lambda x: max(x[2], x[1].stat().st_mtime if x[1] else 0), reverse=True)
+    return [(n, f) for n, f, _ in out]
+
+
+def key_file():
+    """Schlüsseldatei des zuletzt benutzten Teils (für Rückwärtskompatibilität)."""
+    return next((f for _, f in installed() if f), None)
 
 
 def _num(v):
@@ -104,13 +144,19 @@ class TSW:
         self.client = None
         self.key = ""
         self.key_path = None
+        self.game = ""
+        self.tried = set()            # Schlüsseldateien, die das laufende Spiel abgelehnt hat
         self.task = None
         self.wanted = 0.0
-        self.paths = dict(PATHS)
+        self.paths = {k: list(v) for k, v in PATHS.items()}
+        self.good = {}                # Name -> Pfad, der zuletzt geantwortet hat
+        self.misses = {}
         if extra_paths_file and Path(extra_paths_file).is_file():
             try:
                 for k, v in json.loads(Path(extra_paths_file).read_text(encoding="utf-8")).items():
-                    self.paths[k] = tuple(v) if isinstance(v, list) else (v, "")
+                    if isinstance(v, str):
+                        v = [v, ""]
+                    self.paths[k] = [tuple(v)] + self.paths.get(k, [])     # eigene Pfade zuerst probieren
             except Exception as e:
                 print("tsw_paths.json fehlerhaft:", e)
         self.state = {"connected": False, "driving": False, "error": "noch nicht gestartet", "ts": 0}
@@ -118,25 +164,49 @@ class TSW:
 
     # ---- Verbindung ----
     def _load_key(self):
-        f = key_file()
-        if f:
-            self.key_path = f
-            self.key = f.read_text(encoding="utf-8-sig").strip()
+        """Nächsten noch nicht abgelehnten Schlüssel nehmen (zuletzt benutzter Teil zuerst)."""
+        games = installed()
+        cand = [(n, f) for n, f in games if f and str(f) not in self.tried]
+        if not cand and self.tried:            # alle durch: von vorn (Spiel könnte gewechselt haben)
+            self.tried.clear()
+            cand = [(n, f) for n, f in games if f]
+        if not cand:
+            self.key = ""
+            return False
+        self.game, self.key_path = cand[0]
+        self.key = self.key_path.read_text(encoding="utf-8-sig").strip()
         return bool(self.key)
+
+    def _no_key_msg(self):
+        games = installed()
+        if not games:
+            return "Kein Train Sim World gefunden. Spiel einmal mit der Startoption -HTTPAPI starten."
+        names = ", ".join(n for n, _ in games)
+        return (f"Gefunden: {names} – aber ohne Datenschlüssel. Spiel mit der Startoption -HTTPAPI starten "
+                "(Steam/Epic → Eigenschaften → Startoptionen). Ältere Teile ohne diese Schnittstelle liefern keine Daten.")
 
     async def get(self, path):
         r = await self.client.get(f"{URL}/get/{path}", headers={"DTGCommKey": self.key}, timeout=1.5)
         if r.status_code in (401, 403):
-            self.key = ""                                # Schlüssel neu lesen (Spiel hat einen neuen erzeugt)
             raise PermissionError("Schlüssel abgelehnt")
-        j = r.json()
-        if str(j.get("Result", "Success")).lower() not in ("success", "ok"):
+        try:
+            j = r.json()
+        except ValueError:
+            return None
+        if r.status_code >= 400 or str(j.get("Result", "Success")).lower() not in ("success", "ok"):
             return None
         return j.get("Values", j)
 
     async def list(self, path=""):
         r = await self.client.get(f"{URL}/list/{path}".rstrip("/"), headers={"DTGCommKey": self.key}, timeout=3)
         return r.json()
+
+    async def info(self):
+        try:
+            r = await self.client.get(f"{URL}/info", headers={"DTGCommKey": self.key}, timeout=2)
+            return r.json()
+        except Exception:
+            return None
 
     # ---- Abfrage-Schleife ----
     def touch(self):
@@ -150,12 +220,20 @@ class TSW:
         while time.time() - self.wanted < IDLE_AFTER:
             try:
                 if not self.key and not self._load_key():
-                    self._fail("Train Sim World: CommAPIKey.txt nicht gefunden (Spiel einmal mit -HTTPAPI starten)")
+                    self._fail(self._no_key_msg())
                     await asyncio.sleep(3)
                     continue
                 await self._read()
                 await asyncio.sleep(POLL)
+            except PermissionError:
+                # Schlüssel passt nicht zum laufenden Teil (z. B. TSW 6 offen, Schlüssel von TSW 5) -> nächsten
+                self.tried.add(str(self.key_path))
+                self.key = ""
+                self.good.clear()
+                self._fail(f"{self.game}: Schlüssel passt nicht – probiere den nächsten Teil …")
+                await asyncio.sleep(0.5)
             except (httpx.ConnectError, httpx.ConnectTimeout):
+                self.key = ""                    # beim nächsten Start neu suchen (anderer Teil?)
                 self._fail("Train Sim World läuft nicht (oder ohne Startoption -HTTPAPI)")
                 await asyncio.sleep(2)
             except Exception as e:
@@ -163,34 +241,57 @@ class TSW:
                 await asyncio.sleep(1)
 
     def _fail(self, msg):
-        self.state = {"connected": False, "driving": False, "error": msg, "ts": time.time()}
+        self.state = {"connected": False, "driving": False, "error": msg, "ts": time.time(), "game": self.game}
+
+    async def _fetch(self, name):
+        """Wert für einen Namen holen; unbekannt -> alle möglichen Pfade probieren und den ersten merken."""
+        if name in self.good:
+            path, conv = self.good[name]
+            v = await self.get(path)
+            if v is not None:
+                self.misses[name] = 0
+                return v, conv
+            self.misses[name] = self.misses.get(name, 0) + 1
+            if self.misses[name] < 8:              # kurz weg (Zugwechsel, Menü) – nicht gleich vergessen
+                return None, conv
+            self.good.pop(name, None)
+        for path, conv in self.paths.get(name, []):
+            v = await self.get(path)
+            if v is not None:
+                self.good[name] = (path, conv)
+                self.misses[name] = 0
+                return v, conv
+        return None, ""
 
     async def _read(self):
         names = list(self.paths)
-        res = await asyncio.gather(*(self.get(self.paths[n][0]) for n in names), return_exceptions=True)
-        raw = {}
+        res = await asyncio.gather(*(self._fetch(n) for n in names), return_exceptions=True)
+        raw, conv = {}, {}
         for n, r in zip(names, res):
             if isinstance(r, PermissionError):
                 raise r
-            if not isinstance(r, Exception) and r is not None:
-                raw[n] = r
+            if not isinstance(r, Exception) and r[0] is not None:
+                raw[n], conv[n] = r
         self.raw = raw
-        s = {"connected": True, "error": "", "ts": time.time()}
+        s = {"connected": True, "error": "", "ts": time.time(), "game": self.game}
         sp = raw.get("speed")
         if sp is not None:
-            flat = _flat(sp)
-            v = next((_num(x) for x in flat.values() if _num(x) is not None), None)
-            s["speed"] = None if v is None else abs(v) * (3.6 if self.paths["speed"][1] == "ms" else 1)
+            v = next((_num(x) for x in _flat(sp).values() if _num(x) is not None), None)
+            s["speed"] = None if v is None else abs(v) * (3.6 if conv.get("speed") == "ms" else 1)
         for n in ("power", "brake", "reverser"):
             if n in raw:
-                flat = _flat(raw[n])
-                s[n] = next((_num(x) for x in flat.values() if _num(x) is not None), None)
+                s[n] = next((_num(x) for x in _flat(raw[n]).values() if _num(x) is not None), None)
         aid = {}
-        for n in ("aid", "signal", "time"):
+        for n in ("aid", "signal", "player", "time"):
             if n in raw:
                 aid.update(_flat(raw[n], n + "."))
         if aid:
-            lim_key = next((k for k in aid if "speedlimit" in k and "next" not in k and _num(aid[k]) is not None), "")
+            if s.get("speed") is None:              # Ausweich: Geschwindigkeit aus der Streckenhilfe
+                k = next((k for k in aid if "speed" in k and "limit" not in k and _num(aid[k]) is not None), "")
+                if k:
+                    s["speed"] = abs(_kmh(_num(aid[k]), key=k))
+            lim_key = next((k for k in aid if "speedlimit" in k and "next" not in k and "dist" not in k
+                            and _num(aid[k]) is not None), "")
             nxt_key = next((k for k in aid if "nextspeedlimit" in k and "dist" not in k and _num(aid[k]) is not None), "")
             s["limit"] = _kmh(_num(aid[lim_key]), key=lim_key) if lim_key else None
             s["next_limit"] = _kmh(_num(aid[nxt_key]), key=nxt_key) if nxt_key else None
@@ -199,11 +300,11 @@ class TSW:
             s["gradient"] = _pick(aid, "gradient")
             sig = _pick(aid, "signal", "dist")
             s["signal_dist"] = sig / 100 if sig and sig > 20000 else sig
-            asp = next((str(v) for k, v in aid.items() if "aspect" in k or ("signal" in k and "state" in k)), "")
-            s["signal"] = asp
-            t = next((str(v) for k, v in aid.items() if k.startswith("time.") and ("localtime" in k or "iso" in k)), "")
-            s["time"] = t
+            s["signal"] = next((str(v) for k, v in aid.items() if "aspect" in k or ("signal" in k and "state" in k)), "")
+            s["time"] = next((str(v) for k, v in aid.items() if k.startswith("time.") and ("localtime" in k or "iso" in k)), "")
         s["driving"] = s.get("speed") is not None
+        if not s["driving"]:
+            s["error"] = f"{self.game} verbunden – warte, bis du einen Zug fährst …"
         self.state = s
 
     # ---- für Nova (Sprache) ----
