@@ -40,7 +40,9 @@ SCHUTZ = (
     "com.android.shell", "com.android.keychain", "com.android.certinstaller",
     "com.android.externalstorage", "com.android.documentsui", "com.android.bluetooth",
     "com.android.wifi", "com.android.server.", "com.android.location", "com.android.launcher",
-    "com.android.nfc", "com.android.defcontainer", "de.nova.assistent",
+    "com.android.nfc", "com.android.defcontainer", "de.nova.assistent", "de.nova.tablet",
+    # Android Go: Google Go und Assistant Go können die Spracherkennung liefern
+    "com.google.android.apps.searchlite", "com.google.android.apps.assistant",
 )
 
 # Bekannter Ballast (Google-Apps, Herstellerbeigaben, Werbe-Apps). Nur was installiert ist, wird angezeigt.
@@ -73,7 +75,31 @@ BALLAST = (
     "com.huawei.appmarket", "com.huawei.himovie", "com.huawei.music", "com.huawei.hifolder",
     "com.huawei.gameassistant", "com.huawei.browser", "com.huawei.health",
     "com.amazon.venezia", "com.amazon.avod.thirdpartyclient", "com.amazon.mp3", "com.audible.application",
+    # Android Go: die "Go"-Fassungen der Google-Apps
+    "com.google.android.apps.youtube.mango", "com.google.android.apps.mapslite", "com.google.android.apps.navlite",
+    "com.google.android.gm.lite", "com.google.android.apps.photosgo", "com.google.android.apps.youtube.kids",
+    "com.google.android.apps.kids.home", "com.google.android.apps.wellbeing",
 )
+
+
+def dienst_pakete():
+    """Pakete, die gerade Spracherkennung, Sprachausgabe oder WebView liefern – die werden nie abgeschaltet."""
+    pk = set()
+    for action in ("android.speech.RecognitionService", "android.intent.action.TTS_SERVICE"):
+        out = sh(f"cmd package query-services --brief -a {action} 2>/dev/null")
+        for line in out.splitlines():
+            line = line.strip()
+            if "/" in line and " " not in line:
+                pk.add(line.split("/")[0])
+    m = sh("dumpsys webviewupdate 2>/dev/null | grep -i 'current webview package'")
+    for w in m.replace("(", " ").replace(",", " ").split():
+        if w.count(".") >= 2 and not w.endswith("."):
+            pk.add(w)
+    return pk
+
+
+def ist_go():
+    return prop("ro.config.low_ram") == "true"
 
 
 def adb_pfad():
@@ -137,12 +163,16 @@ def pakete(flag=""):
     return sorted(l[8:] for l in sh(f"pm list packages {flag}").splitlines() if l.startswith("package:"))
 
 
+DIENSTE = set()                                   # wird beim Abspecken vom Tablet gelesen
+
+
 def geschuetzt(p):
-    return any(p == s or (s.endswith(".") and p.startswith(s)) for s in SCHUTZ)
+    return p in DIENSTE or any(p == s or (s.endswith(".") and p.startswith(s)) for s in SCHUTZ)
 
 
 def pruefen(_):
     verbinden()
+    DIENSTE.update(dienst_pakete())
     s = sdk()
     mem = sh("cat /proc/meminfo").splitlines()[:2]
     info = {
@@ -154,6 +184,8 @@ def pruefen(_):
         "WebView": sh("dumpsys webviewupdate 2>/dev/null | grep -i 'current webview package' ") or "unbekannt",
         "Bootloader entsperrbar (OEM)": prop("sys.oem_unlock_allowed") or prop("ro.oem_unlock_supported") or "unbekannt",
         "Root": "ja" if "uid=0" in sh("su -c id 2>/dev/null") else "nein",
+        "Android Go (wenig RAM)": "ja" if ist_go() else "nein",
+        "Spracherkennung/-ausgabe von": ", ".join(sorted(dienst_pakete())) or "nichts gefunden",
     }
     alle, dritt = pakete(), set(pakete("-3"))
     ballast = [p for p in alle if p in BALLAST]
@@ -168,6 +200,13 @@ def pruefen(_):
     else:
         print("Android 4.x oder älter: keine USB-Verbindung möglich (adb reverse erst ab Android 5)"
               " -> hier hilft ein neueres System (Custom-ROM, je nach Modell).")
+    if ist_go():
+        print("Android Go: läuft. Wenig Arbeitsspeicher -> 'abspecken --ja' lohnt sich hier besonders,"
+              " und Nova am besten als Startbildschirm wählen (dann läuft kaum etwas anderes).")
+        if not any("speech" in x or "searchlite" in x or "quicksearch" in x or "assistant" in x
+                   for x in dienst_pakete()):
+            print("  Keine Spracherkennung auf dem Tablet gefunden: Das Mikrofon am Tablet fehlt dann."
+                  " Sprechen geht trotzdem über das PC-Mikrofon, das Tablet macht mit.")
     print(f"\n{len(alle)} Apps, davon {len(dritt)} selbst installiert, {len(ballast)} bekannter Ballast.")
     bericht = HERE / f"bericht_{info['Modell'].replace(' ', '_') or 'tablet'}.json"
     bericht.write_text(json.dumps({"info": info, "apps": alle, "selbst_installiert": sorted(dritt),
@@ -177,6 +216,9 @@ def pruefen(_):
 
 def abspecken(a):
     verbinden()
+    DIENSTE.update(dienst_pakete())
+    if DIENSTE:
+        print("Geschützt (Sprache/WebView):", ", ".join(sorted(DIENSTE)))
     an = set(pakete("-e"))
     weg = [p for p in BALLAST if p in an and not geschuetzt(p)]
     weg += [p for p in (a.extra or []) if p in an and not geschuetzt(p) and p not in weg]

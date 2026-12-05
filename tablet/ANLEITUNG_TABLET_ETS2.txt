@@ -54,6 +54,20 @@ Handy-App und Smartwatch bleiben davon unberührt.
    python nova_tablet.py zurueck
       Macht alles wieder rückgängig.
 
+ ANDROID GO (Tablets mit wenig Arbeitsspeicher):
+   - Funktioniert (Android Go gibt es erst ab Android 8.1, das passt).
+   - "pruefen" zeigt "Android Go: ja" und von welcher App die
+     Spracherkennung kommt.
+   - "abspecken --ja" lohnt sich hier besonders. Es kennt auch die
+     Go-Apps (YouTube Go, Maps Go, Gmail Go, Gallery Go ...).
+     Google Go, Assistant Go und alles, was Spracherkennung,
+     Sprachausgabe oder WebView liefert, bleibt automatisch an.
+   - Tipp: "Nova Tablet" als Startbildschirm wählen (siehe Kapitel 3),
+     dann läuft auf dem Tablet kaum noch etwas anderes.
+   - Hat das Tablet keine Spracherkennung, fehlt nur der Mikrofon-Knopf
+     am Tablet. Sprechen geht dann über das PC-Mikrofon, das Tablet
+     macht trotzdem mit.
+
 
 ---------------------------------------------------------------------
  3. NOVA-TABLET EINRICHTEN
