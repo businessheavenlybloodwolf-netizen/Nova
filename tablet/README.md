@@ -1,0 +1,64 @@
+# Nova-Tablet
+
+Macht aus einem (alten) Android-Tablet ein reines Nova-Terminal. Das Gehirn bleibt Nova am PC,
+das Tablet ist Bildschirm, Mikrofon und Lautsprecher.
+
+1. Tablet: Einstellungen → Über das Tablet → 7× auf „Build-Nummer“ tippen →
+   Entwickleroptionen → „USB-Debugging“ an. Per USB an den PC, Abfrage am Tablet erlauben.
+2. Am PC in diesem Ordner:
+
+| Befehl | Was passiert |
+|---|---|
+| `python nova_tablet.py pruefen` | nur lesen: Modell, Android-Version, RAM, Apps → Bericht |
+| `python nova_tablet.py abspecken` | zeigt, was abgeschaltet würde (ändert nichts) |
+| `python nova_tablet.py abspecken --ja` | schaltet Ballast-Apps ab, Animationen kürzer |
+| `python nova_tablet.py zurueck` | schaltet alles wieder ein |
+| `python nova_tablet.py installieren` | neueste Nova.apk von GitHub installieren und starten |
+
+Abschalten löscht nichts (`pm disable-user`). System, Tastatur, WebView sowie Google-Spracherkennung
+und -Sprachausgabe sind geschützt, weil Nova sie braucht. Fehlt `adb`, lädt das Skript es von Google.
+
+Welche Nova-Fassung passt, sagt `pruefen`: Android 7+ → normale App; Android 5/6 → leichte Tablet-App;
+Android 4.x → sehr schlanke Oberfläche oder neues System (Custom-ROM, abhängig vom Modell).
+
+## Tablet-Version von Nova (mit Train-Sim-World-Fahrpult)
+
+Eine eigene Oberfläche nur fürs Tablet (`tablet/web/`), getrennt von Handy-App und Desktop.
+
+**Nur per USB-Kabel:** Nova öffnet dafür einen eigenen Zugang ausschließlich auf `127.0.0.1:8771`
+und reicht ihn mit `adb reverse` übers Kabel ans Tablet durch. Übers WLAN ist die Tablet-Version nicht
+erreichbar (auch nicht über den Handy-Zugang). Nova hält die Kabelverbindung selbst: Abziehen, Anstecken
+oder ein Neustart des Tablets sind kein Problem. Braucht Android 5 oder neuer auf dem Tablet.
+
+- **NOVA**: mit Nova reden (Text oder Mikrofon, falls der Browser es kann). Nova antwortet mit Stimme vom PC.
+  Das Gespräch ist eigenständig, Handy und PC sind nicht betroffen.
+- **FAHRPULT**: Live-Daten aus Train Sim World: Geschwindigkeit, erlaubte und nächste Begrenzung,
+  Fahrschalter, Bremse, Richtung, Signal, Steigung, Uhrzeit. Bei zu hoher Geschwindigkeit blinkt es rot und piept.
+- Fährt ein Zug, schaltet das Tablet automatisch aufs Fahrpult, danach zurück zu Nova.
+  Fragt man Nova während der Fahrt („Wie schnell darf ich hier?“), kennt Nova die Live-Daten.
+
+- **STEUERN**: Fahrschalter und Bremse als Schieber, Richtung vor/neutral/zurück, „Bremse lösen“ und
+  Schnellbremsung. Die Schieber folgen den Hebeln im Spiel. Welcher Hebel im aktuellen Zug wie heißt, sucht Nova selbst.
+- **Sprachbefehle** (Mikrofon-Knopf, auch im Fahrpult): „Fahrschalter auf 50 Prozent“, „Gas auf siebzig“,
+  „Bremse auf 30 Prozent“, „Bremse lösen“, „Notbremse“, „Richtung vorwärts/rückwärts/neutral“, „Fahrschalter weg“.
+  Das geht sofort ohne KI. Alles andere beantwortet Nova wie gewohnt, mit den Live-Daten.
+- **Beifahrer** (an/aus unter STEUERN): sagt rechtzeitig Geschwindigkeitswechsel an („In 450 Metern 60.
+  Langsam bremsen.“), warnt bei zu hoher Geschwindigkeit und vergibt Punkte (Abzug für zu schnell und
+  ruppiges Bremsen). An jedem Halt gibt es eine kurze Rückmeldung. „Neue Fahrt“ setzt die Punkte zurück.
+
+**Mit Nova am PC sprechen, das Tablet macht mit:** Ist das Tablet per USB verbunden, kannst du ganz normal
+mit Nova am PC reden (PC-Mikrofon). Das Gespräch erscheint zusätzlich auf dem Tablet (als „PC: …“),
+Zugbefehle wie „Bremse auf 30 Prozent“ werden im Spiel umgesetzt, und Nova kennt beim Antworten die
+Live-Fahrdaten. Die Stimme bleibt am PC. Ohne angeschlossenes Tablet verhält sich Nova am PC wie immer.
+
+**Alle Train-Sim-World-Teile:** Nova sucht die Datenschlüssel aller installierten Teile
+(`Dokumente\My Games\TrainSimWorld*`, Steam und Epic) und nimmt den, den das laufende Spiel annimmt.
+Für jeden Wert werden mehrere mögliche Datenpfade probiert. Teile, die die Schnittstelle nicht haben,
+können keine Daten liefern; das Tablet zeigt dann, welche Teile gefunden wurden.
+
+Einrichten: Nova am PC starten, Tablet per USB, dann `python nova_tablet.py einrichten`.
+Train Sim World mit der Startoption `-HTTPAPI` starten (Steam/Epic → Eigenschaften → Startoptionen).
+
+Liefert ein Zug andere Datenpfade: `/phone/tablet/tsw/scan` (am Tablet bzw. per adb, mit Schlüssel) zeigt,
+was das Spiel anbietet. Eigene Pfade gehen in `%APPDATA%\Nova\tsw_paths.json`, z. B.
+`{"speed": ["CurrentDrivableActor.Function.HUD_GetSpeed", "ms"]}`.

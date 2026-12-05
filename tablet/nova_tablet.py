@@ -1,0 +1,276 @@
+"""Nova-Tablet: ein (altes) Android-Tablet per USB prüfen, abspecken und zum Nova-Terminal machen.
+
+Läuft am PC (Windows/Linux/macOS), braucht nur Python 3. Fehlt adb, wird es von Google geladen.
+Auf dem Tablet vorher: Einstellungen -> Über das Tablet -> 7x auf "Build-Nummer" tippen,
+dann Entwickleroptionen -> "USB-Debugging" an, Tablet per USB anstecken, Abfrage am Tablet erlauben.
+
+  python nova_tablet.py pruefen        nur lesen: Modell, Android-Version, Speicher, Apps -> Bericht
+  python nova_tablet.py abspecken      zeigt, was abgeschaltet würde (ändert nichts)
+  python nova_tablet.py abspecken --ja schaltet es wirklich ab (Liste wird gesichert)
+  python nova_tablet.py zurueck        schaltet alles Abgeschaltete wieder ein
+  python nova_tablet.py installieren   Nova.apk (neueste Version von GitHub oder --apk DATEI) installieren
+  python nova_tablet.py einrichten     Tablet-Version von Nova (mit Train-Sim-World-Fahrpult) per USB-Kabel
+                                       koppeln und öffnen – das Tablet redet danach nur übers Kabel mit dem PC
+
+Abschalten heißt "pm disable-user": nichts wird gelöscht, alles lässt sich mit "zurueck" oder einem
+Zurücksetzen auf Werkseinstellungen wiederherstellen. Root oder Bootloader werden nicht angefasst.
+"""
+import argparse, io, json, os, platform, shutil, subprocess, sys, time, urllib.request, zipfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+# adb in den Nova-Datenordner legen, damit Nova am PC die USB-Verbindung selbst halten kann
+NOVA_DATA = Path(os.environ.get("APPDATA", Path.home())) / "Nova"
+TOOLS = (NOVA_DATA if NOVA_DATA.is_dir() else HERE) / "platform-tools"
+BACKUP = HERE / "abgeschaltet.json"
+REPO = "businessheavenlybloodwolf-netizen/Nova"
+
+# Diese Pakete NIE abschalten: System, Tastatur, WebView (Nova läuft darin), Spracherkennung/-ausgabe.
+SCHUTZ = (
+    "android", "com.android.systemui", "com.android.settings", "com.android.phone",
+    "com.android.providers.", "com.android.packageinstaller", "com.google.android.packageinstaller",
+    "com.android.inputmethod", "com.google.android.inputmethod", "com.samsung.android.honeyboard",
+    "com.sec.android.inputmethod", "com.android.webview", "com.google.android.webview",
+    "com.android.chrome",                       # Android 7-9: Chrome IST die WebView
+    "com.google.android.googlequicksearchbox",  # Google-Spracherkennung (Mikrofon in Nova)
+    "com.google.android.tts", "com.svox.pico",  # Sprachausgabe
+    "com.google.android.gms", "com.google.android.gsf", "com.android.vending",
+    "com.android.shell", "com.android.keychain", "com.android.certinstaller",
+    "com.android.externalstorage", "com.android.documentsui", "com.android.bluetooth",
+    "com.android.wifi", "com.android.server.", "com.android.location", "com.android.launcher",
+    "com.android.nfc", "com.android.defcontainer", "de.nova.assistent",
+)
+
+# Bekannter Ballast (Google-Apps, Herstellerbeigaben, Werbe-Apps). Nur was installiert ist, wird angezeigt.
+BALLAST = (
+    "com.google.android.youtube", "com.google.android.apps.youtube.music", "com.google.android.music",
+    "com.google.android.videos", "com.google.android.apps.photos", "com.google.android.apps.docs",
+    "com.google.android.apps.docs.editors.docs", "com.google.android.apps.docs.editors.sheets",
+    "com.google.android.apps.docs.editors.slides", "com.google.android.apps.maps", "com.google.android.gm",
+    "com.google.android.talk", "com.google.android.apps.plus", "com.google.android.play.games",
+    "com.google.android.apps.books", "com.google.android.apps.magazines", "com.google.android.apps.tachyon",
+    "com.google.android.apps.meetings", "com.google.android.keep", "com.google.android.calendar",
+    "com.google.android.apps.fitness", "com.google.android.apps.walletnfcrel", "com.google.android.feedback",
+    "com.google.android.apps.subscriptions.red", "com.google.android.apps.podcasts",
+    "com.android.email", "com.android.browser", "com.android.calendar", "com.android.gallery3d",
+    "com.android.music", "com.android.musicfx", "com.android.dreams.basic", "com.android.dreams.phototable",
+    "com.android.galaxy4", "com.android.noisefield", "com.android.phasebeam", "com.android.wallpaper.livepicker",
+    "com.android.magicsmoke", "com.android.musicvis", "com.android.printspooler", "com.android.bips",
+    "com.facebook.katana", "com.facebook.system", "com.facebook.appmanager", "com.facebook.services",
+    "flipboard.app", "flipboard.boxer.app", "com.microsoft.skydrive", "com.microsoft.office.officehubrow",
+    "com.skype.raider", "com.netflix.mediaclient", "com.netflix.partner.activation", "com.spotify.music",
+    "com.amazon.mShop.android.shopping", "com.amazon.kindle", "com.dropbox.android", "com.evernote",
+    "com.sec.android.app.sbrowser", "com.samsung.android.app.memo", "com.samsung.android.email.provider",
+    "com.sec.android.app.music", "com.sec.android.app.videoplayer", "com.samsung.android.video",
+    "com.samsung.android.app.galaxyfinder", "com.samsung.android.bixby.agent", "com.samsung.android.app.spage",
+    "com.samsung.android.game.gamehome", "com.samsung.android.game.gametools", "com.sec.android.app.samsungapps",
+    "com.samsung.android.themestore", "com.samsung.android.app.watchmanager", "com.sec.android.widgetapp.samsungapps",
+    "com.samsung.android.scloud", "com.sec.android.app.kidshome", "com.samsung.android.kidsinstaller",
+    "com.sec.android.easyMover", "com.samsung.android.voc", "com.samsung.android.app.tips",
+    "com.lenovo.leos.appstore", "com.lenovo.ue.device", "com.lenovo.lsf.user", "com.lenovo.calendar",
+    "com.huawei.appmarket", "com.huawei.himovie", "com.huawei.music", "com.huawei.hifolder",
+    "com.huawei.gameassistant", "com.huawei.browser", "com.huawei.health",
+    "com.amazon.venezia", "com.amazon.avod.thirdpartyclient", "com.amazon.mp3", "com.audible.application",
+)
+
+
+def adb_pfad():
+    exe = "adb.exe" if os.name == "nt" else "adb"
+    for p in (TOOLS / exe, shutil.which("adb")):
+        if p and Path(p).exists():
+            return str(p)
+    sysname = {"Windows": "windows", "Darwin": "darwin"}.get(platform.system(), "linux")
+    url = f"https://dl.google.com/android/repository/platform-tools-latest-{sysname}.zip"
+    print("adb fehlt – lade Android platform-tools von Google ...")
+    data = urllib.request.urlopen(url, timeout=120).read()
+    zipfile.ZipFile(io.BytesIO(data)).extractall(TOOLS.parent)
+    p = TOOLS / exe
+    if os.name != "nt":
+        p.chmod(0o755)
+    return str(p)
+
+
+ADB = None
+
+
+def adb(*args, check=False):
+    r = subprocess.run([ADB, *args], capture_output=True, text=True, errors="replace")
+    if check and r.returncode:
+        sys.exit(f"adb {' '.join(args)} fehlgeschlagen:\n{r.stdout}{r.stderr}")
+    return (r.stdout + r.stderr).strip()
+
+
+def sh(cmd):
+    return adb("shell", cmd)
+
+
+def verbinden():
+    global ADB
+    ADB = adb_pfad()
+    adb("start-server")
+    for _ in range(30):
+        geraete = [l.split() for l in adb("devices").splitlines()[1:] if l.strip()]
+        if any(len(g) > 1 and g[1] == "device" for g in geraete):
+            return
+        if any(len(g) > 1 and g[1] == "unauthorized" for g in geraete):
+            print("Am Tablet die Frage 'USB-Debugging zulassen?' mit OK bestätigen ...")
+        elif not geraete:
+            print("Kein Tablet gefunden – USB-Kabel stecken und USB-Debugging einschalten ...")
+        time.sleep(2)
+    sys.exit("Kein Tablet verbunden.")
+
+
+def prop(name):
+    return sh(f"getprop {name}")
+
+
+def sdk():
+    try:
+        return int(prop("ro.build.version.sdk"))
+    except ValueError:
+        return 0
+
+
+def pakete(flag=""):
+    return sorted(l[8:] for l in sh(f"pm list packages {flag}").splitlines() if l.startswith("package:"))
+
+
+def geschuetzt(p):
+    return any(p == s or (s.endswith(".") and p.startswith(s)) for s in SCHUTZ)
+
+
+def pruefen(_):
+    verbinden()
+    s = sdk()
+    mem = sh("cat /proc/meminfo").splitlines()[:2]
+    info = {
+        "Hersteller": prop("ro.product.manufacturer"), "Modell": prop("ro.product.model"),
+        "Gerätename": prop("ro.product.device"), "Android": prop("ro.build.version.release"), "SDK": s,
+        "Prozessor": prop("ro.product.cpu.abi"), "Kerne": sh("nproc 2>/dev/null || ls -d /sys/devices/system/cpu/cpu[0-9]* | wc -l"),
+        "RAM (gesamt / frei)": " / ".join(m.split(":", 1)[1].strip() for m in mem if ":" in m),
+        "Speicher /data": sh("df /data | tail -1"), "Bildschirm": sh("wm size 2>/dev/null"),
+        "WebView": sh("dumpsys webviewupdate 2>/dev/null | grep -i 'current webview package' ") or "unbekannt",
+        "Bootloader entsperrbar (OEM)": prop("sys.oem_unlock_allowed") or prop("ro.oem_unlock_supported") or "unbekannt",
+        "Root": "ja" if "uid=0" in sh("su -c id 2>/dev/null") else "nein",
+    }
+    alle, dritt = pakete(), set(pakete("-3"))
+    ballast = [p for p in alle if p in BALLAST]
+    print("\n=== Tablet ===")
+    for k, v in info.items():
+        print(f"{k:30} {v}")
+    print("\n=== Was geht damit ===")
+    if s >= 24:
+        print("Android 7+: Tablet-Version per USB läuft, die Handy-App ginge auch. Abspecken reicht.")
+    elif s >= 21:
+        print("Android 5/6: Tablet-Version per USB läuft (im Browser). Abspecken macht es flüssiger.")
+    else:
+        print("Android 4.x oder älter: keine USB-Verbindung möglich (adb reverse erst ab Android 5)"
+              " -> hier hilft ein neueres System (Custom-ROM, je nach Modell).")
+    print(f"\n{len(alle)} Apps, davon {len(dritt)} selbst installiert, {len(ballast)} bekannter Ballast.")
+    bericht = HERE / f"bericht_{info['Modell'].replace(' ', '_') or 'tablet'}.json"
+    bericht.write_text(json.dumps({"info": info, "apps": alle, "selbst_installiert": sorted(dritt),
+                                   "ballast": ballast}, indent=1, ensure_ascii=False), encoding="utf-8")
+    print("Bericht:", bericht)
+
+
+def abspecken(a):
+    verbinden()
+    an = set(pakete("-e"))
+    weg = [p for p in BALLAST if p in an and not geschuetzt(p)]
+    weg += [p for p in (a.extra or []) if p in an and not geschuetzt(p) and p not in weg]
+    print(f"{len(weg)} Apps würden abgeschaltet:")
+    for p in weg:
+        print("  -", p)
+    tempo = {"window_animation_scale": "0.5", "transition_animation_scale": "0.5", "animator_duration_scale": "0.5"}
+    print("Außerdem: Animationen auf halbe Zeit, Bildschirm bleibt beim Laden an.")
+    if not a.ja:
+        print("\nNichts geändert. Mit --ja wirklich abschalten.")
+        return
+    alt = json.loads(BACKUP.read_text()) if BACKUP.exists() else []
+    disable = "pm disable-user --user 0" if sdk() >= 17 else "pm disable"
+    for p in weg:
+        out = sh(f"{disable} {p}")
+        ok = "disabled" in out.lower()
+        print(("  ok   " if ok else "  FEHLER ") + p + ("" if ok else f"  ({out})"))
+        if ok and p not in alt:
+            alt.append(p)
+    BACKUP.write_text(json.dumps(alt, indent=1))
+    for k, v in tempo.items():
+        sh(f"settings put global {k} {v}")
+    sh("settings put global stay_on_while_plugged_in 3")
+    print(f"\nFertig. Gesichert in {BACKUP.name} – 'zurueck' schaltet alles wieder ein. Tablet neu starten empfohlen.")
+
+
+def zurueck(_):
+    verbinden()
+    if not BACKUP.exists():
+        sys.exit("Keine Sicherung gefunden – nichts zu tun.")
+    for p in json.loads(BACKUP.read_text()):
+        print(p, sh(f"pm enable {p}"))
+    for k in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
+        sh(f"settings put global {k} 1")
+    BACKUP.rename(BACKUP.with_suffix(".zurueckgesetzt.json"))
+    print("Alles wieder eingeschaltet.")
+
+
+def installieren(a):
+    verbinden()
+    apk = Path(a.apk) if a.apk else None
+    if not apk:
+        rel = json.load(urllib.request.urlopen(f"https://api.github.com/repos/{REPO}/releases/latest", timeout=30))
+        url = next((x["browser_download_url"] for x in rel["assets"] if x["name"] == "Nova.apk"), None)
+        if not url:
+            sys.exit("Im neuesten Release ist keine Nova.apk.")
+        apk = HERE / "Nova.apk"
+        print("Lade", rel["tag_name"], "...")
+        apk.write_bytes(urllib.request.urlopen(url, timeout=300).read())
+    print(adb("install", "-r", str(apk)))
+    print(sh("monkey -p de.nova.assistent -c android.intent.category.LAUNCHER 1"))
+
+
+def einrichten(a):
+    """USB-Zugang in Nova einschalten, Port übers Kabel durchreichen, Tablet-Seite auf dem Tablet öffnen."""
+    verbinden()                                   # lädt adb bei Bedarf in den Nova-Datenordner
+    if 0 < sdk() < 21:
+        print("ACHTUNG: Android", prop("ro.build.version.release"), "kann keine Verbindung per 'adb reverse' "
+              "(erst ab Android 5). Hier hilft nur ein neueres System auf dem Tablet.")
+    nova = a.nova.rstrip("/")
+    try:
+        r = urllib.request.Request(nova + "/tablet/enable", data=b"{}", method="POST",
+                                   headers={"Content-Type": "application/json"})
+        info = json.load(urllib.request.urlopen(r, timeout=20))
+    except Exception as e:
+        sys.exit(f"Nova am PC nicht erreichbar ({e}). Nova starten und nochmal versuchen.")
+    if info.get("error"):
+        sys.exit("Nova konnte den USB-Zugang nicht öffnen: " + info["error"])
+    port = info["port"]
+    out = adb("reverse", f"tcp:{port}", f"tcp:{port}")          # Nova macht das danach selbst weiter
+    if "error" in out.lower():
+        sys.exit("adb reverse fehlgeschlagen: " + out)
+    sh("settings put global stay_on_while_plugged_in 3")        # Bildschirm bleibt am Kabel an
+    print(sh(f"am start -a android.intent.action.VIEW -d '{info['url']}'"))
+    print(f"Fertig: Das Tablet redet jetzt per USB mit Nova (Port {port}, kein WLAN nötig).")
+    print("Tipp: im Browser-Menü 'Zum Startbildschirm hinzufügen', dann startet es wie eine App.")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("pruefen").set_defaults(f=pruefen)
+    p = sub.add_parser("abspecken")
+    p.add_argument("--ja", action="store_true", help="wirklich abschalten")
+    p.add_argument("--extra", nargs="*", help="weitere Paketnamen abschalten")
+    p.set_defaults(f=abspecken)
+    sub.add_parser("zurueck").set_defaults(f=zurueck)
+    p = sub.add_parser("installieren")
+    p.add_argument("--apk", help="eigene APK-Datei statt der neuesten von GitHub")
+    p.set_defaults(f=installieren)
+    p = sub.add_parser("einrichten")
+    p.add_argument("--nova", default="http://127.0.0.1:8765", help="Adresse von Nova am PC")
+    p.set_defaults(f=einrichten)
+    a = ap.parse_args()
+    a.f(a)
+
+
+if __name__ == "__main__":
+    main()
