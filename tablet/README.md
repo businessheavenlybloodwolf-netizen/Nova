@@ -18,6 +18,9 @@ das Tablet ist Bildschirm, Mikrofon und Lautsprecher.
 Abschalten löscht nichts (`pm disable-user`). System, Tastatur, WebView sowie Google-Spracherkennung
 und -Sprachausgabe sind geschützt, weil Nova sie braucht. Fehlt `adb`, lädt das Skript es von Google.
 
+**Android Go** (wenig RAM) wird erkannt. `abspecken` kennt die Go-Apps, und was Spracherkennung,
+Sprachausgabe oder WebView liefert, liest das Werkzeug vom Tablet und lässt es immer an.
+
 `pruefen` sagt, ob das Tablet passt: ab Android 5 läuft die App „Nova Tablet“, Android 4.x braucht ein
 neueres System (Custom-ROM, abhängig vom Modell).
 
