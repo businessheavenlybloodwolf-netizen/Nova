@@ -209,6 +209,30 @@ Nova beim langen Drücken der Power-/Home-Taste (bzw. der Headset-Taste) und hö
 Dabei erscheint Nova als Overlay über der aktuellen App: unten nur die Partikel, Ihr Gesagtes, Novas Antwort und
 das Eingabefeld – die App dahinter bleibt sichtbar. Tippen auf den freien Bereich oben (oder Zurück) schließt es.
 
+NOVA AUF DER SMARTWATCH (Wear OS: Pixel Watch, Galaxy Watch, Xiaomi Watch 2 …)
+------------------------------------------------------------------------------
+
+Die Uhr hat eine eigene kleine Nova-App ("NovaWatch.apk", hängt am Release unter "Assets").
+So antwortet sie:
+ 1. Ist das Handy in der Nähe und läuft dort die Nova-App (auch im Hintergrund), beantwortet das
+    Handy die Frage – mit allem, was die Handy-App kann (PC zu Hause, Gedächtnis, Handy-Steuerung …).
+    In der Handy-App erscheint die Frage mit ⌚ davor.
+ 2. Ist das Handy weg oder die App dort zu, fragt die Uhr Claude direkt (über WLAN/LTE der Uhr oder
+    das Internet des Handys per Bluetooth). Key, Name, Persönlichkeit und Gedächtnis bekommt die Uhr
+    automatisch von der Handy-App – einmal die Handy-App öffnen genügt.
+Bedienung: App öffnen -> Nova hört sofort zu. Kugel antippen = sprechen bzw. stoppen.
+           Kugel gedrückt halten = Status (Handy verbunden? Key da?), eigenen Key eingeben, Verlauf löschen.
+           Endet eine Antwort mit einer Frage, hört Nova danach gleich wieder zu.
+Tipp: In den Uhr-Einstellungen lässt sich Nova auf eine Taste legen (z. B. "Tasten anpassen").
+Installieren: Wear OS hat keinen Browser-Download – am einfachsten per ADB über WLAN:
+  Uhr: Einstellungen -> System -> Info -> 7x auf "Build-Nummer" tippen; dann Entwickleroptionen ->
+  "ADB-Debugging" und "Debugging über WLAN" an. Am PC: adb pair <IP:Port> (Kopplungscode der Uhr),
+  dann adb connect <IP:Port> und adb install NovaWatch.apk
+  (Alternativ Apps wie "Bugjaeger" oder "Easy Fire Tools" auf dem Handy.)
+Wichtig: Handy-App und Uhr-App müssen aus demselben Repo stammen (gleiche Signatur), sonst
+         können sie nicht miteinander reden. Xiaomi-Uhren mit HyperOS/Vela (Watch S, Redmi Watch,
+         Smart Band) können keine Android-Apps installieren – dort geht Nova leider nicht.
+
 STIMME
 ------
 ⚙ -> Stimme:

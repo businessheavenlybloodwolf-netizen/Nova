@@ -2672,6 +2672,7 @@ async def lifespan(_app):
     if not SELFTEST:
         tasks.append(asyncio.create_task(reminder_loop()))
         tasks.append(asyncio.create_task(phone_startup()))
+        tasks.append(asyncio.create_task(tablet_startup()))        # Tablet per USB (falls eingerichtet)
     yield
     for t in tasks:
         t.cancel()
@@ -2880,7 +2881,24 @@ def _phone_cors(request, resp):
 async def phone_guard(request: Request, call_next):
     """/phone/… nur mit Kopplungsschlüssel. Über den Heimnetz-Port gibt es ausschließlich /phone/…"""
     path = request.url.path
-    on_lan_port = PHONE["port"] and (request.scope.get("server") or (None, None))[1] == PHONE["port"]
+    srv_port = (request.scope.get("server") or (None, None))[1]
+    on_lan_port = PHONE["port"] and srv_port == PHONE["port"]
+    # Tablet-Version: nur über die eigenen Tablet-Zugänge (USB per "adb reverse", WLAN falls eingeschaltet)
+    on_tablet_port = srv_port is not None and srv_port in (TABLET["port"], TABLET["wlan_port"])
+    if path.startswith("/phone/tablet/") or path == "/phone/tablet":
+        if not on_tablet_port:
+            return JSONResponse({"error": "nur über den Tablet-Zugang"}, 404)
+        if path.startswith("/phone/tablet/app"):
+            return await call_next(request)             # die Seite selbst ist nicht geheim
+        tok = request.headers.get("x-nova-token")
+        if not tok and path.startswith("/phone/tablet/map/"):
+            tok = request.query_params.get("t")              # Kartenbilder (<img>) können keinen Header schicken
+        if not tablet_token_ok(tok):
+            return JSONResponse({"error": "nicht gekoppelt"}, 401)
+        TABLET["last_seen"] = time.time()
+        return await call_next(request)
+    if on_tablet_port:
+        return JSONResponse({"error": "nicht gefunden"}, 404)
     if not path.startswith("/phone/"):
         if on_lan_port:
             return JSONResponse({"error": "nicht gefunden"}, 404)
@@ -3064,6 +3082,640 @@ async def phone_app_file(name: str):
         return FileResponse(BASE / "personality_default.txt", media_type="text/plain; charset=utf-8")
     p = (PHONE_APP_DIR / name).resolve()
     if PHONE_APP_DIR.resolve() not in p.parents or not p.is_file():
+        return JSONResponse({"error": "nicht gefunden"}, 404)
+    return FileResponse(p, headers={"Cache-Control": "no-cache"})
+
+
+# ---- Tablet-Version (eigenes Nova-Terminal mit Train-Sim-World-Fahrpult) ----
+# Eigenes Gespräch und eigene Ereignisse, getrennt von Handy-App und Desktop.
+# Per USB-Kabel: Nova lauscht auf 127.0.0.1:TABLET_PORT, und "adb reverse" reicht diesen Port übers Kabel
+# ans Tablet durch (dort ebenfalls http://127.0.0.1:TABLET_PORT).
+# Per WLAN nur, wenn eingeschaltet (TABLET_WLAN=1): eigener Zugang auf TABLET_WLAN_PORT (0.0.0.0), dort gibt
+# es ausschließlich /phone/tablet/… und nur mit Kopplungsschlüssel. Ändert sich die IP des PCs, findet die
+# App Nova über eine Suche im WLAN wieder (UDP-Rundruf auf TABLET_WLAN_PORT, Antwort ohne Schlüssel).
+import tsw as tsw_mod
+TABLET_APP_DIR = BASE / "tablet" / "web"
+TABLET = {"conv": None, "events": [], "seq": 0, "cond": None, "job": None, "speaker": None,
+          "server": None, "port": None, "task": None, "usb": None,
+          "wlan_server": None, "wlan_port": None, "wlan_task": None, "wlan_udp": None, "wlan_error": "", "devices": [], "usb_error": "", "last_seen": 0}
+TSW = tsw_mod.TSW(DATA_DIR / "tsw_paths.json")
+import ets2 as ets2_mod
+TRUCK = ets2_mod.Truck()                                     # Euro Truck Simulator 2 / American Truck Simulator
+
+
+def live_summary():
+    """Live-Daten des gerade laufenden Spiels für Nova (Zug oder Lkw) – leer, wenn nichts läuft."""
+    if TABLET["server"] is not None and time.time() - TABLET["last_seen"] < 30:
+        TRUCK.poll()
+    return TSW.summary() or TRUCK.summary()
+
+
+def tablet_token_ok(tok):
+    want = cfg("TABLET_TOKEN")
+    return bool(want) and bool(tok) and secrets.compare_digest(str(tok), want)
+
+
+def adb_path():
+    """adb aus %APPDATA%\\Nova\\platform-tools (legt tablet/nova_tablet.py an) oder aus dem PATH."""
+    exe = "adb.exe" if os.name == "nt" else "adb"
+    for p in (DATA_DIR / "platform-tools" / exe, BASE / "tablet" / "platform-tools" / exe, shutil.which("adb")):
+        if p and Path(p).is_file():
+            return str(p)
+    return ""
+
+
+async def _adb(*args):
+    kw = {"creationflags": 0x08000000} if os.name == "nt" else {}      # kein Konsolenfenster
+    proc = await asyncio.create_subprocess_exec(adb_path(), *args, stdout=asyncio.subprocess.PIPE,
+                                                stderr=asyncio.subprocess.STDOUT, **kw)
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), 10)
+    except asyncio.TimeoutError:
+        proc.kill()
+        return 1, "adb antwortet nicht"
+    return proc.returncode, out.decode(errors="replace")
+
+
+async def tablet_usb_loop():
+    """Hält die Kabelverbindung: für jedes angesteckte Tablet den Nova-Port per "adb reverse" durchreichen.
+    Läuft auch nach Abziehen/Anstecken oder einem Neustart des Tablets einfach weiter."""
+    done = {}
+    while True:
+        try:
+            if not adb_path():
+                TABLET["usb_error"] = "adb fehlt (python tablet/nova_tablet.py einrichten lädt es)"
+                await asyncio.sleep(15)
+                continue
+            _, out = await _adb("devices")
+            devs = [l.split()[0] for l in out.splitlines()[1:] if l.strip().endswith("\tdevice")]
+            TABLET["devices"] = devs
+            TABLET["usb_error"] = "" if devs else "kein Tablet per USB angesteckt (USB-Debugging an?)"
+            port = TABLET["port"]
+            for d in devs:
+                code, out = await _adb("-s", d, "reverse", "--list")
+                if f"tcp:{port}" not in out:
+                    code, out = await _adb("-s", d, "reverse", f"tcp:{port}", f"tcp:{port}")
+                    if code:
+                        TABLET["usb_error"] = f"adb reverse geht nicht ({out.strip()[:120]}) – braucht Android 5 oder neuer"
+                    elif done.get(d) != port:
+                        print(f"Tablet {d}: per USB verbunden (Port {port})")
+                done[d] = port
+            await asyncio.sleep(4)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            TABLET["usb_error"] = f"USB: {e}"
+            await asyncio.sleep(8)
+
+
+async def tablet_usb_start():
+    """Eigenen Zugang nur auf 127.0.0.1 öffnen (in derselben Ereignisschleife) und die USB-Wache starten."""
+    if TABLET["server"] is None:
+        import contextlib
+        import uvicorn
+        port = int(cfg("TABLET_PORT") or 8771)
+        if not port_free(port, "127.0.0.1"):
+            return False, f"Port {port} ist belegt."
+        ucfg = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", log_config=None,
+                              http="h11" if FROZEN else "auto", ws="none", lifespan="off")
+        srv = uvicorn.Server(ucfg)
+        srv.capture_signals = contextlib.nullcontext
+        TABLET["server"], TABLET["port"] = srv, port
+        TABLET["task"] = asyncio.create_task(srv.serve())
+    if TABLET["usb"] is None or TABLET["usb"].done():
+        TABLET["usb"] = asyncio.create_task(tablet_usb_loop())
+    return True, ""
+
+
+async def tablet_wlan_start():
+    """Zweiten Tablet-Zugang fürs WLAN öffnen (0.0.0.0, nur /phone/tablet/… mit Schlüssel)."""
+    if TABLET["wlan_server"] is not None:
+        return True, ""
+    import contextlib
+    import uvicorn
+    port = int(cfg("TABLET_WLAN_PORT") or 8772)
+    if not port_free(port, "0.0.0.0"):
+        TABLET["wlan_error"] = f"Port {port} ist belegt."
+        return False, TABLET["wlan_error"]
+    ucfg = uvicorn.Config(app, host="0.0.0.0", port=port, log_level="warning", log_config=None,
+                          http="h11" if FROZEN else "auto", ws="none", lifespan="off")
+    srv = uvicorn.Server(ucfg)
+    srv.capture_signals = contextlib.nullcontext
+    TABLET["wlan_server"], TABLET["wlan_port"], TABLET["wlan_error"] = srv, port, ""
+    TABLET["wlan_task"] = asyncio.create_task(srv.serve())
+    try:                                                 # Suche der App im WLAN beantworten
+        TABLET["wlan_udp"], _ = await asyncio.get_running_loop().create_datagram_endpoint(
+            lambda: _TabletFinder(port), local_addr=("0.0.0.0", port))
+    except OSError as e:
+        print("Tablet (WLAN-Suche):", e)
+    print(f"Tablet: per WLAN erreichbar unter http://{remote.lan_ip()}:{port}")
+    return True, ""
+
+
+class _TabletFinder(asyncio.DatagramProtocol):
+    """Antwortet auf "NOVA_TABLET?" mit dem Port – verrät keinen Schlüssel, nur dass hier Nova läuft."""
+    def __init__(self, port):
+        self.port, self.tr = port, None
+
+    def connection_made(self, tr):
+        self.tr = tr
+
+    def datagram_received(self, data, addr):
+        if data.strip() == b"NOVA_TABLET?" and self.tr is not None:
+            self.tr.sendto(f"NOVA_TABLET {self.port}".encode(), addr)
+
+
+async def tablet_wlan_stop():
+    srv, task = TABLET["wlan_server"], TABLET["wlan_task"]
+    TABLET["wlan_server"] = TABLET["wlan_port"] = TABLET["wlan_task"] = None
+    udp, TABLET["wlan_udp"] = TABLET.get("wlan_udp"), None
+    if udp is not None:
+        udp.close()
+    if srv is not None:
+        srv.should_exit = True
+        if task:
+            import contextlib
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(task, 5)
+
+
+async def tablet_startup():
+    if cfg("TABLET_USB") == "1":
+        ok, err = await tablet_usb_start()
+        if not ok:
+            print("Tablet (USB):", err)
+    if cfg("TABLET_WLAN") == "1":
+        ok, err = await tablet_wlan_start()
+        if not ok:
+            print("Tablet (WLAN):", err)
+
+
+def tablet_info(net=False):
+    port = TABLET["port"] or int(cfg("TABLET_PORT") or 8771)
+    tok = cfg("TABLET_TOKEN")
+    frag = f"#t={tok}" if tok else ""
+    urls = [f"http://127.0.0.1:{port}/phone/tablet/app/{frag}"]          # Reihenfolge = Vorrang in der App
+    wlan = {"enabled": cfg("TABLET_WLAN") == "1", "running": TABLET["wlan_server"] is not None,
+            "port": TABLET["wlan_port"] or int(cfg("TABLET_WLAN_PORT") or 8772), "error": TABLET["wlan_error"],
+            "lan_ip": ""}
+    if net and wlan["running"]:
+        wlan["lan_ip"] = remote.lan_ip()
+        if wlan["lan_ip"]:
+            urls.append(f"http://{wlan['lan_ip']}:{wlan['port']}/phone/tablet/app/{frag}")
+    return {"enabled": cfg("TABLET_USB") == "1", "running": TABLET["server"] is not None, "port": port,
+            "url": urls[0], "urls": urls, "wlan": wlan,
+            "devices": TABLET["devices"], "usb_error": TABLET["usb_error"], "adb": adb_path(),
+            "last_seen": int(TABLET["last_seen"]) if TABLET["last_seen"] else 0, "tsw": TSW.state}
+
+
+@app.get("/tablet/status")
+async def tablet_status(request: Request):
+    if request_is_remote(request):
+        return JSONResponse({"error": "nur am PC"}, 403)
+    return JSONResponse(tablet_info(net=True))
+
+
+@app.post("/tablet/enable")
+async def tablet_enable(request: Request):
+    """Vom Einrichtungs-Werkzeug am PC aufgerufen: USB-Zugang einschalten (bleibt nach Neustarts an)."""
+    if request_is_remote(request):
+        return JSONResponse({"error": "nur am PC"}, 403)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    vals = {"TABLET_USB": "1"}
+    if "wlan" in data:                                   # WLAN ein/aus nur auf ausdrücklichen Wunsch
+        vals["TABLET_WLAN"] = "1" if data.get("wlan") else "0"
+    if not cfg("TABLET_TOKEN") or data.get("new_token"):
+        vals["TABLET_TOKEN"] = remote.new_token()
+    save_settings(vals)
+    ok, err = await tablet_usb_start()
+    if cfg("TABLET_WLAN") == "1":
+        wok, werr = await tablet_wlan_start()
+        if not wok:
+            print("Tablet (WLAN):", werr)
+    else:
+        await tablet_wlan_stop()
+    info = tablet_info(net=True)
+    if not ok:
+        info["error"] = err
+    return JSONResponse(info)
+
+
+def tablet_state():
+    if TABLET["conv"] is None:
+        TABLET["conv"] = Conversation()
+        TABLET["cond"] = asyncio.Condition()
+    return TABLET
+
+
+async def tablet_send(obj):
+    st = tablet_state()
+    async with st["cond"]:
+        st["seq"] += 1
+        st["events"].append({"seq": st["seq"], **obj})
+        del st["events"][:-300]
+        st["cond"].notify_all()
+
+
+async def tablet_ask(title, detail, say=None):
+    # Rückfragen (z. B. "Datei löschen?") bestätigt das Tablet nicht – lieber am PC oder Handy.
+    await tablet_send({"type": "tool", "text": f"Bitte am PC bestätigen: {title}"})
+    return False
+
+
+def tablet_stop():
+    if TABLET.get("speaker"):
+        TABLET["speaker"].cancel()
+    if TABLET["job"] and not TABLET["job"].done():
+        TABLET["job"].cancel()
+
+
+async def tablet_job(text):
+    st = tablet_state()
+    speaker = Speaker(tablet_send)
+    st["speaker"] = speaker
+    try:
+        if await tablet_train_command(text, speaker):    # "Fahrschalter auf 50 Prozent" – sofort, ohne KI
+            return
+        live = live_summary()                            # fährt gerade ein Zug/Lkw? Dann weiß Nova Bescheid
+        if live:
+            text = f"{text}\n\n[{live}]"
+        await handle(text, st["conv"], tablet_send, tablet_ask, speaker)
+    except asyncio.CancelledError:
+        speaker.cancel()
+        await tablet_send({"type": "stopped"})
+    except Exception as e:
+        print("Tablet-Fehler:", repr(e))
+        speaker.cancel()
+        await tablet_send({"type": "error", "text": friendly_error(e)})
+        await tablet_send({"type": "done"})
+
+
+@app.get("/phone/tablet/ping")
+async def tablet_ping():
+    return JSONResponse({"ok": True, "name": cfg("ASSISTANT_NAME"), "version": VERSION, "seq": tablet_state()["seq"]})
+
+
+@app.post("/phone/tablet/say")
+async def tablet_say(req: Request):
+    data = await req.json()
+    text = str(data.get("text", "")).strip()[:4000]
+    if not text:
+        return JSONResponse({"error": "leer"}, 400)
+    st = tablet_state()
+    tablet_stop()
+    start = st["seq"]
+    st["job"] = asyncio.create_task(tablet_job(text))
+    return JSONResponse({"ok": True, "after": start})
+
+
+@app.get("/phone/tablet/events")
+async def tablet_events(after: int = 0, wait: float = 20):
+    st = tablet_state()
+    wait = max(0.0, min(float(wait), 25.0))
+
+    def pick():
+        return [e for e in st["events"] if e["seq"] > after]
+    async with st["cond"]:
+        if not pick() and wait:
+            try:
+                await asyncio.wait_for(st["cond"].wait_for(lambda: bool(pick())), wait)
+            except asyncio.TimeoutError:
+                pass
+        evs = pick()
+    return JSONResponse({"events": evs, "last": st["seq"]})
+
+
+@app.post("/phone/tablet/stop")
+async def tablet_stop_ep():
+    tablet_stop()
+    return JSONResponse({"ok": True})
+
+
+@app.get("/phone/tablet/tsw")
+async def tablet_tsw():
+    """Live-Fahrdaten für das Fahrpult (das Tablet fragt ca. 4x pro Sekunde)."""
+    TSW.touch()
+    coach_start()
+    return JSONResponse({**TSW.state, "coach": coach_info()})
+
+
+@app.get("/phone/tablet/tsw/scan")
+async def tablet_tsw_scan(path: str = ""):
+    """Zum Einrichten: was bietet das Spiel an (Pfadliste) und was kam zuletzt roh zurück."""
+    TSW.touch()
+    out = {"state": TSW.state, "raw": TSW.raw, "paths": TSW.paths,
+           "key_file": str(TSW.key_path or ""), "list": None}
+    try:
+        if TSW.client and TSW.key:
+            out["list"] = await TSW.list(path)
+    except Exception as e:
+        out["list"] = f"Fehler: {e}"
+    return JSONResponse(out)
+
+
+# ---- Führerstand per Sprache und Touch (nur Tablet) ----
+_NUM_WORDS = {"null": 0, "zehn": 10, "zwanzig": 20, "dreißig": 30, "dreissig": 30, "vierzig": 40, "fünfzig": 50,
+              "fuenfzig": 50, "sechzig": 60, "siebzig": 70, "achtzig": 80, "neunzig": 90, "hundert": 100,
+              "voll": 100, "halb": 50, "ganz": 100, "viertel": 25}
+
+
+def _percent(t):
+    m = re.search(r"(\d{1,3})\s*(?:%|prozent)?", t)
+    if m:
+        return min(100, int(m.group(1)))
+    for w, v in _NUM_WORDS.items():
+        if re.search(rf"\b{w}\b", t):
+            return v
+    return None
+
+
+def parse_train_command(text):
+    """Einfache Führerstandsbefehle erkennen -> (art, wert, Antwort) oder None."""
+    t = text.lower().strip().rstrip(".!?")
+    if re.search(r"\b(not ?bremse|notbremsung|schnellbremsung|vollbremsung)\b", t):
+        return "brake", 1.0, "Schnellbremsung!"
+    if re.search(r"\bbremse\b.*\b(lösen|loesen|los|aus|lösen)\b|\bbremse lösen\b", t):
+        return "brake", 0.0, "Bremse gelöst."
+    if re.search(r"\b(richtung|wender|fahrtrichtung)\b|\b(vorwärts|vorwaerts|rückwärts|rueckwaerts)\b", t):
+        if re.search(r"vorw", t):
+            return "reverser", 1.0, "Richtung vorwärts."
+        if re.search(r"rückw|rueckw|zurück", t):
+            return "reverser", -1.0, "Richtung rückwärts."
+        if "neutral" in t or "mitte" in t:
+            return "reverser", 0.0, "Richtung neutral."
+    m = re.search(r"\b(fahrschalter|leistung|gas|zugkraft|regler|fahrhebel|bremse|bremshebel)\b.*\bauf\b(.*)", t)
+    if m:
+        v = _percent(m.group(2))
+        if v is None:
+            return None
+        if m.group(1).startswith("brems"):
+            return "brake", v / 100, f"Bremse auf {v} Prozent."
+        return "power", v / 100, f"Fahrschalter auf {v} Prozent."
+    if re.search(r"\b(fahrschalter|leistung|gas)\b.*\b(weg|null|aus)\b", t):
+        return "power", 0.0, "Fahrschalter auf null."
+    return None
+
+
+async def tablet_train_command(text, speaker):
+    cmd = parse_train_command(text)
+    if not cmd:
+        return False
+    kind, value, say = cmd
+    try:
+        if kind in ("power", "brake") and value > 0:        # nicht gleichzeitig ziehen und bremsen
+            try:
+                await TSW.set_control("brake" if kind == "power" else "power", 0.0)
+            except Exception:
+                pass
+        await TSW.set_control(kind, value)
+    except Exception as e:
+        say = f"Das ging nicht: {e}"
+    await tablet_send({"type": "reply", "text": say})
+    speaker.say(say)
+    await speaker.finish()
+    return True
+
+
+# ---- Brücke PC -> Tablet: du sprichst mit Nova am PC, das Tablet macht mit ----
+# Ist ein Tablet per USB verbunden, landet das Gespräch vom PC-Mikrofon auch auf dem Tablet, Zugbefehle
+# ("Bremse auf 30 Prozent") werden dort umgesetzt und Nova kennt beim Antworten die Live-Fahrdaten.
+# Die Stimme bleibt am PC (dort sitzt du); das Tablet zeigt an.
+def tablet_connected():
+    return TABLET["server"] is not None and time.time() - TABLET["last_seen"] < 30
+
+
+def tablet_mirror(send):
+    """send() des PC-Fensters, das Antworten zusätzlich aufs Tablet spiegelt (ohne Ton)."""
+    async def both(obj):
+        await send(obj)
+        t = obj.get("type") if isinstance(obj, dict) else None
+        if t in ("reply", "tool", "error") and obj.get("text"):
+            await tablet_send({"type": "pc_" + t, "text": obj["text"]})
+    return both
+
+
+async def tablet_from_pc(text, send, speaker):
+    """Vom PC-Fenster vor jeder Anfrage aufgerufen. Gibt (erledigt, Text für die KI, send) zurück."""
+    if not tablet_connected():
+        return False, text, send
+    await tablet_send({"type": "pc_user", "text": text})
+    cmd = parse_train_command(text)
+    if cmd and TSW.state.get("connected"):
+        kind, value, say = cmd
+        try:
+            if kind in ("power", "brake") and value > 0:
+                try:
+                    await TSW.set_control("brake" if kind == "power" else "power", 0.0)
+                except Exception:
+                    pass
+            await TSW.set_control(kind, value)
+        except Exception as e:
+            say = f"Das ging nicht: {e}"
+        await send({"type": "reply", "text": say})
+        await tablet_send({"type": "pc_reply", "text": say})
+        speaker.say(say)
+        await speaker.finish()
+        return True, text, send
+    live = live_summary()
+    return False, (f"{text}\n\n[{live}]" if live else text), tablet_mirror(send)
+
+
+@app.post("/phone/tablet/tsw/set")
+async def tablet_tsw_set(req: Request):
+    """Touch-Führerstand: {"control": "power"|"brake"|"reverser", "value": Zahl}."""
+    d = await req.json()
+    kind = str(d.get("control", ""))
+    if kind not in ("power", "brake", "reverser"):
+        return JSONResponse({"error": "unbekannt"}, 400)
+    try:
+        value = max(-1.0, min(1.0, float(d.get("value", 0))))
+        node = await TSW.set_control(kind, value)
+        return JSONResponse({"ok": True, "node": node})
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)})
+
+
+# ---- Beifahrer: warnt vor Begrenzungen, merkt sich Fehler, bewertet die Fahrt ----
+COACH = {"on": cfg("TABLET_COACH") != "0", "task": None, "score": 100.0, "over_s": 0.0, "harsh": 0,
+         "announced": None, "last_over_say": 0.0, "last_speed": None, "last_ts": 0.0, "moving": False,
+         "stopped_since": 0.0, "dist_km": 0.0}
+
+
+def coach_info():
+    return {"on": COACH["on"], "score": round(COACH["score"]), "over_s": round(COACH["over_s"]),
+            "harsh": COACH["harsh"], "dist_km": round(COACH["dist_km"], 1)}
+
+
+async def coach_say(text):
+    await tablet_send({"type": "coach", "text": text})
+    sp = Speaker(tablet_send)
+    sp.say(text)
+    sp.flush()
+    if sp.task:
+        try:
+            await sp.task
+        except Exception:
+            pass
+
+
+def coach_reset():
+    COACH.update(score=100.0, over_s=0.0, harsh=0, announced=None, dist_km=0.0)
+
+
+async def coach_loop():
+    while True:
+        await asyncio.sleep(0.5)
+        if time.time() - TABLET["last_seen"] > 20:          # kein Tablet mehr da -> Pause
+            COACH["last_speed"] = None
+            continue
+        try:
+            await truck_coach_step()                         # Lkw (ETS2/ATS), falls das Spiel läuft
+        except Exception as e:
+            print("Lkw-Beifahrer:", repr(e))
+        s = TSW.state
+        now = time.time()
+        if not s.get("driving") or s.get("speed") is None:
+            COACH["last_speed"] = None
+            continue
+        v = s["speed"]
+        lim, nxt, dist = s.get("limit"), s.get("next_limit"), s.get("next_limit_dist")
+        dt = now - COACH["last_ts"] if COACH["last_speed"] is not None else 0
+        if 0 < dt < 3:
+            COACH["dist_km"] += v / 3.6 * dt / 1000
+            decel = (COACH["last_speed"] - v) / 3.6 / dt
+            if decel > 1.6 and v > 5:                        # ruppig gebremst (> 1,6 m/s²)
+                COACH["harsh"] += 1
+                COACH["score"] = max(0, COACH["score"] - 2)
+            if lim and v > lim + 3:
+                COACH["over_s"] += dt
+                COACH["score"] = max(0, COACH["score"] - 0.5 * dt)
+        COACH["last_speed"], COACH["last_ts"] = v, now
+        if not COACH["on"]:
+            continue
+        # Halt erkannt: kurze Rückmeldung zur Fahrt seit dem letzten Halt
+        if v > 20:
+            COACH["moving"] = True
+            COACH["stopped_since"] = 0
+        elif v < 0.5 and COACH["moving"]:
+            COACH["stopped_since"] = COACH["stopped_since"] or now
+            if now - COACH["stopped_since"] > 4:
+                COACH["moving"] = False
+                sc = round(COACH["score"])
+                note = "sehr sauber" if sc >= 95 else "gut" if sc >= 80 else "geht so" if sc >= 60 else "da geht noch was"
+                await coach_say(f"Halt. Bisher {sc} von 100 Punkten, {note}.")
+        # Begrenzung voraus: rechtzeitig ansagen (Bremsweg bei ca. 0,5 m/s² plus Reserve)
+        if nxt and dist and nxt < v - 5:
+            need = ((v / 3.6) ** 2 - (nxt / 3.6) ** 2) / (2 * 0.5) + 150
+            key = (round(nxt), round(lim or 0))
+            if dist <= need and COACH["announced"] != key:
+                COACH["announced"] = key
+                where = f"{dist / 1000:.1f} Kilometern".replace(".", ",") if dist >= 1000 else f"{int(dist // 50 * 50)} Metern"
+                await coach_say(f"In {where} {nxt:.0f}. Langsam bremsen.")
+        # Zu schnell: höchstens alle 15 Sekunden erinnern
+        if lim and v > lim + 3 and now - COACH["last_over_say"] > 15:
+            COACH["last_over_say"] = now
+            await coach_say(f"Zu schnell, erlaubt sind {lim:.0f}.")
+
+
+def coach_start():
+    if COACH["task"] is None or COACH["task"].done():
+        COACH["task"] = asyncio.create_task(coach_loop())
+
+
+# ---- Lkw (ETS2/ATS): Cockpit, Navi-Karte, Beifahrer ----
+TRUCK_COACH = {"over_say": 0.0, "fuel_warned": False, "arrive_warned": "", "last_dst": ""}
+
+
+def truck_map(ats):
+    info = ets2_mod.map_info(DATA_DIR, ats)
+    return {"ok": bool(info), **(info or {}), "game": "ats" if ats else "ets2"}
+
+
+@app.get("/phone/tablet/truck")
+async def tablet_truck():
+    s = TRUCK.poll()
+    coach_start()
+    out = {**s, "coach": coach_info()}
+    if s.get("connected"):
+        out["map"] = truck_map(s.get("ats"))
+        if s.get("job") and out["map"]["ok"]:                # Ziel-Markierung (Städteliste aus ts-map)
+            dest = ets2_mod.find_city(DATA_DIR, s.get("ats"), s.get("dst_city"), s.get("dst_city_id"))
+            if dest:
+                out["map"]["dest"] = dest
+            else:
+                out["map"]["dest_missing"] = bool(s.get("dst_city"))
+    return JSONResponse(out)
+
+
+@app.get("/phone/tablet/map/{game}/{z}/{x}/{y}.png")
+async def tablet_map_tile(game: str, z: int, x: int, y: int):
+    if game not in ("ets2", "ats") or not (0 <= z <= 12):
+        return JSONResponse({"error": "nicht gefunden"}, 404)
+    base = Path(ets2_mod.map_dir(DATA_DIR, game == "ats"))
+    for sub in ("Tiles", "tiles"):
+        p = base / sub / str(z) / str(x) / f"{y}.png"
+        if p.is_file():
+            return FileResponse(p, media_type="image/png", headers={"Cache-Control": "max-age=86400"})
+    return Response(status_code=404)
+
+
+async def truck_coach_step():
+    s = TRUCK.poll()
+    if not s.get("connected") or s.get("paused") or not COACH["on"]:
+        return
+    now = time.time()
+    v, lim = s.get("speed") or 0, s.get("limit")
+    ats = s.get("ats")
+    unit, f = ("Meilen", 1 / 1.609344) if ats else ("", 1)
+    if lim and v > lim + 6 and now - TRUCK_COACH["over_say"] > 20:
+        TRUCK_COACH["over_say"] = now
+        COACH["score"] = max(0, COACH["score"] - 1)
+        await coach_say(f"Tempolimit {lim * f:.0f}{' ' + unit if unit else ''}.")
+    if s.get("fuel_cap"):
+        pct = 100 * s["fuel"] / s["fuel_cap"]
+        if pct < 15 and not TRUCK_COACH["fuel_warned"]:
+            TRUCK_COACH["fuel_warned"] = True
+            await coach_say(f"Tank fast leer, noch etwa {s.get('fuel_range', 0) * f:.0f} {'Meilen' if ats else 'Kilometer'}.")
+        elif pct > 25:
+            TRUCK_COACH["fuel_warned"] = False
+    dst = s.get("dst") or ""
+    if dst != TRUCK_COACH["last_dst"]:
+        TRUCK_COACH["last_dst"], TRUCK_COACH["arrive_warned"] = dst, ""
+    rd = s.get("route_dist") or 0
+    if s.get("job") and 0 < rd < 1500 and TRUCK_COACH["arrive_warned"] != dst:
+        TRUCK_COACH["arrive_warned"] = dst
+        await coach_say(f"Gleich am Ziel{': ' + dst if dst else ''}.")
+
+
+@app.get("/phone/tablet/coach")
+async def tablet_coach_get():
+    return JSONResponse(coach_info())
+
+
+@app.post("/phone/tablet/coach")
+async def tablet_coach_set(req: Request):
+    d = await req.json()
+    if "on" in d:
+        COACH["on"] = bool(d["on"])
+        save_settings({"TABLET_COACH": "1" if COACH["on"] else "0"})
+    if d.get("reset"):
+        coach_reset()
+    return JSONResponse(coach_info())
+
+
+@app.get("/phone/tablet/app")
+async def tablet_app_root():
+    return RedirectResponse("/phone/tablet/app/", 307)
+
+
+@app.get("/phone/tablet/app/{name:path}")
+async def tablet_app_file(name: str):
+    name = name or "index.html"
+    p = (TABLET_APP_DIR / name).resolve()
+    if TABLET_APP_DIR.resolve() not in p.parents or not p.is_file():
         return JSONResponse({"error": "nicht gefunden"}, 404)
     return FileResponse(p, headers={"Cache-Control": "no-cache"})
 
@@ -3925,7 +4577,15 @@ async def ws_endpoint(ws: WebSocket):
                 continue
             speaker = Speaker(send)
             current["speaker"] = speaker
-            job = asyncio.create_task(handle(item, conv, send, ask, speaker))
+            try:                                   # Tablet per USB dran? Dann macht es mit (sonst unverändert)
+                done, item, tsend = await tablet_from_pc(item, send, speaker)
+            except Exception as e:
+                print("Tablet-Brücke:", repr(e))
+                done, tsend = False, send
+            if done:
+                current["speaker"] = None
+                continue
+            job = asyncio.create_task(handle(item, conv, tsend, ask, speaker))
             current["job"] = job
             try:
                 await job
@@ -3937,7 +4597,7 @@ async def ws_endpoint(ws: WebSocket):
             except Exception as e:
                 print("Fehler:", repr(e))
                 msg = friendly_error(e)
-                await send({"type": "error", "text": msg})
+                await tsend({"type": "error", "text": msg})          # (aufs Tablet gespiegelt, falls verbunden)
                 speaker.cancel()
                 # verständlich ansagen statt abstürzen; technische Details stehen nur im Fenster
                 spoken = msg if (claude_error_message(e) or not re.match(r"^\w+(Error|Exception)\b", msg)) else \

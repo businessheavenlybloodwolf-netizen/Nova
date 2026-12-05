@@ -1,0 +1,500 @@
+/* Nova Tablet – ES5 (kein let/const, keine Pfeilfunktionen, kein fetch), läuft auch auf Android 4.x. */
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+
+  // ---------- Kopplung ----------
+  function b64urlJson(s) {
+    s = s.replace(/-/g, '+').replace(/_/g, '/');
+    while (s.length % 4) s += '=';
+    try { return JSON.parse(decodeURIComponent(escape(atob(s)))); } catch (e) { return null; }
+  }
+  var token = '';
+  try { token = localStorage.getItem('nova_tablet_token') || ''; } catch (e) {}
+  var h = location.hash || '';
+  var mp = h.match(/pair=([^&]+)/), mt = h.match(/[#&]t=([^&]+)/);
+  if (mp) { var p = b64urlJson(mp[1]); if (p && p.t) token = p.t; }
+  if (mt) token = decodeURIComponent(mt[1]);
+  if (mp || mt) {
+    try { localStorage.setItem('nova_tablet_token', token); } catch (e) {}
+    try { history.replaceState(null, '', location.pathname); } catch (e) { location.hash = ''; }
+  }
+  if (!token) { $('unpaired').style.display = 'block'; return; }
+
+  function req(method, path, body, timeout, cb) {
+    var x = new XMLHttpRequest();
+    x.open(method, path, true);
+    x.timeout = timeout || 8000;
+    x.setRequestHeader('x-nova-token', token);
+    if (body) x.setRequestHeader('content-type', 'application/json');
+    x.onreadystatechange = function () {
+      if (x.readyState !== 4) return;
+      var j = null;
+      try { j = JSON.parse(x.responseText); } catch (e) {}
+      if (x.status === 401) { setStatus('nicht gekoppelt'); }
+      cb && cb(x.status >= 200 && x.status < 300 ? null : (x.status || 'offline'), j);
+    };
+    x.ontimeout = function () { cb && cb('timeout', null); cb = null; };
+    x.send(body ? JSON.stringify(body) : null);
+  }
+  function setStatus(t) { $('status').textContent = t || ''; }
+
+  // ---------- Ansichten ----------
+  var view = 'nova', manualUntil = 0;
+  var VIEWS = { nova: 'tabNova', train: 'tabTrain', ctrl: 'tabCtrl', truck: 'tabTruck', navi: 'tabNavi' };
+  function show(v, manual) {
+    view = v;
+    for (var k in VIEWS) {
+      $(k).className = 'view' + (k === v ? ' on' : '');
+      $(VIEWS[k]).className = k === v ? 'on' : '';
+    }
+    $('fab').style.display = v === 'nova' || !SR ? 'none' : '';
+    if (v === 'navi') drawMap();
+    if (manual) manualUntil = Date.now() + 60000;   // von Hand gewählt: 1 Minute nicht automatisch umschalten
+  }
+  $('tabNova').onclick = function () { show('nova', true); };
+  $('tabTrain').onclick = function () { show('train', true); };
+  $('tabCtrl').onclick = function () { show('ctrl', true); };
+  $('tabTruck').onclick = function () { show('truck', true); };
+  $('tabNavi').onclick = function () { show('navi', true); };
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+  // ---------- Nova: Gespräch ----------
+  var log = $('log'), orb = $('orb');
+  function addMsg(cls, text) {
+    var d = document.createElement('div');
+    d.className = 'm ' + cls;
+    d.textContent = text;
+    log.appendChild(d);
+    while (log.children.length > 40) log.removeChild(log.firstChild);
+    log.scrollTop = log.scrollHeight;
+  }
+  function setOrb(state, text) {
+    orb.className = state || '';
+    $('orbText').textContent = text || { listening: 'Ich höre …', thinking: 'Denke nach …', speaking: '' }[state] || 'Bereit';
+  }
+
+  // Sprachausgabe: MP3-Teile vom PC nacheinander abspielen
+  var audioQ = [], playing = null;
+  function playNext() {
+    if (playing || !audioQ.length) { if (!playing && busy === false) setOrb(''); return; }
+    var it = audioQ.shift();
+    setOrb('speaking');
+    if (it.mp3) {
+      playing = new Audio('data:audio/mpeg;base64,' + it.mp3);
+      playing.onended = playing.onerror = function () { playing = null; playNext(); };
+      try { playing.play(); } catch (e) { playing = null; playNext(); }
+    } else if (window.speechSynthesis && window.SpeechSynthesisUtterance) {
+      var u = new SpeechSynthesisUtterance(it.text); u.lang = 'de-DE';
+      playing = u; u.onend = u.onerror = function () { playing = null; playNext(); };
+      speechSynthesis.speak(u);
+    } else { playNext(); }
+  }
+  function stopAudio() {
+    audioQ = [];
+    if (playing && playing.pause) playing.pause();
+    if (window.speechSynthesis) try { speechSynthesis.cancel(); } catch (e) {}
+    playing = null;
+  }
+
+  // Ereignisse vom PC: läuft dauernd (Antworten von Nova und Ansagen des Beifahrers)
+  var busy = false, after = 0, coachTimer = null;
+  function coachBanner(text) {
+    var c = $('coach');
+    c.textContent = text; c.style.display = 'block';
+    clearTimeout(coachTimer);
+    coachTimer = setTimeout(function () { c.style.display = 'none'; }, 7000);
+  }
+  var listenFails = 0;
+  function listen() {
+    req('GET', '/phone/tablet/events?after=' + after + '&wait=20', null, 28000, function (err, j) {
+      if (err || !j) {
+        // In der App: nach mehreren Fehlschlägen neu verbinden (z. B. vom WLAN zurück aufs USB-Kabel)
+        if (++listenFails >= 3 && window.NovaApp && window.NovaApp.reconnect) { window.NovaApp.reconnect(); return; }
+        setTimeout(listen, 2000); return;
+      }
+      listenFails = 0;
+      if (j.last < after) after = j.last;              // Nova am PC wurde neu gestartet
+      for (var i = 0; i < j.events.length; i++) {
+        var e = j.events[i];
+        after = Math.max(after, e.seq);
+        if (e.type === 'status') { if (busy) setOrb('thinking', e.text); }
+        else if (e.type === 'tool' && e.text) addMsg('tool', e.text);
+        else if (e.type === 'reply') addMsg('bot', e.text);
+        else if (e.type === 'pc_user') addMsg('me pc', 'PC: ' + e.text);
+        else if (e.type === 'pc_reply') addMsg('bot', e.text);
+        else if (e.type === 'pc_tool') addMsg('tool', e.text);
+        else if (e.type === 'pc_error') addMsg('err', e.text);
+        else if (e.type === 'coach') { coachBanner(e.text); addMsg('tool', 'Beifahrer: ' + e.text); }
+        else if (e.type === 'audio') { audioQ.push({ mp3: e.data }); playNext(); }
+        else if (e.type === 'noaudio') { audioQ.push({ text: e.text }); playNext(); }
+        else if (e.type === 'error') addMsg('err', e.text);
+        else if (e.type === 'done' || e.type === 'stopped') { busy = false; uiBusy(); if (!playing && !audioQ.length) setOrb(''); }
+      }
+      listen();
+    });
+  }
+  function uiBusy() {
+    $('send').style.display = busy ? 'none' : '';
+    $('stop').style.display = busy ? '' : 'none';
+  }
+  function ask(text) {
+    text = (text || '').replace(/^\s+|\s+$/g, '');
+    if (!text) return;
+    stopAudio();
+    addMsg('me', text);
+    $('inp').value = '';
+    busy = true; uiBusy(); setOrb('thinking');
+    req('POST', '/phone/tablet/say', { text: text }, 8000, function (err, j) {
+      if (err || !j) { busy = false; uiBusy(); setOrb(''); addMsg('err', 'Nova am PC ist nicht erreichbar – USB-Kabel und Nova prüfen.'); }
+    });
+  }
+  $('send').onclick = function () { ask($('inp').value); };
+  $('inp').onkeydown = function (e) { if ((e.keyCode || e.which) === 13) ask($('inp').value); };
+  $('stop').onclick = function () { stopAudio(); req('POST', '/phone/tablet/stop', {}, 5000); busy = false; uiBusy(); setOrb(''); };
+
+  // Spracheingabe, falls der Browser sie kann (Google-Spracherkennung). Auch im Fahrpult/Steuern (runder Knopf).
+  var rec = null;
+  function listenVoice() {
+    if (!SR) return;
+    if (rec) { try { rec.stop(); } catch (e) {} return; }
+    stopAudio();
+    rec = new SR(); rec.lang = 'de-DE'; rec.interimResults = false; rec.maxAlternatives = 1;
+    $('mic').className = 'on'; $('fab').className = 'on'; setOrb('listening');
+    rec.onresult = function (ev) { ask(ev.results[0][0].transcript); };
+    rec.onerror = function () { setOrb(''); };
+    rec.onend = function () { rec = null; $('mic').className = ''; $('fab').className = ''; if (!busy) setOrb(''); };
+    try { rec.start(); } catch (e) { rec = null; $('mic').className = ''; $('fab').className = ''; setOrb(''); }
+  }
+  // In der Nova-Tablet-App: Spracherkennung von Android statt der des Browsers
+  var NA = window.NovaApp, appRec = false;
+  function micOff() { appRec = false; $('mic').className = ''; $('fab').className = ''; if (!busy) setOrb(''); }
+  if (NA) {
+    document.documentElement.className += ' inapp';
+    window.novaAppBack = function () { show('nova', true); };
+    window.novaAppSpeech = function (t) { micOff(); ask(t); };
+    window.novaAppSpeechEnd = function () { if (appRec) micOff(); };
+    window.novaAppSpeechState = function () { setOrb('listening'); };
+  }
+  if (NA && NA.speechAvailable()) {
+    SR = SR || 1;                               // Mikrofon-Knöpfe zeigen (Erkennung macht die App)
+    listenVoice = function () {
+      if (appRec) { NA.stopListen(); micOff(); return; }
+      stopAudio(); appRec = true;
+      $('mic').className = 'on'; $('fab').className = 'on'; setOrb('listening');
+      NA.listen();
+    };
+    $('mic').style.display = ''; $('mic').onclick = listenVoice; $('fab').onclick = listenVoice;
+  } else if (SR) { $('mic').style.display = ''; $('mic').onclick = listenVoice; $('fab').onclick = listenVoice; }
+
+  // ---------- Steuern: Hebel per Touch ----------
+  var sendT = {}, lastSent = {};
+  function setControl(kind, value) {
+    sendT.lastTouch = Date.now();
+    clearTimeout(sendT[kind]);
+    sendT[kind] = setTimeout(function () {             // beim Schieben höchstens ~6x pro Sekunde senden
+      if (lastSent[kind] === value) return;
+      lastSent[kind] = value;
+      req('POST', '/phone/tablet/tsw/set', { control: kind, value: value }, 4000, function (err, j) {
+        $('ctrlMsg').textContent = err ? 'Keine Verbindung' : j && !j.ok ? j.error : '';
+      });
+    }, 150);
+  }
+  function slider(id, kind, label) {
+    var el = $(id), out = $(id + 'V');
+    function upd() { out.textContent = el.value + ' %'; setControl(kind, el.value / 100); }
+    el.oninput = upd; el.onchange = upd;
+    return function (v) { el.value = v; out.textContent = v + ' %'; };
+  }
+  var setPowerUI = slider('sPower', 'power'), setBrakeUI = slider('sBrake', 'brake');
+  function revBtn(id, v) { $(id).onclick = function () { lastSent.reverser = null; setControl('reverser', v); }; }
+  revBtn('rFwd', 1); revBtn('rNeu', 0); revBtn('rBack', -1);
+  $('bRelease').onclick = function () { setBrakeUI(0); lastSent.brake = null; setControl('brake', 0); };
+  $('bEmerg').onclick = function () { setPowerUI(0); setBrakeUI(100); lastSent.power = lastSent.brake = null;
+    setControl('power', 0); setTimeout(function () { setControl('brake', 1); }, 160); };
+  $('coachOn').onclick = function () {
+    req('POST', '/phone/tablet/coach', { on: $('coachOn').className !== 'on' }, 4000, function (err, j) { if (j) coachUI(j); });
+  };
+  $('coachReset').onclick = function () { req('POST', '/phone/tablet/coach', { reset: true }, 4000, function (err, j) { if (j) coachUI(j); }); };
+  function coachUI(c) {
+    if (!c) return;
+    $('coachOn').className = c.on ? 'on' : '';
+    $('coachOn').textContent = c.on ? 'Beifahrer: AN' : 'Beifahrer: AUS';
+    $('score').textContent = c.score;
+    $('scoreInfo').textContent = c.dist_km + ' km · ' + c.over_s + ' s zu schnell · ' + c.harsh + 'x ruppig gebremst';
+  }
+
+  // ---------- Fahrpult (Train Sim World) ----------
+  var lastDrive = 0, wasDriving = false, beepCtx = null, lastBeep = 0;
+  function fmt(v, d) { return v === null || v === undefined || isNaN(v) ? '–' : (+v).toFixed(d || 0); }
+  function pct(v) { // Hebel 0..1 oder -1..1 bzw. 0..100
+    if (v === null || v === undefined) return 0;
+    v = Math.abs(v); if (v <= 1.0001) v *= 100;
+    return Math.max(0, Math.min(100, v));
+  }
+  function beep() {
+    var now = Date.now(); if (now - lastBeep < 2500) return; lastBeep = now;
+    try {
+      var C = window.AudioContext || window.webkitAudioContext; if (!C) return;
+      beepCtx = beepCtx || new C();
+      var o = beepCtx.createOscillator(), g = beepCtx.createGain();
+      o.frequency.value = 880; g.gain.value = 0.15; o.connect(g); g.connect(beepCtx.destination);
+      (o.start || o.noteOn).call(o, 0); (o.stop || o.noteOff).call(o, beepCtx.currentTime + 0.25);
+    } catch (e) {}
+  }
+  function render(s) {
+    var driving = s && s.driving;
+    if (driving) lastDrive = Date.now();
+    // automatisch umschalten: Zug fährt -> Fahrpult; 10 s keine Fahrdaten -> zurück zu Nova
+    if (Date.now() > manualUntil) {
+      if (driving && view === 'nova') show('train');
+      else if (!driving && (view === 'train' || view === 'ctrl') && wasDriving && Date.now() - lastDrive > 10000) show('nova');
+    }
+    if (driving) wasDriving = true; else if (Date.now() - lastDrive > 10000) wasDriving = false;
+    $('dash').style.display = driving ? 'block' : 'none';
+    $('tswMsg').style.display = driving ? 'none' : 'block';
+    if (!driving) {
+      $('tswMsg').textContent = (s && s.error) || 'Warte auf Train Sim World …';
+      document.body.className = '';
+      return;
+    }
+    coachUI(s.coach);
+    $('cSpeed').textContent = fmt(s.speed);
+    $('cLimit').textContent = fmt(s.limit);
+    if (Date.now() - (sendT.lastTouch || 0) > 1500) {   // Schieber dem Spiel nachführen, wenn gerade keiner schiebt
+      if (s.power !== null && s.power !== undefined) setPowerUI(Math.round(pct(s.power)));
+      if (s.brake !== null && s.brake !== undefined) setBrakeUI(Math.round(pct(s.brake)));
+    }
+    var over = s.limit && s.speed > s.limit + 2;
+    $('speed').textContent = fmt(s.speed);
+    $('speed').className = over ? 'over' : '';
+    document.body.className = over ? 'overspeed' : '';
+    if (over) beep();
+    $('limit').textContent = fmt(s.limit);
+    $('nextLimit').textContent = fmt(s.next_limit);
+    $('nextDist').textContent = s.next_limit_dist ? 'IN ' + (s.next_limit_dist >= 1000 ? fmt(s.next_limit_dist / 1000, 1) + ' KM' : fmt(s.next_limit_dist) + ' M') : ' ';
+    $('power').textContent = s.power === null || s.power === undefined ? '–' : fmt(pct(s.power)) + ' %';
+    $('powerM').firstChild.style.width = pct(s.power) + '%';
+    $('brake').textContent = s.brake === null || s.brake === undefined ? '–' : fmt(pct(s.brake)) + ' %';
+    $('brakeM').firstChild.style.width = pct(s.brake) + '%';
+    var r = s.reverser;
+    $('rev').textContent = r === null || r === undefined ? '–' : r > 0.1 ? 'VOR' : r < -0.1 ? 'ZURÜCK' : 'NEUTRAL';
+    $('sig').textContent = s.signal ? String(s.signal).replace(/_/g, ' ').substr(0, 14) : '–';
+    $('sigDist').textContent = s.signal_dist ? fmt(s.signal_dist) + ' M' : ' ';
+    $('grad').textContent = fmt(s.gradient, 1);
+    $('clock').textContent = s.time ? String(s.time).replace(/^.*T/, '').substr(0, 5) : ' ';
+  }
+  function tswLoop() {
+    req('GET', '/phone/tablet/tsw', null, 3000, function (err, j) {
+      if (err) setStatus(err === 'timeout' || err === 'offline' ? 'Keine Verbindung – USB-Kabel prüfen' : ''); else setStatus('');
+      render(err ? null : j);
+      // im Fahrpult schnell (4x/s), sonst nur gelegentlich schauen, ob ein Zug losfährt
+      setTimeout(tswLoop, (view === 'train' || view === 'ctrl') && j && j.driving ? 250 : 2000);
+    });
+  }
+  tswLoop();
+
+  // ---------- Lkw (Euro Truck Simulator 2 / American Truck Simulator) ----------
+  var T = null, truckSeen = 0, trail = [], lastTrail = null;
+  function mph(s) { return s && s.ats; }
+  function spd(s, v) { return v === null || v === undefined ? null : mph(s) ? v / 1.609344 : v; }
+  function renderTruck(s) {
+    var ok = s && s.connected;
+    if (ok) truckSeen = Date.now();
+    if (Date.now() > manualUntil) {
+      if (ok && view === 'nova') show('truck');
+      else if (!ok && (view === 'truck' || view === 'navi') && Date.now() - truckSeen > 10000) show('nova');
+    }
+    $('tdash').style.display = ok ? 'block' : 'none';
+    $('truckMsg').style.display = ok ? 'none' : 'block';
+    if (!ok) { $('truckMsg').textContent = (s && s.error) || 'Warte auf Euro Truck Simulator …'; return; }
+    T = s;
+    if (s.coach) coachUI(s.coach);
+    var unit = mph(s) ? 'MPH' : 'KM/H', v = spd(s, s.speed), lim = spd(s, s.limit);
+    var over = lim && v > lim + 3;
+    $('tSpeed').textContent = fmt(v); $('tSpeed').className = over ? 'over' : '';
+    $('tUnit').textContent = unit + (s.reverse ? ' · RÜCKWÄRTS' : '') + (s.paused ? ' · PAUSE' : '');
+    $('tLimit').textContent = lim ? fmt(lim) : '–';
+    $('tCruise').style.visibility = s.cruise ? 'visible' : 'hidden';
+    $('tCruise').textContent = 'TEMPOMAT ' + fmt(spd(s, s.cruise));
+    $('tBlinkL').className = 'blink' + (s.blink_l || s.hazard ? ' on' : '');
+    $('tBlinkR').className = 'blink' + (s.blink_r || s.hazard ? ' on' : '');
+    $('tGear').textContent = s.reverse || s.gear < 0 ? 'R' + (s.gear < -1 ? -s.gear : '') : s.gear === 0 ? 'N' : s.gear;
+    $('tRpm').textContent = fmt(s.rpm);
+    $('tRpmM').firstChild.style.width = Math.min(100, (s.rpm || 0) / 25) + '%';
+    var fp = s.fuel_cap ? 100 * s.fuel / s.fuel_cap : 0;
+    $('tFuel').textContent = fmt(fp) + ' %';
+    $('tFuelM').firstChild.style.width = fp + '%';
+    $('tFuelM').firstChild.style.background = fp < 15 ? '#ff4d6a' : '#3aa8ff';
+    $('tRange').textContent = 'REICHWEITE ' + fmt(spd(s, s.fuel_range)) + (mph(s) ? ' MI' : ' KM');
+    $('tDmg').textContent = fmt(s.damage) + ' %';
+    $('tLights').textContent = s.light_high ? 'FERNLICHT' : s.light_low ? 'LICHT AN' : ' ';
+    var w = [];
+    if (s.park_brake) w.push('HANDBREMSE');
+    if (s.fuel_warn) w.push('TANK');
+    if (s.air_warn) w.push('LUFTDRUCK');
+    if (!s.engine) w.push('MOTOR AUS');
+    $('twarn').innerHTML = w.length ? '<span>' + w.join('</span><span>') + '</span>' : '';
+    $('tjob').textContent = s.job && s.dst ? (s.cargo || 'Fracht') + ': ' + (s.src || '?') + ' → ' + s.dst +
+      (s.income ? ' · ' + s.income + (mph(s) ? ' $' : ' €') : '') : (s.truck || ' ');
+    // Navi-Text
+    $('nDst').textContent = s.job && s.dst ? '→ ' + s.dst : (s.route_dist > 0 ? 'Ziel gesetzt' : 'Kein Ziel im Navi');
+    var rd = s.route_dist || 0, rt = Math.round((s.route_time || 0) / 60);
+    $('nRest').textContent = rd > 0 ? fmt(mph(s) ? rd / 1609.344 : rd / 1000, rd < 10000 ? 1 : 0) + (mph(s) ? ' mi' : ' km') +
+      ' · ' + (rt >= 60 ? Math.floor(rt / 60) + ' Std ' + (rt % 60) + ' Min' : rt + ' Min') + ' (Spielzeit)' : ' ';
+    $('nSpeed').textContent = fmt(v); $('nUnit').textContent = mph(s) ? ' mph' : ' km/h';
+    $('nLimit').textContent = lim ? fmt(lim) : '–';
+    // gefahrene Strecke merken (alle ~40 m ein Punkt)
+    if (!lastTrail || Math.abs(s.x - lastTrail.x) + Math.abs(s.z - lastTrail.z) > 40) {
+      if (lastTrail && Math.abs(s.x - lastTrail.x) + Math.abs(s.z - lastTrail.z) > 5000) trail = [];   // Fähre/Teleport
+      lastTrail = { x: s.x, z: s.z }; trail.push(lastTrail);
+      if (trail.length > 1500) trail.shift();
+    }
+    if (view === 'navi') drawMap();
+  }
+  function truckLoop() {
+    req('GET', '/phone/tablet/truck', null, 3000, function (err, j) {
+      renderTruck(err ? null : j);
+      setTimeout(truckLoop, (view === 'truck' || view === 'navi') && j && j.connected ? 250 : 2000);
+    });
+  }
+
+  // ---------- Navi-Karte: Kacheln aus den eigenen Spieldateien (ts-map), sonst nur die gefahrene Strecke ----------
+  var canvas = $('map'), ctx = canvas.getContext ? canvas.getContext('2d') : null;
+  var zoom = null, follow = true, panX = 0, panY = 0, tiles = {}, tileCount = 0, heading = 0;
+  function mapInfo() { return T && T.map && T.map.ok ? T.map : null; }
+  function w2p(info, x, z, zl) {      // Spielkoordinaten -> Pixel der Gesamtkarte bei Zoomstufe zl
+    var w = Math.pow(2, zl) * 256;
+    return [(x - info.x1) * w / (info.x2 - info.x1), (z - info.y1) * w / (info.y2 - info.y1)];
+  }
+  function tile(game, z, x, y) {
+    var k = game + '/' + z + '/' + x + '/' + y, t = tiles[k];
+    if (!t) {
+      t = tiles[k] = new Image();
+      t.onload = function () { t.ok = true; drawMap(); };
+      t.onerror = function () { t.bad = true; };
+      t.src = '/phone/tablet/map/' + k + '.png?t=' + encodeURIComponent(token);
+      if (++tileCount > 400) { tiles = {}; tileCount = 0; }   // Speicher des alten Tablets schonen
+    }
+    return t.ok ? t : null;
+  }
+  function drawMap() {
+    if (!ctx || view !== 'navi') return;
+    // gestochen scharf auf hochauflösenden Displays: Zeichenfläche in echten Bildschirmpixeln
+    var W = canvas.clientWidth, H = canvas.clientHeight, dpr = Math.min(window.devicePixelRatio || 1, 3);
+    if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+      canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.imageSmoothingEnabled = true; if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
+    ctx.fillStyle = '#0b1020'; ctx.fillRect(0, 0, W, H);
+    if (!T) { $('mapMsg').textContent = 'Warte auf Euro Truck Simulator …'; return; }
+    var info = mapInfo();
+    // ohne Karte: eigenes Raster, 1 Pixel = scale Meter
+    if (!info) info = { x1: T.x - 32768, x2: T.x + 32768, y1: T.z - 32768, y2: T.z + 32768, maxZoom: 9, minZoom: 0, none: true };
+    // Kacheln eine Stufe feiner laden, als angezeigt wird, wenn das Display mehr Pixel hat (dpr 2 -> +1)
+    var extra = Math.max(0, Math.round(Math.log(dpr) / Math.LN2));
+    var maxZ = info.maxZoom + 1;
+    if (zoom === null) zoom = Math.max(info.minZoom || 0, info.none ? 8 : info.maxZoom - extra);
+    zoom = Math.max(info.minZoom || 0, Math.min(maxZ, zoom));
+    var tz = Math.min(zoom + extra, info.maxZoom), sc = Math.pow(2, zoom - tz), ts = 256 * sc;
+    var c = w2p(info, T.x, T.z, zoom);
+    if (follow) { panX = 0; panY = 0; }
+    var ox = c[0] + panX - W / 2, oy = c[1] + panY - H / 2;   // Pixel der Gesamtkarte oben links im Bild
+    if (!info.none) {
+      var n = Math.pow(2, tz), x0 = Math.floor(ox / ts), y0 = Math.floor(oy / ts), x1 = Math.floor((ox + W) / ts), y1 = Math.floor((oy + H) / ts);
+      for (var tx = Math.max(0, x0); tx <= Math.min(n - 1, x1); tx++)
+        for (var ty = Math.max(0, y0); ty <= Math.min(n - 1, y1); ty++) {
+          var im = tile(T.map.game, tz, tx, ty);
+          if (im) ctx.drawImage(im, Math.round(tx * ts - ox), Math.round(ty * ts - oy), Math.ceil(ts), Math.ceil(ts));
+        }
+      $('mapMsg').textContent = T.map && T.map.dest_missing
+        ? 'Ziel nicht auf der Karte: Städteliste fehlt (ts-map: „Generate City List“ anhaken, dann karte nochmal)' : '';
+    } else {
+      ctx.strokeStyle = '#16213d'; ctx.lineWidth = 1;
+      var g = 256; for (var gx = -((ox % g) + g) % g; gx < W; gx += g) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke(); }
+      for (var gy = -((oy % g) + g) % g; gy < H; gy += g) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke(); }
+      $('mapMsg').textContent = 'Straßenkarte noch nicht erzeugt (python tablet/nova_tablet.py karte) – gezeigt wird die gefahrene Strecke';
+    }
+    // gefahrene Strecke
+    if (trail.length > 1) {
+      ctx.strokeStyle = '#3aa8ff'; ctx.lineWidth = 5; ctx.lineJoin = 'round'; ctx.beginPath();
+      for (var i = 0; i < trail.length; i++) {
+        var p = w2p(info, trail[i].x, trail[i].z, zoom);
+        if (i) ctx.lineTo(p[0] - ox, p[1] - oy); else ctx.moveTo(p[0] - ox, p[1] - oy);
+      }
+      var cur = w2p(info, T.x, T.z, zoom); ctx.lineTo(cur[0] - ox, cur[1] - oy); ctx.stroke();
+    }
+    // Ziel des Auftrags: Markierung, gestrichelte Linie dorthin, Pfeil am Rand, wenn es außerhalb liegt
+    var dest = !info.none && T.map && T.map.dest;
+    if (dest) {
+      var dp = w2p(info, dest.x, dest.z, zoom), lp = w2p(info, T.x, T.z, zoom);
+      var dx = dp[0] - ox, dy = dp[1] - oy, lx = lp[0] - ox, ly = lp[1] - oy;
+      if (ctx.setLineDash) ctx.setLineDash([12, 10]);
+      ctx.strokeStyle = 'rgba(255,196,64,.85)'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(dx, dy); ctx.stroke();
+      if (ctx.setLineDash) ctx.setLineDash([]);
+      var m = 34, inside = dx > m && dx < W - m && dy > m + 90 && dy < H - m;
+      if (inside) {
+        ctx.fillStyle = '#ffc440'; ctx.strokeStyle = '#02030a'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(dx, dy - 22, 13, Math.PI * 0.85, Math.PI * 0.15, false); ctx.lineTo(dx, dy); ctx.closePath();
+        ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#02030a'; ctx.beginPath(); ctx.arc(dx, dy - 22, 5, 0, 7); ctx.fill();
+        mapLabel(dest.name, dx + 18, dy - 22);
+      } else {
+        // Pfeil am Bildrand in Richtung Ziel
+        var ang = Math.atan2(dy - ly, dx - lx), cx = W / 2, cy = (H + 90) / 2;
+        var rx = (W / 2 - m), ry = ((H - 90) / 2 - m), k = Math.min(Math.abs(rx / Math.cos(ang) || 1e9), Math.abs(ry / Math.sin(ang) || 1e9));
+        var ex = cx + Math.cos(ang) * k, ey = cy + Math.sin(ang) * k;
+        ctx.save(); ctx.translate(ex, ey); ctx.rotate(ang);
+        ctx.fillStyle = '#ffc440'; ctx.strokeStyle = '#02030a'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(18, 0); ctx.lineTo(-12, -13); ctx.lineTo(-6, 0); ctx.lineTo(-12, 13); ctx.closePath();
+        ctx.fill(); ctx.stroke(); ctx.restore();
+        var tx2 = ex - Math.cos(ang) * 40, ty2 = ey - Math.sin(ang) * 30;
+        mapLabel(dest.name, Math.max(8, Math.min(W - 200, tx2 - 40)), ty2, true);
+      }
+    }
+    // Lkw als Pfeil: Richtung aus der Bewegung (verlässlich), im Stand die letzte bekannte
+    if (trail.length > 1 && T.speed > 4) {
+      var a = trail[trail.length - 2], b = { x: T.x, z: T.z };
+      if (Math.abs(b.x - a.x) + Math.abs(b.z - a.z) > 3) heading = Math.atan2(b.x - a.x, -(b.z - a.z));
+    }
+    var pc = w2p(info, T.x, T.z, zoom);
+    ctx.save(); ctx.translate(pc[0] - ox, pc[1] - oy); ctx.rotate(heading);
+    ctx.fillStyle = '#3affc8'; ctx.strokeStyle = '#02030a'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(0, -20); ctx.lineTo(14, 16); ctx.lineTo(0, 8); ctx.lineTo(-14, 16); ctx.closePath();
+    ctx.fill(); ctx.stroke(); ctx.restore();
+  }
+  function mapLabel(text, x, y, small) {
+    if (!text) return;
+    ctx.font = (small ? '600 15px' : '600 18px') + ' sans-serif';
+    var w = ctx.measureText(text).width + 14;
+    ctx.fillStyle = 'rgba(2,3,10,.82)'; ctx.fillRect(x, y - 13, w, 26);
+    ctx.fillStyle = '#ffc440'; ctx.textBaseline = 'middle'; ctx.fillText(text, x + 7, y);
+  }
+  $('mZoomIn').onclick = function () { zoom = (zoom || 0) + 1; panX *= 2; panY *= 2; drawMap(); };
+  $('mZoomOut').onclick = function () { zoom = (zoom || 1) - 1; panX /= 2; panY /= 2; drawMap(); };
+  $('mFollow').onclick = function () { follow = true; $('mFollow').className = 'on'; drawMap(); };
+  // verschieben mit dem Finger (dann folgt die Karte nicht mehr, bis ◎ gedrückt wird)
+  var drag = null;
+  function pt(e) { var t = e.touches ? e.touches[0] : e; return { x: t.clientX, y: t.clientY }; }
+  function dragStart(e) { drag = pt(e); }
+  function dragMove(e) {
+    if (!drag) return; var p = pt(e);
+    panX -= p.x - drag.x; panY -= p.y - drag.y; drag = p;
+    follow = false; $('mFollow').className = ''; drawMap();
+    if (e.preventDefault) e.preventDefault();
+  }
+  function dragEnd() { drag = null; }
+  canvas.addEventListener('touchstart', dragStart, false); canvas.addEventListener('touchmove', dragMove, false);
+  canvas.addEventListener('touchend', dragEnd, false); canvas.addEventListener('mousedown', dragStart, false);
+  window.addEventListener('mousemove', dragMove, false); window.addEventListener('mouseup', dragEnd, false);
+  window.addEventListener('resize', drawMap, false);
+  truckLoop();
+
+  req('GET', '/phone/tablet/ping', null, 5000, function (err, j) {
+    if (!err && j) { after = j.seq; document.title = (j.name || 'Nova') + ' Tablet'; }
+    listen();
+  });
+  show('nova');
+})();
