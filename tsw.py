@@ -369,13 +369,17 @@ class TSW:
             if n in raw:
                 aid.update(_flat(raw[n], n + "."))
         if aid:
+            # Nur echte Zahlen sind Geschwindigkeiten: Ja/Nein-Felder wie "speedLimitSeen": true
+            # würden sonst als 1 m/s (= 3,6 km/h) gelesen.
+            def speed_val(k):
+                return not isinstance(aid[k], bool) and _num(aid[k]) is not None
             if s.get("speed") is None:              # Ausweich: Geschwindigkeit aus der Streckenhilfe
-                k = next((k for k in aid if "speed" in k and "limit" not in k and _num(aid[k]) is not None), "")
+                k = next((k for k in aid if "speed" in k and "limit" not in k and speed_val(k)), "")
                 if k:
                     s["speed"] = abs(_kmh(_num(aid[k]), key=k))
             lim_key = next((k for k in aid if "speedlimit" in k and "next" not in k and "dist" not in k
-                            and _num(aid[k]) is not None), "")
-            nxt_key = next((k for k in aid if "nextspeedlimit" in k and "dist" not in k and _num(aid[k]) is not None), "")
+                            and speed_val(k)), "")
+            nxt_key = next((k for k in aid if "nextspeedlimit" in k and "dist" not in k and speed_val(k)), "")
             s["limit"] = _kmh(_num(aid[lim_key]), key=lim_key) if lim_key else None
             s["next_limit"] = _kmh(_num(aid[nxt_key]), key=nxt_key) if nxt_key else None
             d = _pick(aid, "dist", "speedlimit")
