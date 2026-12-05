@@ -2856,7 +2856,10 @@ async def phone_guard(request: Request, call_next):
             return JSONResponse({"error": "nur per USB-Kabel"}, 404)
         if path.startswith("/phone/tablet/app"):
             return await call_next(request)             # die Seite selbst ist nicht geheim
-        if not tablet_token_ok(request.headers.get("x-nova-token")):
+        tok = request.headers.get("x-nova-token")
+        if not tok and path.startswith("/phone/tablet/map/"):
+            tok = request.query_params.get("t")              # Kartenbilder (<img>) können keinen Header schicken
+        if not tablet_token_ok(tok):
             return JSONResponse({"error": "nicht gekoppelt"}, 401)
         TABLET["last_seen"] = time.time()
         return await call_next(request)
@@ -3059,6 +3062,15 @@ TABLET_APP_DIR = BASE / "tablet" / "web"
 TABLET = {"conv": None, "events": [], "seq": 0, "cond": None, "job": None, "speaker": None,
           "server": None, "port": None, "task": None, "usb": None, "devices": [], "usb_error": "", "last_seen": 0}
 TSW = tsw_mod.TSW(DATA_DIR / "tsw_paths.json")
+import ets2 as ets2_mod
+TRUCK = ets2_mod.Truck()                                     # Euro Truck Simulator 2 / American Truck Simulator
+
+
+def live_summary():
+    """Live-Daten des gerade laufenden Spiels für Nova (Zug oder Lkw) – leer, wenn nichts läuft."""
+    if TABLET["server"] is not None and time.time() - TABLET["last_seen"] < 30:
+        TRUCK.poll()
+    return TSW.summary() or TRUCK.summary()
 
 
 def tablet_token_ok(tok):
@@ -3213,7 +3225,7 @@ async def tablet_job(text):
     try:
         if await tablet_train_command(text, speaker):    # "Fahrschalter auf 50 Prozent" – sofort, ohne KI
             return
-        live = TSW.summary()                             # fährt gerade ein Zug? Dann weiß Nova Bescheid
+        live = live_summary()                            # fährt gerade ein Zug/Lkw? Dann weiß Nova Bescheid
         if live:
             text = f"{text}\n\n[{live}]"
         await handle(text, st["conv"], tablet_send, tablet_ask, speaker)
@@ -3393,7 +3405,7 @@ async def tablet_from_pc(text, send, speaker):
         speaker.say(say)
         await speaker.finish()
         return True, text, send
-    live = TSW.summary()
+    live = live_summary()
     return False, (f"{text}\n\n[{live}]" if live else text), tablet_mirror(send)
 
 
@@ -3445,6 +3457,10 @@ async def coach_loop():
         if time.time() - TABLET["last_seen"] > 20:          # kein Tablet mehr da -> Pause
             COACH["last_speed"] = None
             continue
+        try:
+            await truck_coach_step()                         # Lkw (ETS2/ATS), falls das Spiel läuft
+        except Exception as e:
+            print("Lkw-Beifahrer:", repr(e))
         s = TSW.state
         now = time.time()
         if not s.get("driving") or s.get("speed") is None:
@@ -3493,6 +3509,65 @@ async def coach_loop():
 def coach_start():
     if COACH["task"] is None or COACH["task"].done():
         COACH["task"] = asyncio.create_task(coach_loop())
+
+
+# ---- Lkw (ETS2/ATS): Cockpit, Navi-Karte, Beifahrer ----
+TRUCK_COACH = {"over_say": 0.0, "fuel_warned": False, "arrive_warned": "", "last_dst": ""}
+
+
+def truck_map(ats):
+    info = ets2_mod.map_info(DATA_DIR, ats)
+    return {"ok": bool(info), **(info or {}), "game": "ats" if ats else "ets2"}
+
+
+@app.get("/phone/tablet/truck")
+async def tablet_truck():
+    s = TRUCK.poll()
+    coach_start()
+    out = {**s, "coach": coach_info()}
+    if s.get("connected"):
+        out["map"] = truck_map(s.get("ats"))
+    return JSONResponse(out)
+
+
+@app.get("/phone/tablet/map/{game}/{z}/{x}/{y}.png")
+async def tablet_map_tile(game: str, z: int, x: int, y: int):
+    if game not in ("ets2", "ats") or not (0 <= z <= 12):
+        return JSONResponse({"error": "nicht gefunden"}, 404)
+    base = Path(ets2_mod.map_dir(DATA_DIR, game == "ats"))
+    for sub in ("Tiles", "tiles"):
+        p = base / sub / str(z) / str(x) / f"{y}.png"
+        if p.is_file():
+            return FileResponse(p, media_type="image/png", headers={"Cache-Control": "max-age=86400"})
+    return Response(status_code=404)
+
+
+async def truck_coach_step():
+    s = TRUCK.poll()
+    if not s.get("connected") or s.get("paused") or not COACH["on"]:
+        return
+    now = time.time()
+    v, lim = s.get("speed") or 0, s.get("limit")
+    ats = s.get("ats")
+    unit, f = ("Meilen", 1 / 1.609344) if ats else ("", 1)
+    if lim and v > lim + 6 and now - TRUCK_COACH["over_say"] > 20:
+        TRUCK_COACH["over_say"] = now
+        COACH["score"] = max(0, COACH["score"] - 1)
+        await coach_say(f"Tempolimit {lim * f:.0f}{' ' + unit if unit else ''}.")
+    if s.get("fuel_cap"):
+        pct = 100 * s["fuel"] / s["fuel_cap"]
+        if pct < 15 and not TRUCK_COACH["fuel_warned"]:
+            TRUCK_COACH["fuel_warned"] = True
+            await coach_say(f"Tank fast leer, noch etwa {s.get('fuel_range', 0) * f:.0f} {'Meilen' if ats else 'Kilometer'}.")
+        elif pct > 25:
+            TRUCK_COACH["fuel_warned"] = False
+    dst = s.get("dst") or ""
+    if dst != TRUCK_COACH["last_dst"]:
+        TRUCK_COACH["last_dst"], TRUCK_COACH["arrive_warned"] = dst, ""
+    rd = s.get("route_dist") or 0
+    if s.get("job") and 0 < rd < 1500 and TRUCK_COACH["arrive_warned"] != dst:
+        TRUCK_COACH["arrive_warned"] = dst
+        await coach_say(f"Gleich am Ziel{': ' + dst if dst else ''}.")
 
 
 @app.get("/phone/tablet/coach")

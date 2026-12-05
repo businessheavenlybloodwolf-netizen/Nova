@@ -9,6 +9,8 @@ dann Entwickleroptionen -> "USB-Debugging" an, Tablet per USB anstecken, Abfrage
   python nova_tablet.py abspecken --ja schaltet es wirklich ab (Liste wird gesichert)
   python nova_tablet.py zurueck        schaltet alles Abgeschaltete wieder ein
   python nova_tablet.py installieren   Nova.apk (neueste Version von GitHub oder --apk DATEI) installieren
+  python nova_tablet.py ets2           Lkw-Telemetrie-Plugin in Euro Truck Simulator 2 / ATS kopieren
+  python nova_tablet.py karte ORDNER   mit ts-map erzeugte Straßenkarte (Tiles + TileMapInfo.json) übernehmen
   python nova_tablet.py einrichten     Tablet-Version von Nova (mit Train-Sim-World-Fahrpult) per USB-Kabel
                                        koppeln und öffnen – das Tablet redet danach nur übers Kabel mit dem PC
 
@@ -253,6 +255,104 @@ def einrichten(a):
     print("Tipp: im Browser-Menü 'Zum Startbildschirm hinzufügen', dann startet es wie eine App.")
 
 
+# ---- Euro Truck Simulator 2 / American Truck Simulator ----
+GAMES = {"ets2": "Euro Truck Simulator 2", "ats": "American Truck Simulator"}
+
+
+def steam_libraries():
+    """Alle Steam-Bibliotheken (Windows: Registry + libraryfolders.vdf)."""
+    roots = []
+    if os.name == "nt":
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as k:
+                roots.append(Path(winreg.QueryValueEx(k, "SteamPath")[0]))
+        except OSError:
+            pass
+        roots += [Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Steam"]
+    else:
+        roots += [Path.home() / ".steam/steam", Path.home() / ".local/share/Steam"]
+    libs = []
+    for r in roots:
+        vdf = r / "steamapps" / "libraryfolders.vdf"
+        if vdf.is_file():
+            import re as _re
+            libs += [Path(m.replace("\\\\", "\\")) for m in _re.findall(r'"path"\s+"([^"]+)"', vdf.read_text(errors="replace"))]
+        libs.append(r)
+    out = []
+    for l in libs:
+        if l not in out and (l / "steamapps").is_dir():
+            out.append(l)
+    return out
+
+
+def find_games(extra=None):
+    """{"ets2": Ordner, "ats": Ordner} – automatisch über Steam oder aus --pfad."""
+    if extra:
+        c = Path(extra)
+        if not (c / "bin" / "win_x64").is_dir():
+            sys.exit(f"{c} sieht nicht wie ein Truck-Simulator-Ordner aus (bin\\win_x64 fehlt).")
+        return {"ats" if "american" in str(c).lower() else "ets2": c}
+    found = {}
+    for key, name in GAMES.items():
+        for lib in steam_libraries():
+            c = lib / "steamapps" / "common" / name
+            if (c / "bin" / "win_x64").is_dir():
+                found[key] = c
+                break
+    return found
+
+
+def release_asset(name):
+    rel = json.load(urllib.request.urlopen(f"https://api.github.com/repos/{REPO}/releases/latest", timeout=30))
+    url = next((x["browser_download_url"] for x in rel["assets"] if x["name"] == name), None)
+    if not url:
+        sys.exit(f"Im neuesten Nova-Release ({rel['tag_name']}) ist keine {name}.")
+    return urllib.request.urlopen(url, timeout=120).read(), rel["tag_name"]
+
+
+def ets2(a):
+    """Telemetrie-Plugin (scs-telemetry.dll, MIT) nach <Spiel>/bin/win_x64/plugins kopieren."""
+    games = find_games(a.pfad)
+    if not games:
+        sys.exit("Euro Truck Simulator 2 / American Truck Simulator nicht gefunden. Mit --pfad den Spielordner angeben.")
+    dll = Path(a.dll).read_bytes() if a.dll else None
+    tag = "eigene Datei"
+    if dll is None:
+        dll, tag = release_asset("scs-telemetry.dll")
+    for key, root in games.items():
+        plugins = root / "bin" / "win_x64" / "plugins"
+        plugins.mkdir(parents=True, exist_ok=True)
+        try:
+            (plugins / "scs-telemetry.dll").write_bytes(dll)
+        except PermissionError:
+            print(f"{GAMES[key]}: Spiel läuft gerade – bitte beenden und nochmal versuchen.")
+            continue
+        print(f"{GAMES[key]}: Plugin ({tag}) kopiert nach {plugins}")
+    print("Beim nächsten Spielstart fragt das Spiel 'SDK aktiviert' – mit OK bestätigen.")
+    print("Entfernen: einfach die Datei scs-telemetry.dll im plugins-Ordner löschen.")
+
+
+def karte(a):
+    """ts-map-Export übernehmen: ORDNER mit Tiles/{z}/{x}/{y}.png und TileMapInfo.json."""
+    src = Path(a.ordner)
+    info = next((p for p in (src / "TileMapInfo.json", src / "Tiles" / "TileMapInfo.json", src / "tiles" / "TileMapInfo.json") if p.is_file()), None)
+    tiles = next((p for p in (src / "Tiles", src / "tiles") if p.is_dir()), None)
+    if not info or not tiles:
+        sys.exit("Im Ordner fehlen Tiles/ und/oder TileMapInfo.json (in ts-map: Export -> Tile map, 'TileMapInfo' anhaken).")
+    j = json.loads(info.read_text(encoding="utf-8-sig"))
+    if not all(k in j for k in ("x1", "x2", "y1", "y2")):
+        sys.exit("TileMapInfo.json hat nicht das erwartete Format (x1, x2, y1, y2).")
+    dst = NOVA_DATA / "ets2map" / ("ats" if a.ats else "ets2")
+    if dst.exists():
+        shutil.rmtree(dst)
+    shutil.copytree(tiles, dst / "Tiles")
+    shutil.copy2(info, dst / "TileMapInfo.json")
+    n = sum(1 for _ in (dst / "Tiles").rglob("*.png"))
+    print(f"Karte übernommen: {n} Kacheln, Zoom bis {j.get('maxZoom', '?')} -> {dst}")
+    print("Auf dem Tablet unter NAVI sichtbar (Nova muss nicht neu starten).")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -265,6 +365,14 @@ def main():
     p = sub.add_parser("installieren")
     p.add_argument("--apk", help="eigene APK-Datei statt der neuesten von GitHub")
     p.set_defaults(f=installieren)
+    p = sub.add_parser("ets2")
+    p.add_argument("--pfad", help="Spielordner, falls nicht automatisch gefunden")
+    p.add_argument("--dll", help="eigene scs-telemetry.dll statt der aus dem Nova-Release")
+    p.set_defaults(f=ets2)
+    p = sub.add_parser("karte")
+    p.add_argument("ordner", help="Export-Ordner von ts-map")
+    p.add_argument("--ats", action="store_true", help="Karte gehört zu American Truck Simulator")
+    p.set_defaults(f=karte)
     p = sub.add_parser("einrichten")
     p.add_argument("--nova", default="http://127.0.0.1:8765", help="Adresse von Nova am PC")
     p.set_defaults(f=einrichten)

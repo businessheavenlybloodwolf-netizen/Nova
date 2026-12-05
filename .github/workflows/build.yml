@@ -22,7 +22,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: nova-release
+  group: nova-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -265,6 +265,128 @@ jobs:
           name: NovaWatch-apk
       - name: Uhr-APK ans Release hängen
         run: gh release upload "${{ needs.build.outputs.tag }}" NovaWatch.apk --clobber --repo "${{ github.repository }}"
+
+  # ETS2/ATS-Telemetrie-Plugin für die Tablet-Version (RenCloud/scs-sdk-plugin, MIT; baut auf dem SCS-SDK auf).
+  # Prüft vorher, dass Nova (ets2.py) die Daten an denselben Stellen liest, an die das Plugin sie schreibt.
+  ets2-plugin:
+    if: "!contains(github.event.head_commit.message, '[skip release]')"
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Plugin-Quellen holen
+        shell: pwsh
+        run: |
+          git clone --depth 1 https://github.com/RenCloud/scs-sdk-plugin.git plugin-src
+          git -C plugin-src log -1 --format="Plugin-Stand: %H (%cd)"
+
+      - name: Datenlayout gegen Nova prüfen
+        shell: cmd
+        run: |
+          cl /nologo /EHsc /std:c++17 /I plugin-src\scs-telemetry\inc /I plugin-src\scs_sdk\include ets2\layout_check.cpp /Fe:layout_check.exe || exit /b 1
+          layout_check.exe > layout.json || exit /b 1
+          type layout.json
+          python ets2\layout_test.py layout.json
+
+      - name: Plugin bauen (Release x64)
+        shell: cmd
+        run: |
+          msbuild plugin-src\scs-telemetry\vs2012\scs-telemetry.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=%CD%\plugin-src\scs-telemetry\vs2012\ /m /nologo /v:minimal || exit /b 1
+          dir /s /b plugin-src\*.dll
+
+      - name: DLL einsammeln und prüfen (64 Bit)
+        shell: pwsh
+        run: |
+          $dll = Get-ChildItem plugin-src -Recurse -Filter *.dll | Where-Object { $_.Name -like "scs-telemetry*.dll" } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $dll) { throw "scs-telemetry.dll nicht gefunden" }
+          Copy-Item $dll.FullName scs-telemetry.dll
+          $b = [IO.File]::ReadAllBytes("scs-telemetry.dll"); $pe = [BitConverter]::ToInt32($b, 0x3C)
+          $machine = [BitConverter]::ToUInt16($b, $pe + 4)
+          Write-Host ("Gebaut: {0}  {1:N0} Bytes  Maschine 0x{2:X4}" -f $dll.FullName, $b.Length, $machine)
+          if ($machine -ne 0x8664) { throw "DLL ist nicht 64 Bit" }
+          Copy-Item plugin-src\LICENSE scs-telemetry-LICENSE.txt
+          if (Test-Path plugin-src\scs_sdk\sdk_license.txt) { Copy-Item plugin-src\scs_sdk\sdk_license.txt scs-sdk-LICENSE.txt }
+
+      - name: Plugin als Test-Build speichern
+        uses: actions/upload-artifact@v4
+        with:
+          name: ets2-plugin
+          path: |
+            scs-telemetry.dll
+            scs-telemetry-LICENSE.txt
+            scs-sdk-LICENSE.txt
+          retention-days: 7
+
+  # Kartenwerkzeug ts-map (dariowouters/ts-map, MIT): erzeugt aus den eigenen Spieldateien die Straßenkarte fürs Tablet.
+  # Es gibt davon keine fertigen Downloads, deshalb baut GitHub es mit (Fehlschlag hier blockiert nichts).
+  ts-map:
+    if: "!contains(github.event.head_commit.message, '[skip release]')"
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: microsoft/setup-msbuild@v2
+      - uses: nuget/setup-nuget@v2
+      - name: Quellen holen
+        shell: pwsh
+        run: |
+          git clone --depth 1 --recurse-submodules https://github.com/dariowouters/ts-map.git tsmap-src
+          git -C tsmap-src log -1 --format="ts-map-Stand: %H (%cd)"
+          Get-ChildItem tsmap-src -Depth 1 | Select-Object -ExpandProperty FullName
+      - name: Bauen
+        shell: cmd
+        run: |
+          nuget restore tsmap-src\TsMap.sln || exit /b 1
+          msbuild tsmap-src\TsMap.sln /p:Configuration=Release /m /nologo /v:minimal || exit /b 1
+      - name: Einpacken
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem tsmap-src -Recurse -Filter *.exe | Where-Object { $_.FullName -match '\\bin\\(x64\\)?Release\\' -and $_.Name -match 'Canvas' -and $_.Name -notmatch 'vshost' } | Select-Object -First 1
+          if (-not $exe) { throw "ts-map exe nicht gefunden" }
+          Write-Host "Gebaut: $($exe.FullName)"
+          New-Item -ItemType Directory ts-map | Out-Null
+          Copy-Item "$($exe.DirectoryName)\*" ts-map -Recurse
+          if (Test-Path tsmap-src\LICENSE) { Copy-Item tsmap-src\LICENSE ts-map\LICENSE.txt }
+          Compress-Archive ts-map\* ts-map.zip
+          Get-Item ts-map.zip | Select-Object Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ts-map
+          path: ts-map.zip
+          retention-days: 7
+
+  ts-map-release:
+    needs: [build, ts-map]
+    if: ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || github.event_name == 'release') && needs.ts-map.result == 'success'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ts-map
+      - name: ts-map ans Release hängen
+        run: gh release upload "${{ needs.build.outputs.tag }}" ts-map.zip --clobber --repo "${{ github.repository }}"
+
+  ets2-plugin-release:
+    needs: [build, ets2-plugin]
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || github.event_name == 'release'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ets2-plugin
+      - name: Plugin ans Release hängen
+        run: gh release upload "${{ needs.build.outputs.tag }}" scs-telemetry.dll scs-telemetry-LICENSE.txt $(ls scs-sdk-LICENSE.txt 2>/dev/null) --clobber --repo "${{ github.repository }}"
 
   # Startet die APK in einem Android-Emulator, macht einen Screenshot und prüft das Protokoll auf JS-Fehler
   android-test:

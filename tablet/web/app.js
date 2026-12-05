@@ -41,20 +41,22 @@
 
   // ---------- Ansichten ----------
   var view = 'nova', manualUntil = 0;
+  var VIEWS = { nova: 'tabNova', train: 'tabTrain', ctrl: 'tabCtrl', truck: 'tabTruck', navi: 'tabNavi' };
   function show(v, manual) {
     view = v;
-    $('nova').className = 'view' + (v === 'nova' ? ' on' : '');
-    $('train').className = 'view' + (v === 'train' ? ' on' : '');
-    $('ctrl').className = 'view' + (v === 'ctrl' ? ' on' : '');
-    $('tabNova').className = v === 'nova' ? 'on' : '';
-    $('tabTrain').className = v === 'train' ? 'on' : '';
-    $('tabCtrl').className = v === 'ctrl' ? 'on' : '';
+    for (var k in VIEWS) {
+      $(k).className = 'view' + (k === v ? ' on' : '');
+      $(VIEWS[k]).className = k === v ? 'on' : '';
+    }
     $('fab').style.display = v === 'nova' || !SR ? 'none' : '';
+    if (v === 'navi') drawMap();
     if (manual) manualUntil = Date.now() + 60000;   // von Hand gewählt: 1 Minute nicht automatisch umschalten
   }
   $('tabNova').onclick = function () { show('nova', true); };
   $('tabTrain').onclick = function () { show('train', true); };
   $('tabCtrl').onclick = function () { show('ctrl', true); };
+  $('tabTruck').onclick = function () { show('truck', true); };
+  $('tabNavi').onclick = function () { show('navi', true); };
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 
   // ---------- Nova: Gespräch ----------
@@ -221,7 +223,7 @@
     // automatisch umschalten: Zug fährt -> Fahrpult; 10 s keine Fahrdaten -> zurück zu Nova
     if (Date.now() > manualUntil) {
       if (driving && view === 'nova') show('train');
-      else if (!driving && view !== 'nova' && wasDriving && Date.now() - lastDrive > 10000) show('nova');
+      else if (!driving && (view === 'train' || view === 'ctrl') && wasDriving && Date.now() - lastDrive > 10000) show('nova');
     }
     if (driving) wasDriving = true; else if (Date.now() - lastDrive > 10000) wasDriving = false;
     $('dash').style.display = driving ? 'block' : 'none';
@@ -262,10 +264,165 @@
       if (err) setStatus(err === 'timeout' || err === 'offline' ? 'Keine Verbindung – USB-Kabel prüfen' : ''); else setStatus('');
       render(err ? null : j);
       // im Fahrpult schnell (4x/s), sonst nur gelegentlich schauen, ob ein Zug losfährt
-      setTimeout(tswLoop, view !== 'nova' && j && j.driving ? 250 : 2000);
+      setTimeout(tswLoop, (view === 'train' || view === 'ctrl') && j && j.driving ? 250 : 2000);
     });
   }
   tswLoop();
+
+  // ---------- Lkw (Euro Truck Simulator 2 / American Truck Simulator) ----------
+  var T = null, truckSeen = 0, trail = [], lastTrail = null;
+  function mph(s) { return s && s.ats; }
+  function spd(s, v) { return v === null || v === undefined ? null : mph(s) ? v / 1.609344 : v; }
+  function renderTruck(s) {
+    var ok = s && s.connected;
+    if (ok) truckSeen = Date.now();
+    if (Date.now() > manualUntil) {
+      if (ok && view === 'nova') show('truck');
+      else if (!ok && (view === 'truck' || view === 'navi') && Date.now() - truckSeen > 10000) show('nova');
+    }
+    $('tdash').style.display = ok ? 'block' : 'none';
+    $('truckMsg').style.display = ok ? 'none' : 'block';
+    if (!ok) { $('truckMsg').textContent = (s && s.error) || 'Warte auf Euro Truck Simulator …'; return; }
+    T = s;
+    if (s.coach) coachUI(s.coach);
+    var unit = mph(s) ? 'MPH' : 'KM/H', v = spd(s, s.speed), lim = spd(s, s.limit);
+    var over = lim && v > lim + 3;
+    $('tSpeed').textContent = fmt(v); $('tSpeed').className = over ? 'over' : '';
+    $('tUnit').textContent = unit + (s.reverse ? ' · RÜCKWÄRTS' : '') + (s.paused ? ' · PAUSE' : '');
+    $('tLimit').textContent = lim ? fmt(lim) : '–';
+    $('tCruise').style.visibility = s.cruise ? 'visible' : 'hidden';
+    $('tCruise').textContent = 'TEMPOMAT ' + fmt(spd(s, s.cruise));
+    $('tBlinkL').className = 'blink' + (s.blink_l || s.hazard ? ' on' : '');
+    $('tBlinkR').className = 'blink' + (s.blink_r || s.hazard ? ' on' : '');
+    $('tGear').textContent = s.reverse || s.gear < 0 ? 'R' + (s.gear < -1 ? -s.gear : '') : s.gear === 0 ? 'N' : s.gear;
+    $('tRpm').textContent = fmt(s.rpm);
+    $('tRpmM').firstChild.style.width = Math.min(100, (s.rpm || 0) / 25) + '%';
+    var fp = s.fuel_cap ? 100 * s.fuel / s.fuel_cap : 0;
+    $('tFuel').textContent = fmt(fp) + ' %';
+    $('tFuelM').firstChild.style.width = fp + '%';
+    $('tFuelM').firstChild.style.background = fp < 15 ? '#ff4d6a' : '#3aa8ff';
+    $('tRange').textContent = 'REICHWEITE ' + fmt(spd(s, s.fuel_range)) + (mph(s) ? ' MI' : ' KM');
+    $('tDmg').textContent = fmt(s.damage) + ' %';
+    $('tLights').textContent = s.light_high ? 'FERNLICHT' : s.light_low ? 'LICHT AN' : ' ';
+    var w = [];
+    if (s.park_brake) w.push('HANDBREMSE');
+    if (s.fuel_warn) w.push('TANK');
+    if (s.air_warn) w.push('LUFTDRUCK');
+    if (!s.engine) w.push('MOTOR AUS');
+    $('twarn').innerHTML = w.length ? '<span>' + w.join('</span><span>') + '</span>' : '';
+    $('tjob').textContent = s.job && s.dst ? (s.cargo || 'Fracht') + ': ' + (s.src || '?') + ' → ' + s.dst +
+      (s.income ? ' · ' + s.income + (mph(s) ? ' $' : ' €') : '') : (s.truck || ' ');
+    // Navi-Text
+    $('nDst').textContent = s.job && s.dst ? '→ ' + s.dst : (s.route_dist > 0 ? 'Ziel gesetzt' : 'Kein Ziel im Navi');
+    var rd = s.route_dist || 0, rt = Math.round((s.route_time || 0) / 60);
+    $('nRest').textContent = rd > 0 ? fmt(mph(s) ? rd / 1609.344 : rd / 1000, rd < 10000 ? 1 : 0) + (mph(s) ? ' mi' : ' km') +
+      ' · ' + (rt >= 60 ? Math.floor(rt / 60) + ' Std ' + (rt % 60) + ' Min' : rt + ' Min') + ' (Spielzeit)' : ' ';
+    $('nSpeed').textContent = fmt(v); $('nUnit').textContent = mph(s) ? ' mph' : ' km/h';
+    $('nLimit').textContent = lim ? fmt(lim) : '–';
+    // gefahrene Strecke merken (alle ~40 m ein Punkt)
+    if (!lastTrail || Math.abs(s.x - lastTrail.x) + Math.abs(s.z - lastTrail.z) > 40) {
+      if (lastTrail && Math.abs(s.x - lastTrail.x) + Math.abs(s.z - lastTrail.z) > 5000) trail = [];   // Fähre/Teleport
+      lastTrail = { x: s.x, z: s.z }; trail.push(lastTrail);
+      if (trail.length > 1500) trail.shift();
+    }
+    if (view === 'navi') drawMap();
+  }
+  function truckLoop() {
+    req('GET', '/phone/tablet/truck', null, 3000, function (err, j) {
+      renderTruck(err ? null : j);
+      setTimeout(truckLoop, (view === 'truck' || view === 'navi') && j && j.connected ? 250 : 2000);
+    });
+  }
+
+  // ---------- Navi-Karte: Kacheln aus den eigenen Spieldateien (ts-map), sonst nur die gefahrene Strecke ----------
+  var canvas = $('map'), ctx = canvas.getContext ? canvas.getContext('2d') : null;
+  var zoom = null, follow = true, panX = 0, panY = 0, tiles = {}, tileCount = 0, heading = 0;
+  function mapInfo() { return T && T.map && T.map.ok ? T.map : null; }
+  function w2p(info, x, z, zl) {      // Spielkoordinaten -> Pixel der Gesamtkarte bei Zoomstufe zl
+    var w = Math.pow(2, zl) * 256;
+    return [(x - info.x1) * w / (info.x2 - info.x1), (z - info.y1) * w / (info.y2 - info.y1)];
+  }
+  function tile(game, z, x, y) {
+    var k = game + '/' + z + '/' + x + '/' + y, t = tiles[k];
+    if (!t) {
+      t = tiles[k] = new Image();
+      t.onload = function () { t.ok = true; drawMap(); };
+      t.onerror = function () { t.bad = true; };
+      t.src = '/phone/tablet/map/' + k + '.png?t=' + encodeURIComponent(token);
+      if (++tileCount > 400) { tiles = {}; tileCount = 0; }   // Speicher des alten Tablets schonen
+    }
+    return t.ok ? t : null;
+  }
+  function drawMap() {
+    if (!ctx || view !== 'navi') return;
+    var W = canvas.clientWidth, H = canvas.clientHeight;
+    if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+    ctx.fillStyle = '#0b1020'; ctx.fillRect(0, 0, W, H);
+    if (!T) { $('mapMsg').textContent = 'Warte auf Euro Truck Simulator …'; return; }
+    var info = mapInfo();
+    // ohne Karte: eigenes Raster, 1 Pixel = scale Meter
+    if (!info) info = { x1: T.x - 32768, x2: T.x + 32768, y1: T.z - 32768, y2: T.z + 32768, maxZoom: 9, minZoom: 0, none: true };
+    var maxZ = info.maxZoom + 2;
+    if (zoom === null) zoom = Math.max(info.minZoom || 0, info.none ? 8 : info.maxZoom);
+    zoom = Math.max(info.minZoom || 0, Math.min(maxZ, zoom));
+    var tz = Math.min(zoom, info.maxZoom), sc = Math.pow(2, zoom - tz), ts = 256 * sc;
+    var c = w2p(info, T.x, T.z, zoom);
+    if (follow) { panX = 0; panY = 0; }
+    var ox = c[0] + panX - W / 2, oy = c[1] + panY - H / 2;   // Pixel der Gesamtkarte oben links im Bild
+    if (!info.none) {
+      var n = Math.pow(2, tz), x0 = Math.floor(ox / ts), y0 = Math.floor(oy / ts), x1 = Math.floor((ox + W) / ts), y1 = Math.floor((oy + H) / ts);
+      for (var tx = Math.max(0, x0); tx <= Math.min(n - 1, x1); tx++)
+        for (var ty = Math.max(0, y0); ty <= Math.min(n - 1, y1); ty++) {
+          var im = tile(T.map.game, tz, tx, ty);
+          if (im) ctx.drawImage(im, Math.round(tx * ts - ox), Math.round(ty * ts - oy), Math.ceil(ts), Math.ceil(ts));
+        }
+      $('mapMsg').textContent = '';
+    } else {
+      ctx.strokeStyle = '#16213d'; ctx.lineWidth = 1;
+      var g = 256; for (var gx = -((ox % g) + g) % g; gx < W; gx += g) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke(); }
+      for (var gy = -((oy % g) + g) % g; gy < H; gy += g) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke(); }
+      $('mapMsg').textContent = 'Straßenkarte noch nicht erzeugt (python tablet/nova_tablet.py karte) – gezeigt wird die gefahrene Strecke';
+    }
+    // gefahrene Strecke
+    if (trail.length > 1) {
+      ctx.strokeStyle = '#3aa8ff'; ctx.lineWidth = 5; ctx.lineJoin = 'round'; ctx.beginPath();
+      for (var i = 0; i < trail.length; i++) {
+        var p = w2p(info, trail[i].x, trail[i].z, zoom);
+        if (i) ctx.lineTo(p[0] - ox, p[1] - oy); else ctx.moveTo(p[0] - ox, p[1] - oy);
+      }
+      var cur = w2p(info, T.x, T.z, zoom); ctx.lineTo(cur[0] - ox, cur[1] - oy); ctx.stroke();
+    }
+    // Lkw als Pfeil: Richtung aus der Bewegung (verlässlich), im Stand die letzte bekannte
+    if (trail.length > 1 && T.speed > 4) {
+      var a = trail[trail.length - 2], b = { x: T.x, z: T.z };
+      if (Math.abs(b.x - a.x) + Math.abs(b.z - a.z) > 3) heading = Math.atan2(b.x - a.x, -(b.z - a.z));
+    }
+    var pc = w2p(info, T.x, T.z, zoom);
+    ctx.save(); ctx.translate(pc[0] - ox, pc[1] - oy); ctx.rotate(heading);
+    ctx.fillStyle = '#3affc8'; ctx.strokeStyle = '#02030a'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(0, -20); ctx.lineTo(14, 16); ctx.lineTo(0, 8); ctx.lineTo(-14, 16); ctx.closePath();
+    ctx.fill(); ctx.stroke(); ctx.restore();
+  }
+  $('mZoomIn').onclick = function () { zoom = (zoom || 0) + 1; panX *= 2; panY *= 2; drawMap(); };
+  $('mZoomOut').onclick = function () { zoom = (zoom || 1) - 1; panX /= 2; panY /= 2; drawMap(); };
+  $('mFollow').onclick = function () { follow = true; $('mFollow').className = 'on'; drawMap(); };
+  // verschieben mit dem Finger (dann folgt die Karte nicht mehr, bis ◎ gedrückt wird)
+  var drag = null;
+  function pt(e) { var t = e.touches ? e.touches[0] : e; return { x: t.clientX, y: t.clientY }; }
+  function dragStart(e) { drag = pt(e); }
+  function dragMove(e) {
+    if (!drag) return; var p = pt(e);
+    panX -= p.x - drag.x; panY -= p.y - drag.y; drag = p;
+    follow = false; $('mFollow').className = ''; drawMap();
+    if (e.preventDefault) e.preventDefault();
+  }
+  function dragEnd() { drag = null; }
+  canvas.addEventListener('touchstart', dragStart, false); canvas.addEventListener('touchmove', dragMove, false);
+  canvas.addEventListener('touchend', dragEnd, false); canvas.addEventListener('mousedown', dragStart, false);
+  window.addEventListener('mousemove', dragMove, false); window.addEventListener('mouseup', dragEnd, false);
+  window.addEventListener('resize', drawMap, false);
+  truckLoop();
+
   req('GET', '/phone/tablet/ping', null, 5000, function (err, j) {
     if (!err && j) { after = j.seq; document.title = (j.name || 'Nova') + ' Tablet'; }
     listen();

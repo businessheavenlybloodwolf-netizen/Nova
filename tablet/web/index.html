@@ -90,12 +90,42 @@ input[type=range].brk::-webkit-slider-thumb{background:#ff8a3a}
 #fab{position:absolute;right:22px;bottom:22px;width:76px;height:76px;border-radius:50%;border:none;font-size:32px;
   background:#3aa8ff;color:#02030a;box-shadow:0 0 24px #3aa8ff88;z-index:9}
 #fab.on{background:#3affc8}
+/* ---- LKW ---- */
+#truck{padding:14px}
+#truckMsg{text-align:center;color:#6f86b0;font-size:18px;margin-top:30%;padding:0 24px;line-height:1.5}
+#trow1{height:46%;display:-webkit-box;display:flex;-webkit-box-align:center;align-items:center}
+#tSpeedBox{-webkit-box-flex:2;flex:2;text-align:center}
+#tSpeed{font-size:140px;font-weight:300;line-height:1;color:#fff}
+#tSpeed.over{color:#ff4d6a}
+#tUnit{font-size:20px;color:#6f86b0;letter-spacing:.2em}
+#tLimBox{-webkit-box-flex:1;flex:1;text-align:center}
+.blink{width:70px;font-size:54px;color:#16213d;text-align:center}
+.blink.on{color:#3affc8}
+.badge{display:inline-block;margin-top:10px;padding:4px 14px;border-radius:10px;background:#0f4d3a;color:#3affc8;font-size:15px;letter-spacing:.1em}
+#trow2{display:-webkit-box;display:flex}
+.val.big{font-size:44px}
+#twarn{text-align:center;margin-top:10px;min-height:34px}
+#twarn span{display:inline-block;margin:0 6px;padding:5px 14px;border-radius:10px;background:#3a0f1a;color:#ffb3c0;font-size:16px}
+#tjob{text-align:center;color:#9fb4d8;font-size:17px;margin-top:8px}
+/* ---- NAVI ---- */
+#navi{background:#0b1020}
+#map{position:absolute;top:0;left:0;width:100%;height:100%}
+#naviInfo{position:absolute;top:12px;left:12px;right:200px;padding:12px 16px;border-radius:14px;background:#02030acc}
+#nDst{font-size:20px;color:#fff}
+#nRest{font-size:16px;color:#3aa8ff;margin-top:4px}
+#naviSpeed{position:absolute;left:14px;bottom:14px;padding:10px 16px;border-radius:14px;background:#02030acc;color:#fff}
+#nSpeed{font-size:48px;vertical-align:middle}
+#naviSpeed .sign{vertical-align:middle;margin-left:10px}
+#mapBtns{position:absolute;top:12px;right:12px}
+#mapBtns button{display:block;width:64px;height:64px;margin-bottom:10px;border:none;border-radius:14px;font-size:30px;background:#02030acc;color:#d6e6ff}
+#mFollow.on{color:#3aa8ff}
+#mapMsg{position:absolute;left:0;right:0;bottom:14px;text-align:center;color:#6f86b0;font-size:15px;pointer-events:none}
 #unpaired{display:none;position:absolute;top:0;left:0;right:0;bottom:0;background:#02030a;text-align:center;padding:20% 30px;font-size:19px;line-height:1.6}
 #unpaired h1{color:#3aa8ff;letter-spacing:.4em;font-weight:500}
 </style>
 </head>
 <body>
-<div id="tabs"><div id="tabNova" class="on">NOVA</div><div id="tabTrain">FAHRPULT</div><div id="tabCtrl">STEUERN</div></div>
+<div id="tabs"><div id="tabNova" class="on">NOVA</div><div id="tabTrain">FAHRPULT</div><div id="tabCtrl">STEUERN</div><div id="tabTruck">LKW</div><div id="tabNavi">NAVI</div></div>
 <div id="status"></div>
 
 <div id="nova" class="view on">
@@ -151,6 +181,35 @@ input[type=range].brk::-webkit-slider-thumb{background:#ff8a3a}
     <button id="coachReset">Neue Fahrt</button>
   </div>
 </div>
+<div id="truck" class="view">
+  <div id="truckMsg">Warte auf Euro Truck Simulator …</div>
+  <div id="tdash" style="display:none">
+    <div id="trow1">
+      <div id="tBlinkL" class="blink">◀</div>
+      <div id="tSpeedBox"><div id="tSpeed">0</div><div id="tUnit">KM/H</div>
+        <div id="tCruise" class="badge" style="visibility:hidden">TEMPOMAT 80</div></div>
+      <div id="tLimBox"><div class="sign" id="tLimit">–</div><div class="lbl">TEMPOLIMIT</div></div>
+      <div id="tBlinkR" class="blink">▶</div>
+    </div>
+    <div id="trow2">
+      <div class="cell"><div class="lbl">GANG</div><div class="val big" id="tGear">N</div></div>
+      <div class="cell"><div class="lbl">DREHZAHL</div><div class="val" id="tRpm">–</div><div class="meter" id="tRpmM"><i></i></div></div>
+      <div class="cell"><div class="lbl">TANK</div><div class="val" id="tFuel">–</div><div class="meter" id="tFuelM"><i></i></div><div class="lbl" id="tRange">&nbsp;</div></div>
+      <div class="cell"><div class="lbl">SCHADEN</div><div class="val" id="tDmg">–</div><div class="lbl" id="tLights">&nbsp;</div></div>
+    </div>
+    <div id="twarn"></div>
+    <div id="tjob">&nbsp;</div>
+  </div>
+</div>
+
+<div id="navi" class="view">
+  <canvas id="map"></canvas>
+  <div id="naviInfo"><div id="nDst">Kein Auftrag</div><div id="nRest">&nbsp;</div></div>
+  <div id="naviSpeed"><span id="nSpeed">0</span><small id="nUnit"> km/h</small> <span class="sign small" id="nLimit">–</span></div>
+  <div id="mapBtns"><button id="mZoomIn">+</button><button id="mZoomOut">−</button><button id="mFollow" class="on">◎</button></div>
+  <div id="mapMsg"></div>
+</div>
+
 <button id="fab" style="display:none">🎤</button>
 
 <div id="unpaired"><h1>NOVA</h1>Dieses Tablet ist noch nicht mit Nova gekoppelt.<br>
