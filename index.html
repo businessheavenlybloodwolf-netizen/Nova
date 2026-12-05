@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Nova</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#02030a">
+<style>
+:root { --accent: #3aa8ff; --bg: #02030a; --panel: #0b1020; --text: #d6e6ff; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+#orb { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; }
+#top { position: fixed; top: 0; left: 0; right: 0; z-index: 2; display: flex; align-items: center; gap: 8px;
+  padding: calc(env(safe-area-inset-top) + 10px) 14px 8px; }
+#title { font-weight: 600; letter-spacing: .35em; color: var(--accent); font-size: 15px; }
+.chip { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: #ffffff12; border: 1px solid #ffffff22;
+  white-space: nowrap; }
+.chip.pc { background: #3dffa822; border-color: #3dffa866; color: #9dffd0; }
+.chip.away { background: #3aa8ff1c; border-color: #3aa8ff55; color: #a8d6ff; }
+#cost { margin-left: auto; opacity: .7; }
+#cost:empty { visibility: hidden; }
+#setBtn { background: none; border: none; color: var(--text); font-size: 22px; padding: 4px 6px; }
+#status { position: fixed; z-index: 2; left: 0; right: 0; top: 47%; text-align: center; font-size: 13px;
+  letter-spacing: .25em; text-transform: uppercase; opacity: .75; pointer-events: none; }
+#log { position: fixed; z-index: 2; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 178px);
+  max-height: 36vh; overflow-y: auto; padding: 0 14px; display: flex; flex-direction: column; gap: 8px;
+  mask-image: linear-gradient(transparent, #000 18%); -webkit-mask-image: linear-gradient(transparent, #000 18%); }
+.msg { padding: 9px 13px; border-radius: 14px; max-width: 88%; line-height: 1.45; font-size: 15px; white-space: pre-wrap;
+  overflow-wrap: anywhere; }
+.msg.user { align-self: flex-end; background: #3aa8ff2b; border: 1px solid #3aa8ff44; }
+.msg.bot { align-self: flex-start; background: #0b1020e6; border: 1px solid #ffffff1c; }
+.msg.tool { align-self: center; font-size: 12px; opacity: .65; background: none; padding: 2px 8px; }
+.msg.err { align-self: center; color: #ff8a9b; font-size: 13px; background: #ff3d5a14; border: 1px solid #ff3d5a44; }
+.msg .src { display: block; margin-top: 6px; font-size: 12px; opacity: .75; }
+.msg .src a { color: var(--accent); margin-right: 8px; }
+#bar { position: fixed; z-index: 3; left: 0; right: 0; bottom: 0; padding: 10px 14px calc(env(safe-area-inset-bottom) + 14px);
+  display: flex; flex-direction: column; align-items: center; gap: 10px; background: linear-gradient(transparent, #02030aee 30%); }
+#row { display: flex; gap: 8px; width: 100%; }
+#text { flex: 1; min-width: 0; font-size: 16px; padding: 12px 14px; border-radius: 14px; border: 1px solid #ffffff26; background: #0b1020cc;
+  color: #fff; outline: none; }
+#send { border: none; border-radius: 14px; padding: 0 16px; background: #ffffff1a; color: #fff; font-size: 18px; }
+#mic { width: 74px; height: 74px; border-radius: 50%; border: 2px solid var(--accent); background: #3aa8ff22; color: #fff;
+  font-size: 30px; display: flex; align-items: center; justify-content: center; transition: transform .15s, background .2s; }
+#mic.on { background: #3dffa833; border-color: #3dffa8; transform: scale(1.08); }
+#mic.stop { background: #ff3d5a33; border-color: #ff3d5a; }
+#hint { font-size: 12px; opacity: .55; text-align: center; min-height: 1em; }
+/* Einstellungen */
+#settings, #confirm { position: fixed; inset: 0; z-index: 10; background: #02030a; display: none; overflow-y: auto;
+  padding: calc(env(safe-area-inset-top) + 18px) 18px calc(env(safe-area-inset-bottom) + 30px); }
+#settings h2 { margin: 0 0 10px; font-size: 19px; letter-spacing: .2em; color: var(--accent); }
+#settings h3 { margin: 22px 0 6px; font-size: 14px; letter-spacing: .12em; text-transform: uppercase; opacity: .8; }
+.field { display: block; font-size: 13px; opacity: .75; margin: 10px 0 4px; }
+#settings input, #settings select, #settings textarea { width: 100%; font-size: 16px; padding: 10px 12px; border-radius: 10px;
+  border: 1px solid #ffffff26; background: var(--panel); color: #fff; }
+#settings textarea { min-height: 120px; font-size: 13px; }
+.btn { border: none; border-radius: 12px; padding: 11px 18px; font-size: 15px; background: var(--accent); color: #02030a;
+  font-weight: 600; margin: 10px 8px 0 0; }
+.btn.sec { background: #ffffff1a; color: #fff; font-weight: 500; }
+.note { font-size: 13px; opacity: .7; line-height: 1.5; margin: 6px 0; }
+label.check { display: flex; gap: 10px; align-items: center; margin: 10px 0; font-size: 15px; }
+#settings label.check input { width: 22px; height: 22px; flex: none; margin: 0; }
+#confirm { display: none; align-items: center; justify-content: center; text-align: center; background: #02030a8c; }
+#confirm .box { background: var(--panel); border: 1px solid #ffffff26; border-radius: 18px; padding: 22px; max-width: 360px; }
+#confirm .detail { font-size: 13px; opacity: .7; margin: 8px 0 4px; white-space: pre-wrap; }
+#callScreen { position: fixed; inset: 0; z-index: 30; display: none; flex-direction: column; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 50% 35%, #12305a 0%, #02030a 70%); color: #fff; gap: 10px; }
+#callScreen .cs-name { font-size: 40px; letter-spacing: .3em; font-weight: 600; color: var(--accent); margin-top: -8vh; }
+#callScreen .cs-sub { font-size: 17px; opacity: .8; }
+#callScreen .cs-btns { position: absolute; bottom: calc(env(safe-area-inset-bottom) + 12vh); display: flex; gap: 70px; }
+.cs-btn { width: 78px; height: 78px; border-radius: 50%; border: none; color: #fff; font-size: 32px; position: relative; }
+.cs-btn span { position: absolute; top: 88px; left: 50%; transform: translateX(-50%); font-size: 14px; opacity: .85; white-space: nowrap; }
+.cs-btn.yes { background: #22c55e; } .cs-btn.no { background: #ef4444; }
+/* Overlay-Modus (Assistenten-Knopf): nur Partikel, Gespräch und Eingabe unten – die App dahinter bleibt sichtbar */
+#shade { display: none; }
+html.assist, html.assist body { background: transparent; }
+html.assist #top, html.assist #status { display: none; }
+html.assist #shade { display: block; position: fixed; left: 0; right: 0; bottom: 0; height: 64vh; z-index: 0; pointer-events: none;
+  background: linear-gradient(to bottom, rgba(2,3,10,0) 0%, rgba(2,3,10,.78) 18%, rgba(2,3,10,.94) 40%, #02030a 100%); }
+html.assist #orb { top: auto; bottom: 0; height: 64vh; }
+html.assist #log { max-height: 21vh; }
+html.assist #log .msg:not(:nth-last-child(-n+4)) { display: none; }
+html.assist #bar { background: none; }
+html.assist #mic { width: 62px; height: 62px; font-size: 26px; }
+</style>
+</head>
+<body>
+<canvas id="orb"></canvas>
+<div id="top">
+  <span id="title">NOVA</span>
+  <span id="mode" class="chip away" title="Wer antwortet gerade">Unterwegs</span>
+  <span id="cost" class="chip"></span>
+  <button id="setBtn" aria-label="Einstellungen">⚙</button>
+</div>
+<div id="status"></div>
+<div id="log"></div>
+<div id="bar">
+  <div id="row"><input id="text" placeholder="Schreiben oder Mikrofon antippen …" enterkeyhint="send" autocomplete="off">
+    <button id="send" aria-label="Senden">➤</button></div>
+  <button id="mic" aria-label="Sprechen">🎙</button>
+  <div id="hint"></div>
+</div>
+
+<div id="confirm"><div class="box">
+  <div id="cTitle" style="font-size:17px"></div><div id="cDetail" class="detail"></div>
+  <button class="btn" id="cYes">Ja</button><button class="btn sec" id="cNo">Nein</button>
+</div></div>
+
+<div id="settings">
+  <h2>EINSTELLUNGEN</h2>
+
+  <h3>PC zu Hause</h3>
+  <div id="pcInfo" class="note"></div>
+  <div id="pcButtons"></div>
+  <p class="note">Koppeln: am PC in Nova ⚙ → „Handy-App“ → QR-Code mit der Handy-Kamera scannen. Ist das Handy im selben
+    WLAN wie der PC, antwortet automatisch Nova vom PC (mit PC-Steuerung, Gedächtnis und ihrer Stimme). Unterwegs denkt die
+    App selbst.</p>
+  <label class="check"><input type="checkbox" id="sUsePc"> Im Heimnetz den PC antworten lassen</label>
+
+  <h3>Unterwegs (Gehirn)</h3>
+  <span class="field">Wer denkt unterwegs?</span>
+  <select id="sBrain"><option value="auto">Automatisch (wie am PC)</option><option value="claude">Claude (Anthropic)</option>
+    <option value="gemini">Gemini (Google, kostenloser Key möglich)</option></select>
+  <span class="field">Claude-API-Key (wird beim Koppeln vom PC übernommen)</span>
+  <input id="sKey" type="password" autocomplete="off" placeholder="sk-ant-…">
+  <span class="field">Gemini-API-Key (wird beim Koppeln vom PC übernommen)</span>
+  <input id="sGemKey" type="password" autocomplete="off" placeholder="AIza…">
+  <span class="field">Name</span><input id="sName">
+  <span class="field">Ort (fürs Wetter, optional)</span><input id="sCity" placeholder="z. B. Berlin">
+  <span class="field">Monatslimit in $ (leer = keins)</span><input id="sLimit" inputmode="decimal">
+  <label class="check"><input type="checkbox" id="sPcVoice" checked> Unterwegs mit der PC-Stimme sprechen (über die Fernverbindung, der PC muss an sein)</label>
+  <span class="field">Handy-Stimme (wenn der PC nicht erreichbar ist)</span>
+  <div style="display:flex;gap:8px"><select id="sVoice" style="flex:1"></select><button class="btn sec" id="sVoiceTest" style="margin:0">▶ Test</button></div>
+  <label class="check"><input type="checkbox" id="sConvo"> Nach der Antwort weiter zuhören (Gespräch)</label>
+  <div id="usage" class="note"></div>
+
+  <h3>Anrufe von Nova</h3>
+  <label class="check"><input type="checkbox" id="sCalls" checked> Nova darf mich anrufen (klingelt wie ein Telefonanruf)</label>
+  <div id="callStatus" class="note"></div>
+  <div id="callButtons"></div>
+
+  <h3>Handy-Steuerung & Assistent</h3>
+  <p class="note">Nova kann dieses Handy steuern: Apps öffnen, anrufen („Ruf Mama an“), SMS/WhatsApp vorbereiten, Wecker und Timer,
+    Navigation, Lautstärke, Lautlos, Taschenlampe, Musik, Akku – auch vom PC aus („Stell mein Handy auf lautlos“).</p>
+  <div id="phoneCtlStatus" class="note"></div>
+  <div id="phoneCtlButtons"></div>
+
+  <h3>Gedächtnis</h3>
+  <div id="notes" class="note"></div>
+
+  <h3>Persönlichkeit</h3>
+  <textarea id="sPers" placeholder="leer = Standard (höflicher Butler)"></textarea>
+
+  <div style="margin-top:18px"><button class="btn" id="sSave">Speichern</button><button class="btn sec" id="sClose">Schließen</button>
+    <button class="btn sec" id="sReset">Neues Gespräch</button></div>
+  <p class="note" id="ver"></p>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
