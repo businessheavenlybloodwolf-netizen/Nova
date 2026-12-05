@@ -10,7 +10,8 @@ const CAP = window.Capacitor;
 const NATIVE = !!(CAP && CAP.isNativePlatform && CAP.isNativePlatform());
 const plugin = name => (NATIVE && CAP.registerPlugin ? CAP.registerPlugin(name) : null);
 const SpeechRec = plugin('SpeechRecognition'), NativeTTS = plugin('TextToSpeech'), Scanner = plugin('BarcodeScanner');
-const NovaPhone = plugin('NovaPhone');
+const NovaPhone = plugin('NovaPhone'), NovaWear = plugin('NovaWear');
+let wearCap = null, wearQ = Promise.resolve(), wearTimer = null;   // Nova-Uhr (siehe unten)
 let APP_BUILD = '', relayKey = null;
 // Overlay-Modus: als Standard-Assistent per Knopf gestartet (durchsichtig über der aktuellen App)
 let ASSIST = false, assistLast = 0;
@@ -28,7 +29,7 @@ const DEFAULTS = {
 };
 let cfg = { ...DEFAULTS, ...store.get('settings', {}) };
 let pc = store.get('pc', null);                  // { u: 'http://192.168.x.x:8770', t: token, n: name }
-const saveCfg = () => store.set('settings', cfg);
+const saveCfg = () => { store.set('settings', cfg); wearSyncSoon(); };
 
 /* ================= Kopplung per QR-Link (#pair=…) ================= */
 function readPairing(text) {
@@ -76,6 +77,7 @@ function addMsg(kind, text, sources) {
     d.append(s);
   }
   $('log').append(d);
+  if (wearCap && (kind === 'bot' || kind === 'err')) wearCap.push(d);
   while ($('log').children.length > 60) $('log').firstChild.remove();
   $('log').scrollTop = 1e9;
   return d;
@@ -489,6 +491,7 @@ Für aktuelle Infos (Nachrichten, Wetter, Preise, Öffnungszeiten, Ergebnisse) s
 ${canGoogle() ? 'Mit "google" nutzt du Google-Kalender, Gmail, Aufgaben, Drive, Kontakte und YouTube des Nutzers (über Nova am PC).\n' : ''}${canPhone() ? 'Mit "handy" steuerst du dieses Handy (Apps öffnen, anrufen, Wecker, Timer, Navigation, Lautstärke, Lautlos, Taschenlampe, Musik, Akku). SMS/WhatsApp bereitest du nur vor – senden tippt der Nutzer selbst.\n' : ''}Mit "merken" speicherst du dauerhaft etwas über den Nutzer, wenn er darum bittet oder es offensichtlich wichtig ist, mit "vergessen" löschst du es. Mit "erinnerung" legst du Termine und Erinnerungen an (in X Minuten oder zu einem Zeitpunkt; anrufen=true, wenn Nova dann anrufen soll). Gedächtnis, Termine und was erledigt wurde, gleicht die App mit Nova am PC ab.`;
   const dyn = [`Aktuelle Zeit: ${new Date().toLocaleString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })} Uhr.`];
   if (cfg.city) dyn.push(`Der Nutzer wohnt in/bei ${cfg.city}.`);
+  if (wearCap) dyn.push('Diese Frage kommt von der Smartwatch des Nutzers: Antworte besonders knapp (1-3 kurze Sätze), sie wird auf der Uhr vorgelesen.');
   const sp = syncPromptText();
   if (sp) dyn.push(sp);
   return [{ type: 'text', text: personalityText() + '\n\n' + rules, cache_control: { type: 'ephemeral', ttl: '1h' } },
@@ -1184,11 +1187,11 @@ class VoiceOut {
 }
 
 /* ================= Ablauf ================= */
-async function submit(text, voice = false) {
+async function submit(text, voice = false, tag = '') {
   text = (text || '').trim();
   if (!text) return;
   stopSpeech();
-  addMsg('user', text);
+  addMsg('user', tag + text);
   if (voice) hint('');
   // im Anruf: Verabschiedung beendet das Gespräch
   if (inCall && /\b(tschüss|tschau|ciao|auf wiederhören|bis später|bis dann|das war'?s|das war es|das wär'?s|leg auf|auflegen|nichts mehr|ende)\b|^(danke|nein danke|nein)[.! ]*$/i.test(text)) {
@@ -1524,3 +1527,34 @@ document.addEventListener('visibilitychange', async () => {
   try { if ((await Updater.canInstall()).allowed) { const p = pendingUpdate; installUpdate(p.tag, p.url, p.label, p.btn); } } catch {}
 });
 checkAppUpdate();
+
+/* ================= Nova-Uhr (Wear OS) ================= */
+// Die Uhr schickt Fragen ans Handy; beantwortet wird mit dem normalen Gehirn (PC, Claude, Gemini).
+// Läuft die App nicht, fragt die Uhr Claude selbst – dafür bekommt sie hier Key, Name, Persönlichkeit und Gedächtnis.
+function wearSyncSoon() { if (!NovaWear) return; clearTimeout(wearTimer); wearTimer = setTimeout(wearSync, 1500); }
+function wearSync() {
+  if (!NovaWear) return;
+  const c = { key: cfg.key || '', name: cfg.name || 'Nova', city: cfg.city || '', fast: cfg.fast || '', strong: cfg.strong || '',
+    personality: personalityText(), memory: syncPromptText(), ts: Date.now() };
+  NovaWear.syncConfig({ json: JSON.stringify(c) }).catch(() => {});
+}
+async function answerWatch(e) {
+  const cap = [];
+  wearCap = cap;
+  let error = false;
+  try { await submit(String(e.text || ''), false, '⌚ '); }
+  catch (err) { error = true; cap.push({ isConnected: true, textContent: friendly(err) || 'Fehler auf dem Handy.' }); }
+  finally { wearCap = null; }
+  const live = cap.filter(d => d.isConnected);
+  const text = live.map(d => (d.firstChild && d.firstChild.nodeType === 3 ? d.firstChild.textContent : d.textContent) || '').join('\n').trim();
+  error = error || (!!live.length && live.every(d => d.classList && d.classList.contains('err')));
+  NovaWear.reply({ node: e.node, id: e.id, text: text || 'Dazu habe ich gerade keine Antwort, Sir.', error }).catch(() => {});
+}
+if (NovaWear) {
+  NovaWear.addListener('ask', e => {
+    NovaWear.ack({ node: e.node, id: e.id }).catch(() => {});
+    wearQ = wearQ.then(() => answerWatch(e)).catch(() => {});
+  });
+  setTimeout(wearSync, 3000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) wearSyncSoon(); });
+}
