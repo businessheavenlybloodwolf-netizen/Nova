@@ -13,13 +13,13 @@ das Tablet ist Bildschirm, Mikrofon und Lautsprecher.
 | `python nova_tablet.py abspecken` | zeigt, was abgeschaltet würde (ändert nichts) |
 | `python nova_tablet.py abspecken --ja` | schaltet Ballast-Apps ab, Animationen kürzer |
 | `python nova_tablet.py zurueck` | schaltet alles wieder ein |
-| `python nova_tablet.py installieren` | neueste Nova.apk von GitHub installieren und starten |
+| `python nova_tablet.py installieren` | App „Nova Tablet“ (NovaTablet.apk) von GitHub installieren |
 
 Abschalten löscht nichts (`pm disable-user`). System, Tastatur, WebView sowie Google-Spracherkennung
 und -Sprachausgabe sind geschützt, weil Nova sie braucht. Fehlt `adb`, lädt das Skript es von Google.
 
-Welche Nova-Fassung passt, sagt `pruefen`: Android 7+ → normale App; Android 5/6 → leichte Tablet-App;
-Android 4.x → sehr schlanke Oberfläche oder neues System (Custom-ROM, abhängig vom Modell).
+`pruefen` sagt, ob das Tablet passt: ab Android 5 läuft die App „Nova Tablet“, Android 4.x braucht ein
+neueres System (Custom-ROM, abhängig vom Modell).
 
 ## Tablet-Version von Nova (mit Train-Sim-World-Fahrpult)
 
@@ -56,7 +56,13 @@ Live-Fahrdaten. Die Stimme bleibt am PC. Ohne angeschlossenes Tablet verhält si
 Für jeden Wert werden mehrere mögliche Datenpfade probiert. Teile, die die Schnittstelle nicht haben,
 können keine Daten liefern; das Tablet zeigt dann, welche Teile gefunden wurden.
 
-Einrichten: Nova am PC starten, Tablet per USB, dann `python nova_tablet.py einrichten`.
+Einrichten: Nova am PC starten, Tablet per USB, dann `python nova_tablet.py einrichten`. Das installiert die
+App **„Nova Tablet“** (NovaTablet.apk aus dem Release, eigene App-ID `de.nova.tablet`, ersetzt nicht die
+Handy-App), koppelt sie und startet sie. Die App läuft im Vollbild ohne Browserleiste, hält den Bildschirm an,
+spielt Novas Antworten ohne Antippen ab und nutzt die Spracherkennung von Android. Ohne PC zeigt sie
+„Warte auf Nova am PC“ und verbindet sich von selbst, sobald Nova läuft. Über die Home-Taste lässt sie sich als
+Startbildschirm wählen, dann startet sie nach jedem Einschalten von selbst. Die Oberfläche selbst kommt von
+Nova am PC und passt deshalb immer zur PC-Version. Notlösung ohne App: `einrichten --browser`.
 Train Sim World mit der Startoption `-HTTPAPI` starten (Steam/Epic → Eigenschaften → Startoptionen).
 
 Liefert ein Zug andere Datenpfade: `/phone/tablet/tsw/scan` (am Tablet bzw. per adb, mit Schlüssel) zeigt,

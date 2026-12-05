@@ -160,7 +160,26 @@
     rec.onend = function () { rec = null; $('mic').className = ''; $('fab').className = ''; if (!busy) setOrb(''); };
     try { rec.start(); } catch (e) { rec = null; $('mic').className = ''; $('fab').className = ''; setOrb(''); }
   }
-  if (SR) { $('mic').style.display = ''; $('mic').onclick = listenVoice; $('fab').onclick = listenVoice; }
+  // In der Nova-Tablet-App: Spracherkennung von Android statt der des Browsers
+  var NA = window.NovaApp, appRec = false;
+  function micOff() { appRec = false; $('mic').className = ''; $('fab').className = ''; if (!busy) setOrb(''); }
+  if (NA) {
+    document.documentElement.className += ' inapp';
+    window.novaAppBack = function () { show('nova', true); };
+    window.novaAppSpeech = function (t) { micOff(); ask(t); };
+    window.novaAppSpeechEnd = function () { if (appRec) micOff(); };
+    window.novaAppSpeechState = function () { setOrb('listening'); };
+  }
+  if (NA && NA.speechAvailable()) {
+    SR = SR || 1;                               // Mikrofon-Knöpfe zeigen (Erkennung macht die App)
+    listenVoice = function () {
+      if (appRec) { NA.stopListen(); micOff(); return; }
+      stopAudio(); appRec = true;
+      $('mic').className = 'on'; $('fab').className = 'on'; setOrb('listening');
+      NA.listen();
+    };
+    $('mic').style.display = ''; $('mic').onclick = listenVoice; $('fab').onclick = listenVoice;
+  } else if (SR) { $('mic').style.display = ''; $('mic').onclick = listenVoice; $('fab').onclick = listenVoice; }
 
   // ---------- Steuern: Hebel per Touch ----------
   var sendT = {}, lastSent = {};

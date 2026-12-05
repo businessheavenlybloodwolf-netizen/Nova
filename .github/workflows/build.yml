@@ -266,6 +266,60 @@ jobs:
       - name: Uhr-APK ans Release hängen
         run: gh release upload "${{ needs.build.outputs.tag }}" NovaWatch.apk --clobber --repo "${{ github.repository }}"
 
+  # Eigene App fürs Nova-Tablet (NovaTablet.apk, Android 5+). Getrennt von der Handy-App (andere App-ID).
+  tablet-app:
+    if: "!contains(github.event.head_commit.message, '[skip release]')"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+
+      - name: Tablet-APK bauen
+        working-directory: tablet-app
+        run: |
+          mkdir -p ~/.android
+          cp ../android-app/nova-debug.keystore ~/.android/debug.keystore   # feste Signatur, damit Updates drüber installieren
+          gradle assembleDebug --no-daemon --stacktrace -PnovaVersion="v1.0.${{ github.run_number }}"
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/NovaTablet.apk"
+          ls -la "$GITHUB_WORKSPACE/NovaTablet.apk"
+
+      - name: APK prüfen (App-ID, Android 5+)
+        run: |
+          AAPT=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)aapt
+          "$AAPT" dump badging NovaTablet.apk | tee badging.txt | head -5
+          grep -q "package: name='de.nova.tablet'" badging.txt
+          grep -q "sdkVersion:'21'" badging.txt
+
+      - name: Tablet-APK als Test-Build speichern
+        uses: actions/upload-artifact@v4
+        with:
+          name: NovaTablet-apk
+          path: |
+            NovaTablet.apk
+            tablet/nova_tablet.py
+          retention-days: 7
+
+  tablet-app-release:
+    needs: [build, tablet-app]
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || github.event_name == 'release'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: NovaTablet-apk
+      - name: Tablet-App und Tablet-Werkzeug ans Release hängen
+        run: gh release upload "${{ needs.build.outputs.tag }}" NovaTablet.apk tablet/nova_tablet.py --clobber --repo "${{ github.repository }}"
+
   # ETS2/ATS-Telemetrie-Plugin für die Tablet-Version (RenCloud/scs-sdk-plugin, MIT; baut auf dem SCS-SDK auf).
   # Prüft vorher, dass Nova (ets2.py) die Daten an denselben Stellen liest, an die das Plugin sie schreibt.
   ets2-plugin:
