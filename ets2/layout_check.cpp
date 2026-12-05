@@ -50,6 +50,7 @@ int main() {
     F("truckBrand", config_s.truckBrand)
     F("truckName", config_s.truckName)
     F("cargo", config_s.cargo)
+    F("cityDstId", config_s.cityDstId)
     F("cityDst", config_s.cityDst)
     F("compDst", config_s.compDst)
     F("citySrc", config_s.citySrc)

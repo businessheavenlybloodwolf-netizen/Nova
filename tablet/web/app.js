@@ -380,17 +380,24 @@
   }
   function drawMap() {
     if (!ctx || view !== 'navi') return;
-    var W = canvas.clientWidth, H = canvas.clientHeight;
-    if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+    // gestochen scharf auf hochauflösenden Displays: Zeichenfläche in echten Bildschirmpixeln
+    var W = canvas.clientWidth, H = canvas.clientHeight, dpr = Math.min(window.devicePixelRatio || 1, 3);
+    if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+      canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.imageSmoothingEnabled = true; if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
     ctx.fillStyle = '#0b1020'; ctx.fillRect(0, 0, W, H);
     if (!T) { $('mapMsg').textContent = 'Warte auf Euro Truck Simulator …'; return; }
     var info = mapInfo();
     // ohne Karte: eigenes Raster, 1 Pixel = scale Meter
     if (!info) info = { x1: T.x - 32768, x2: T.x + 32768, y1: T.z - 32768, y2: T.z + 32768, maxZoom: 9, minZoom: 0, none: true };
-    var maxZ = info.maxZoom + 2;
-    if (zoom === null) zoom = Math.max(info.minZoom || 0, info.none ? 8 : info.maxZoom);
+    // Kacheln eine Stufe feiner laden, als angezeigt wird, wenn das Display mehr Pixel hat (dpr 2 -> +1)
+    var extra = Math.max(0, Math.round(Math.log(dpr) / Math.LN2));
+    var maxZ = info.maxZoom + 1;
+    if (zoom === null) zoom = Math.max(info.minZoom || 0, info.none ? 8 : info.maxZoom - extra);
     zoom = Math.max(info.minZoom || 0, Math.min(maxZ, zoom));
-    var tz = Math.min(zoom, info.maxZoom), sc = Math.pow(2, zoom - tz), ts = 256 * sc;
+    var tz = Math.min(zoom + extra, info.maxZoom), sc = Math.pow(2, zoom - tz), ts = 256 * sc;
     var c = w2p(info, T.x, T.z, zoom);
     if (follow) { panX = 0; panY = 0; }
     var ox = c[0] + panX - W / 2, oy = c[1] + panY - H / 2;   // Pixel der Gesamtkarte oben links im Bild
@@ -401,7 +408,8 @@
           var im = tile(T.map.game, tz, tx, ty);
           if (im) ctx.drawImage(im, Math.round(tx * ts - ox), Math.round(ty * ts - oy), Math.ceil(ts), Math.ceil(ts));
         }
-      $('mapMsg').textContent = '';
+      $('mapMsg').textContent = T.map && T.map.dest_missing
+        ? 'Ziel nicht auf der Karte: Städteliste fehlt (ts-map: „Generate City List“ anhaken, dann karte nochmal)' : '';
     } else {
       ctx.strokeStyle = '#16213d'; ctx.lineWidth = 1;
       var g = 256; for (var gx = -((ox % g) + g) % g; gx < W; gx += g) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke(); }
@@ -417,6 +425,35 @@
       }
       var cur = w2p(info, T.x, T.z, zoom); ctx.lineTo(cur[0] - ox, cur[1] - oy); ctx.stroke();
     }
+    // Ziel des Auftrags: Markierung, gestrichelte Linie dorthin, Pfeil am Rand, wenn es außerhalb liegt
+    var dest = !info.none && T.map && T.map.dest;
+    if (dest) {
+      var dp = w2p(info, dest.x, dest.z, zoom), lp = w2p(info, T.x, T.z, zoom);
+      var dx = dp[0] - ox, dy = dp[1] - oy, lx = lp[0] - ox, ly = lp[1] - oy;
+      if (ctx.setLineDash) ctx.setLineDash([12, 10]);
+      ctx.strokeStyle = 'rgba(255,196,64,.85)'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(dx, dy); ctx.stroke();
+      if (ctx.setLineDash) ctx.setLineDash([]);
+      var m = 34, inside = dx > m && dx < W - m && dy > m + 90 && dy < H - m;
+      if (inside) {
+        ctx.fillStyle = '#ffc440'; ctx.strokeStyle = '#02030a'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(dx, dy - 22, 13, Math.PI * 0.85, Math.PI * 0.15, false); ctx.lineTo(dx, dy); ctx.closePath();
+        ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#02030a'; ctx.beginPath(); ctx.arc(dx, dy - 22, 5, 0, 7); ctx.fill();
+        mapLabel(dest.name, dx + 18, dy - 22);
+      } else {
+        // Pfeil am Bildrand in Richtung Ziel
+        var ang = Math.atan2(dy - ly, dx - lx), cx = W / 2, cy = (H + 90) / 2;
+        var rx = (W / 2 - m), ry = ((H - 90) / 2 - m), k = Math.min(Math.abs(rx / Math.cos(ang) || 1e9), Math.abs(ry / Math.sin(ang) || 1e9));
+        var ex = cx + Math.cos(ang) * k, ey = cy + Math.sin(ang) * k;
+        ctx.save(); ctx.translate(ex, ey); ctx.rotate(ang);
+        ctx.fillStyle = '#ffc440'; ctx.strokeStyle = '#02030a'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(18, 0); ctx.lineTo(-12, -13); ctx.lineTo(-6, 0); ctx.lineTo(-12, 13); ctx.closePath();
+        ctx.fill(); ctx.stroke(); ctx.restore();
+        var tx2 = ex - Math.cos(ang) * 40, ty2 = ey - Math.sin(ang) * 30;
+        mapLabel(dest.name, Math.max(8, Math.min(W - 200, tx2 - 40)), ty2, true);
+      }
+    }
     // Lkw als Pfeil: Richtung aus der Bewegung (verlässlich), im Stand die letzte bekannte
     if (trail.length > 1 && T.speed > 4) {
       var a = trail[trail.length - 2], b = { x: T.x, z: T.z };
@@ -427,6 +464,13 @@
     ctx.fillStyle = '#3affc8'; ctx.strokeStyle = '#02030a'; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.moveTo(0, -20); ctx.lineTo(14, 16); ctx.lineTo(0, 8); ctx.lineTo(-14, 16); ctx.closePath();
     ctx.fill(); ctx.stroke(); ctx.restore();
+  }
+  function mapLabel(text, x, y, small) {
+    if (!text) return;
+    ctx.font = (small ? '600 15px' : '600 18px') + ' sans-serif';
+    var w = ctx.measureText(text).width + 14;
+    ctx.fillStyle = 'rgba(2,3,10,.82)'; ctx.fillRect(x, y - 13, w, 26);
+    ctx.fillStyle = '#ffc440'; ctx.textBaseline = 'middle'; ctx.fillText(text, x + 7, y);
   }
   $('mZoomIn').onclick = function () { zoom = (zoom || 0) + 1; panX *= 2; panY *= 2; drawMap(); };
   $('mZoomOut').onclick = function () { zoom = (zoom || 1) - 1; panX /= 2; panY /= 2; drawMap(); };

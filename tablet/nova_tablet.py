@@ -423,7 +423,8 @@ def karte(a):
     info = next((p for p in (src / "TileMapInfo.json", src / "Tiles" / "TileMapInfo.json", src / "tiles" / "TileMapInfo.json") if p.is_file()), None)
     tiles = next((p for p in (src / "Tiles", src / "tiles") if p.is_dir()), None)
     if not info or not tiles:
-        sys.exit("Im Ordner fehlen Tiles/ und/oder TileMapInfo.json (in ts-map: Export -> Tile map, 'TileMapInfo' anhaken).")
+        sys.exit("Im Ordner fehlen Tiles/ und/oder TileMapInfo.json (in ts-map: 'Export as Web Tile Map',"
+                 " dort 'Generate Tiles' und 'Generate TileMap Info' anhaken).")
     j = json.loads(info.read_text(encoding="utf-8-sig"))
     if not all(k in j for k in ("x1", "x2", "y1", "y2")):
         sys.exit("TileMapInfo.json hat nicht das erwartete Format (x1, x2, y1, y2).")
@@ -432,8 +433,22 @@ def karte(a):
         shutil.rmtree(dst)
     shutil.copytree(tiles, dst / "Tiles")
     shutil.copy2(info, dst / "TileMapInfo.json")
+    city = next((p for p in (src / "Cities.json", tiles / "Cities.json", info.parent / "Cities.json") if p.is_file()), None)
+    if city:
+        shutil.copy2(city, dst / "Cities.json")
     n = sum(1 for _ in (dst / "Tiles").rglob("*.png"))
     print(f"Karte übernommen: {n} Kacheln, Zoom bis {j.get('maxZoom', '?')} -> {dst}")
+    if city:
+        print("Städteliste übernommen: Das Ziel deines Auftrags wird auf der Karte markiert.")
+    else:
+        print("Ohne Städteliste: keine Ziel-Markierung. In ts-map beim Export 'Generate City List'"
+              " (und 'Localized Names') anhaken und nochmal exportieren.")
+    try:
+        if int(j.get("maxZoom", 0)) < 8:
+            print(f"Tipp: Zoom bis {j.get('maxZoom')} wirkt beim Reinzoomen pixelig. Schärfer wird es mit"
+                  " 'End' = 8 oder 9 beim Export (dauert länger und braucht mehr Platz).")
+    except (TypeError, ValueError):
+        pass
     print("Auf dem Tablet unter NAVI sichtbar (Nova muss nicht neu starten).")
 
 

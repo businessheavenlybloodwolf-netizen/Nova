@@ -3607,6 +3607,12 @@ async def tablet_truck():
     out = {**s, "coach": coach_info()}
     if s.get("connected"):
         out["map"] = truck_map(s.get("ats"))
+        if s.get("job") and out["map"]["ok"]:                # Ziel-Markierung (Städteliste aus ts-map)
+            dest = ets2_mod.find_city(DATA_DIR, s.get("ats"), s.get("dst_city"), s.get("dst_city_id"))
+            if dest:
+                out["map"]["dest"] = dest
+            else:
+                out["map"]["dest_missing"] = bool(s.get("dst_city"))
     return JSONResponse(out)
 
 
