@@ -147,7 +147,7 @@ def pruefen(_):
         "Hersteller": prop("ro.product.manufacturer"), "Modell": prop("ro.product.model"),
         "Gerätename": prop("ro.product.device"), "Android": prop("ro.build.version.release"), "SDK": s,
         "Prozessor": prop("ro.product.cpu.abi"), "Kerne": sh("nproc 2>/dev/null || ls -d /sys/devices/system/cpu/cpu[0-9]* | wc -l"),
-        "RAM": " / ".join(m.split(":", 1)[1].strip() for m in mem if ":" in m),
+        "RAM (gesamt / frei)": " / ".join(m.split(":", 1)[1].strip() for m in mem if ":" in m),
         "Speicher /data": sh("df /data | tail -1"), "Bildschirm": sh("wm size 2>/dev/null"),
         "WebView": sh("dumpsys webviewupdate 2>/dev/null | grep -i 'current webview package' ") or "unbekannt",
         "Bootloader entsperrbar (OEM)": prop("sys.oem_unlock_allowed") or prop("ro.oem_unlock_supported") or "unbekannt",
@@ -160,11 +160,12 @@ def pruefen(_):
         print(f"{k:30} {v}")
     print("\n=== Was geht damit ===")
     if s >= 24:
-        print("Android 7+: die normale Nova-App läuft. Tablet-Modus + Abspecken reicht.")
+        print("Android 7+: Tablet-Version per USB läuft, die Handy-App ginge auch. Abspecken reicht.")
     elif s >= 21:
-        print("Android 5/6: die aktuelle Nova-App ist zu neu -> leichte Tablet-App nötig (baue ich).")
+        print("Android 5/6: Tablet-Version per USB läuft (im Browser). Abspecken macht es flüssiger.")
     else:
-        print("Android 4.x oder älter: nur eine sehr schlanke Nova-Oberfläche; hier lohnt ggf. ein neues System (Custom-ROM).")
+        print("Android 4.x oder älter: keine USB-Verbindung möglich (adb reverse erst ab Android 5)"
+              " -> hier hilft ein neueres System (Custom-ROM, je nach Modell).")
     print(f"\n{len(alle)} Apps, davon {len(dritt)} selbst installiert, {len(ballast)} bekannter Ballast.")
     bericht = HERE / f"bericht_{info['Modell'].replace(' ', '_') or 'tablet'}.json"
     bericht.write_text(json.dumps({"info": info, "apps": alle, "selbst_installiert": sorted(dritt),
