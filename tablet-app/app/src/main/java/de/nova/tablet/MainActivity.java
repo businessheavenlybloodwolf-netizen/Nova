@@ -34,14 +34,15 @@ import java.util.ArrayList;
 
 /**
  * Nova Tablet: Vollbild-App für das Nova-Terminal.
- * Redet nur über 127.0.0.1 – das ist per USB-Kabel (adb reverse) mit Nova am PC verbunden.
+ * Verbindung zu Nova am PC: zuerst per USB-Kabel (127.0.0.1 über adb reverse), sonst per WLAN im Heimnetz
+ * oder über Tailscale aus einem anderen Netz – je nachdem, was beim Koppeln eingeschaltet war.
  * Die Oberfläche kommt von Nova am PC, damit sie immer zur PC-Version passt.
  * Dazu kommen Dinge, die eine Webseite nicht kann: Vollbild, Bildschirm bleibt an,
  * Sprachausgabe ohne Antippen, Spracherkennung von Android, Warte-Bildschirm ohne PC,
  * und die App kann als Startbildschirm gewählt werden.
  */
 public class MainActivity extends Activity {
-    private static final String PREFIX = "http://127.0.0.1:";
+    private static final String USB = "http://127.0.0.1:";
     private static final int REQ_MIC = 7;
 
     private WebView web;
@@ -50,6 +51,7 @@ public class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean pageShown = false;
     private boolean probing = false;
+    private String current = null;                 // Basis-Adresse der gerade benutzten Verbindung
     private SpeechRecognizer recognizer;
     private boolean wantListen = false;
 
@@ -75,7 +77,7 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, String url) {
-                return !url.startsWith(PREFIX);          // nichts außer Nova öffnen
+                return current == null || !url.startsWith(current);    // nichts außer Nova öffnen
             }
 
             @Override
@@ -113,19 +115,38 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Kopplung vom PC: nova_tablet.py einrichten schickt die Adresse samt Schlüssel. */
+    /** Kopplung vom PC: nova_tablet.py einrichten schickt die Adressen (USB, WLAN, Tailscale) samt Schlüssel. */
     private boolean takePairing(Intent i) {
         if (i == null) return false;
-        String url = i.getStringExtra("url");
+        String usb = i.getStringExtra("url");
         Uri d = i.getData();
-        if (url == null && d != null) url = d.toString();
-        if (url == null || !url.startsWith(PREFIX) || !url.contains("t=")) return false;
-        prefs.edit().putString("url", url).apply();
+        if (usb == null && d != null) usb = d.toString();
+        if (usb == null || !usb.startsWith(USB) || !usb.contains("#t=")) return false;
+        StringBuilder all = new StringBuilder(usb);
+        String more = i.getStringExtra("urls");
+        if (more != null) {
+            for (String u : more.split("\\|")) {
+                u = u.trim();
+                if (u.startsWith("http://") && u.contains("#t=") && !u.equals(usb)) all.append('\n').append(u);
+            }
+        }
+        prefs.edit().putString("urls", all.toString()).remove("url").apply();
         return true;
     }
 
+    private String[] urls() {
+        String all = prefs.getString("urls", prefs.getString("url", null));
+        return all == null ? null : all.split("\n");
+    }
+
     private String url() {
-        return prefs.getString("url", null);
+        String[] u = urls();
+        return u == null ? null : u[0];
+    }
+
+    private static String base(String u) {
+        int i = u.indexOf('/', u.indexOf("://") + 3);
+        return i < 0 ? u : u.substring(0, i);
     }
 
     private void start() {
@@ -136,49 +157,51 @@ public class MainActivity extends Activity {
             return;
         }
         if (!pageShown) {
-            showStatus("Nova Tablet\n\nVerbinde mit Nova am PC (USB) …");
+            showStatus("Nova Tablet\n\nVerbinde mit Nova am PC …");
             probe();
         }
     }
 
     private void lost() {
         pageShown = false;
+        current = null;
+        String[] u = urls();
         showStatus("Nova Tablet\n\nKeine Verbindung zum PC.\n\n"
-                + "USB-Kabel stecken lassen und Nova am PC starten –\ndas Tablet verbindet sich dann von selbst.");
+                + (u != null && u.length > 1
+                   ? "USB-Kabel anstecken oder WLAN/Tailscale einschalten und Nova am PC starten –\n"
+                   : "USB-Kabel stecken lassen und Nova am PC starten –\n")
+                + "das Tablet verbindet sich dann von selbst.");
         probe();
     }
 
-    /** Prüft im Hintergrund, ob Nova am PC über das Kabel erreichbar ist; lädt dann die Oberfläche. */
+    /** Prüft im Hintergrund alle gekoppelten Wege (USB zuerst) und lädt die Oberfläche über den ersten, der antwortet. */
     private void probe() {
         if (probing) return;
         probing = true;
-        final String u = url();
+        final String[] all = urls();
         new Thread(new Runnable() {
             public void run() {
-                int code = -1;
-                try {
-                    String base = u.substring(0, u.indexOf("/", PREFIX.length()));
-                    String tok = u.substring(u.indexOf("t=") + 2);
-                    HttpURLConnection c = (HttpURLConnection) new URL(base + "/phone/tablet/ping").openConnection();
-                    c.setConnectTimeout(2500);
-                    c.setReadTimeout(4000);
-                    c.setRequestProperty("x-nova-token", tok);
-                    code = c.getResponseCode();
-                    c.disconnect();
-                } catch (Exception ignored) {
+                String ok = null;
+                boolean denied = false;
+                for (String u : all) {
+                    int code = ping(u);
+                    if (code == 200) { ok = u; break; }
+                    if (code == 401 || code == 403) denied = true;
                 }
-                final int res = code;
+                final String found = ok;
+                final boolean refused = denied;
                 ui.post(new Runnable() {
                     public void run() {
                         probing = false;
-                        if (res == 200) {
+                        if (found != null) {
                             pageShown = true;
-                            web.loadUrl(u);
+                            current = base(found);
+                            web.loadUrl(found);
                             status.setVisibility(View.GONE);
                         } else {
-                            if (res == 401 || res == 403) {
+                            if (refused) {
                                 showStatus("Nova Tablet\n\nDer PC kennt dieses Tablet nicht mehr.\n\n"
-                                        + "Am PC nochmal ausführen:\npython nova_tablet.py einrichten");
+                                        + "Tablet per USB anschließen und am PC nochmal ausführen:\npython nova_tablet.py einrichten");
                             }
                             ui.postDelayed(new Runnable() {
                                 public void run() { if (!pageShown) probe(); }
@@ -188,6 +211,22 @@ public class MainActivity extends Activity {
                 });
             }
         }).start();
+    }
+
+    private static int ping(String u) {
+        try {
+            String tok = u.substring(u.indexOf("#t=") + 3);
+            HttpURLConnection c = (HttpURLConnection) new URL(base(u) + "/phone/tablet/ping").openConnection();
+            boolean usb = u.startsWith(USB);
+            c.setConnectTimeout(usb ? 2000 : 4000);
+            c.setReadTimeout(usb ? 4000 : 8000);
+            c.setRequestProperty("x-nova-token", tok);
+            int code = c.getResponseCode();
+            c.disconnect();
+            return code;
+        } catch (Exception e) {
+            return -1;
+        }
     }
 
     private void showStatus(String text) {
@@ -318,6 +357,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void stopListen() {
             ui.post(new Runnable() { public void run() { stopListening(); } });
+        }
+
+        @JavascriptInterface
+        public void reconnect() {
+            ui.post(new Runnable() { public void run() { if (pageShown) lost(); } });
         }
 
         @JavascriptInterface

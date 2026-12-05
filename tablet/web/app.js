@@ -105,9 +105,15 @@
     clearTimeout(coachTimer);
     coachTimer = setTimeout(function () { c.style.display = 'none'; }, 7000);
   }
+  var listenFails = 0;
   function listen() {
     req('GET', '/phone/tablet/events?after=' + after + '&wait=20', null, 28000, function (err, j) {
-      if (err || !j) { setTimeout(listen, 2000); return; }
+      if (err || !j) {
+        // In der App: nach mehreren Fehlschlägen neu verbinden (z. B. vom WLAN zurück aufs USB-Kabel)
+        if (++listenFails >= 3 && window.NovaApp && window.NovaApp.reconnect) { window.NovaApp.reconnect(); return; }
+        setTimeout(listen, 2000); return;
+      }
+      listenFails = 0;
       if (j.last < after) after = j.last;              // Nova am PC wurde neu gestartet
       for (var i = 0; i < j.events.length; i++) {
         var e = j.events[i];

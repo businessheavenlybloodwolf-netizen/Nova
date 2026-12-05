@@ -25,10 +25,23 @@ neueres System (Custom-ROM, abhängig vom Modell).
 
 Eine eigene Oberfläche nur fürs Tablet (`tablet/web/`), getrennt von Handy-App und Desktop.
 
-**Nur per USB-Kabel:** Nova öffnet dafür einen eigenen Zugang ausschließlich auf `127.0.0.1:8771`
-und reicht ihn mit `adb reverse` übers Kabel ans Tablet durch. Übers WLAN ist die Tablet-Version nicht
-erreichbar (auch nicht über den Handy-Zugang). Nova hält die Kabelverbindung selbst: Abziehen, Anstecken
+**Per USB-Kabel (Standard):** Nova öffnet dafür einen eigenen Zugang auf `127.0.0.1:8771` und reicht ihn
+mit `adb reverse` übers Kabel ans Tablet durch. Nova hält die Kabelverbindung selbst: Abziehen, Anstecken
 oder ein Neustart des Tablets sind kein Problem. Braucht Android 5 oder neuer auf dem Tablet.
+
+**Zusätzlich per WLAN (wahlweise):** `python nova_tablet.py einrichten --wlan` (einmal per Kabel) öffnet
+einen zweiten Tablet-Zugang auf Port 8772. Dort gibt es nur die Tablet-Seiten und nur mit dem
+Kopplungsschlüssel, PC-Einstellungen und Handy-Zugang sind darüber nicht erreichbar.
+- **Im selben Netz:** direkt über die IP des PCs.
+- **Aus einem anderen Netz:** über [Tailscale](https://tailscale.com) (kostenlos, privates verschlüsseltes
+  Netz, keine Portfreigabe im Router). Tailscale auf PC und Tablet installieren, mit demselben Konto
+  anmelden, dann `einrichten --wlan` nochmal ausführen. Dabei kommt die Tailscale-Adresse dazu. Ob die
+  Tailscale-App auf dem Tablet läuft, hängt von dessen Android-Version ab.
+- Die App probiert der Reihe nach USB → Heimnetz → Tailscale und nimmt den ersten Weg, der antwortet.
+  Reißt die Verbindung ab, sucht sie von selbst neu.
+- Zurück zu nur USB: `einrichten --nur-usb`. Ein neuer Schlüssel (alte Kopplungen ungültig) entsteht über
+  `POST /tablet/enable {"new_token": true}`.
+- Windows fragt beim ersten Mal evtl. nach der Firewall: für Nova „Zugriff zulassen“ (private Netzwerke).
 
 - **NOVA**: mit Nova reden (Text oder Mikrofon, falls der Browser es kann). Nova antwortet mit Stimme vom PC.
   Das Gespräch ist eigenständig, Handy und PC sind nicht betroffen.
