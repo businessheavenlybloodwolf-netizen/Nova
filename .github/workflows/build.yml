@@ -348,7 +348,7 @@ jobs:
       - name: Einpacken
         shell: pwsh
         run: |
-          $exe = Get-ChildItem tsmap-src -Recurse -Filter *.exe | Where-Object { $_.FullName -match '\\bin\\Release' -and $_.Name -notmatch 'vshost' } | Select-Object -First 1
+          $exe = Get-ChildItem tsmap-src -Recurse -Filter *.exe | Where-Object { $_.FullName -match '\\bin\\(x64\\)?Release\\' -and $_.Name -match 'Canvas' -and $_.Name -notmatch 'vshost' } | Select-Object -First 1
           if (-not $exe) { throw "ts-map exe nicht gefunden" }
           Write-Host "Gebaut: $($exe.FullName)"
           New-Item -ItemType Directory ts-map | Out-Null
