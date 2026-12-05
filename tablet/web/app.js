@@ -105,9 +105,15 @@
     clearTimeout(coachTimer);
     coachTimer = setTimeout(function () { c.style.display = 'none'; }, 7000);
   }
+  var listenFails = 0;
   function listen() {
     req('GET', '/phone/tablet/events?after=' + after + '&wait=20', null, 28000, function (err, j) {
-      if (err || !j) { setTimeout(listen, 2000); return; }
+      if (err || !j) {
+        // In der App: nach mehreren Fehlschlägen neu verbinden (z. B. vom WLAN zurück aufs USB-Kabel)
+        if (++listenFails >= 3 && window.NovaApp && window.NovaApp.reconnect) { window.NovaApp.reconnect(); return; }
+        setTimeout(listen, 2000); return;
+      }
+      listenFails = 0;
       if (j.last < after) after = j.last;              // Nova am PC wurde neu gestartet
       for (var i = 0; i < j.events.length; i++) {
         var e = j.events[i];
@@ -160,7 +166,26 @@
     rec.onend = function () { rec = null; $('mic').className = ''; $('fab').className = ''; if (!busy) setOrb(''); };
     try { rec.start(); } catch (e) { rec = null; $('mic').className = ''; $('fab').className = ''; setOrb(''); }
   }
-  if (SR) { $('mic').style.display = ''; $('mic').onclick = listenVoice; $('fab').onclick = listenVoice; }
+  // In der Nova-Tablet-App: Spracherkennung von Android statt der des Browsers
+  var NA = window.NovaApp, appRec = false;
+  function micOff() { appRec = false; $('mic').className = ''; $('fab').className = ''; if (!busy) setOrb(''); }
+  if (NA) {
+    document.documentElement.className += ' inapp';
+    window.novaAppBack = function () { show('nova', true); };
+    window.novaAppSpeech = function (t) { micOff(); ask(t); };
+    window.novaAppSpeechEnd = function () { if (appRec) micOff(); };
+    window.novaAppSpeechState = function () { setOrb('listening'); };
+  }
+  if (NA && NA.speechAvailable()) {
+    SR = SR || 1;                               // Mikrofon-Knöpfe zeigen (Erkennung macht die App)
+    listenVoice = function () {
+      if (appRec) { NA.stopListen(); micOff(); return; }
+      stopAudio(); appRec = true;
+      $('mic').className = 'on'; $('fab').className = 'on'; setOrb('listening');
+      NA.listen();
+    };
+    $('mic').style.display = ''; $('mic').onclick = listenVoice; $('fab').onclick = listenVoice;
+  } else if (SR) { $('mic').style.display = ''; $('mic').onclick = listenVoice; $('fab').onclick = listenVoice; }
 
   // ---------- Steuern: Hebel per Touch ----------
   var sendT = {}, lastSent = {};

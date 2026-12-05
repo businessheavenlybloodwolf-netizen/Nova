@@ -13,22 +13,35 @@ das Tablet ist Bildschirm, Mikrofon und Lautsprecher.
 | `python nova_tablet.py abspecken` | zeigt, was abgeschaltet würde (ändert nichts) |
 | `python nova_tablet.py abspecken --ja` | schaltet Ballast-Apps ab, Animationen kürzer |
 | `python nova_tablet.py zurueck` | schaltet alles wieder ein |
-| `python nova_tablet.py installieren` | neueste Nova.apk von GitHub installieren und starten |
+| `python nova_tablet.py installieren` | App „Nova Tablet“ (NovaTablet.apk) von GitHub installieren |
 
 Abschalten löscht nichts (`pm disable-user`). System, Tastatur, WebView sowie Google-Spracherkennung
 und -Sprachausgabe sind geschützt, weil Nova sie braucht. Fehlt `adb`, lädt das Skript es von Google.
 
-Welche Nova-Fassung passt, sagt `pruefen`: Android 7+ → normale App; Android 5/6 → leichte Tablet-App;
-Android 4.x → sehr schlanke Oberfläche oder neues System (Custom-ROM, abhängig vom Modell).
+`pruefen` sagt, ob das Tablet passt: ab Android 5 läuft die App „Nova Tablet“, Android 4.x braucht ein
+neueres System (Custom-ROM, abhängig vom Modell).
 
 ## Tablet-Version von Nova (mit Train-Sim-World-Fahrpult)
 
 Eine eigene Oberfläche nur fürs Tablet (`tablet/web/`), getrennt von Handy-App und Desktop.
 
-**Nur per USB-Kabel:** Nova öffnet dafür einen eigenen Zugang ausschließlich auf `127.0.0.1:8771`
-und reicht ihn mit `adb reverse` übers Kabel ans Tablet durch. Übers WLAN ist die Tablet-Version nicht
-erreichbar (auch nicht über den Handy-Zugang). Nova hält die Kabelverbindung selbst: Abziehen, Anstecken
+**Per USB-Kabel (Standard):** Nova öffnet dafür einen eigenen Zugang auf `127.0.0.1:8771` und reicht ihn
+mit `adb reverse` übers Kabel ans Tablet durch. Nova hält die Kabelverbindung selbst: Abziehen, Anstecken
 oder ein Neustart des Tablets sind kein Problem. Braucht Android 5 oder neuer auf dem Tablet.
+
+**Zusätzlich per WLAN (wahlweise):** `python nova_tablet.py einrichten --wlan` (einmal per Kabel) öffnet
+einen zweiten Tablet-Zugang auf Port 8772. Dort gibt es nur die Tablet-Seiten und nur mit dem
+Kopplungsschlüssel, PC-Einstellungen und Handy-Zugang sind darüber nicht erreichbar.
+- Tablet und PC müssen im selben lokalen Netz sein (Heim-WLAN, Hotspot von PC/Tablet/Handy, Reise-Router,
+  LAN-Adapter), Internet ist nicht nötig. Zusätzliche Programme braucht es nicht. Stolperfallen: Windows stuft
+  neue Netze oft als „Öffentlich“ ein (dann auf „Privat“ stellen oder Nova für öffentliche Netze erlauben);
+  Gäste-, Hotel- und öffentliche WLANs trennen die Geräte oft voneinander.
+- Die App nimmt zuerst das USB-Kabel, sonst das WLAN. Reißt die Verbindung ab, verbindet sie sich von selbst
+  neu. Hat der PC inzwischen eine andere IP, findet die App ihn per Rundruf im WLAN (UDP, Port 8772). Nova
+  antwortet darauf nur mit dem Port, nie mit dem Schlüssel.
+- Zurück zu nur USB: `einrichten --nur-usb`. Ein neuer Schlüssel (alte Kopplungen ungültig) entsteht über
+  `POST /tablet/enable {"new_token": true}`.
+- Windows fragt beim ersten Mal evtl. nach der Firewall: für Nova „Zugriff zulassen“ (private Netzwerke).
 
 - **NOVA**: mit Nova reden (Text oder Mikrofon, falls der Browser es kann). Nova antwortet mit Stimme vom PC.
   Das Gespräch ist eigenständig, Handy und PC sind nicht betroffen.
@@ -56,7 +69,13 @@ Live-Fahrdaten. Die Stimme bleibt am PC. Ohne angeschlossenes Tablet verhält si
 Für jeden Wert werden mehrere mögliche Datenpfade probiert. Teile, die die Schnittstelle nicht haben,
 können keine Daten liefern; das Tablet zeigt dann, welche Teile gefunden wurden.
 
-Einrichten: Nova am PC starten, Tablet per USB, dann `python nova_tablet.py einrichten`.
+Einrichten: Nova am PC starten, Tablet per USB, dann `python nova_tablet.py einrichten`. Das installiert die
+App **„Nova Tablet“** (NovaTablet.apk aus dem Release, eigene App-ID `de.nova.tablet`, ersetzt nicht die
+Handy-App), koppelt sie und startet sie. Die App läuft im Vollbild ohne Browserleiste, hält den Bildschirm an,
+spielt Novas Antworten ohne Antippen ab und nutzt die Spracherkennung von Android. Ohne PC zeigt sie
+„Warte auf Nova am PC“ und verbindet sich von selbst, sobald Nova läuft. Über die Home-Taste lässt sie sich als
+Startbildschirm wählen, dann startet sie nach jedem Einschalten von selbst. Die Oberfläche selbst kommt von
+Nova am PC und passt deshalb immer zur PC-Version. Notlösung ohne App: `einrichten --browser`.
 Train Sim World mit der Startoption `-HTTPAPI` starten (Steam/Epic → Eigenschaften → Startoptionen).
 
 Liefert ein Zug andere Datenpfade: `/phone/tablet/tsw/scan` (am Tablet bzw. per adb, mit Schlüssel) zeigt,

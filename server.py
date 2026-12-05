@@ -2849,11 +2849,11 @@ async def phone_guard(request: Request, call_next):
     path = request.url.path
     srv_port = (request.scope.get("server") or (None, None))[1]
     on_lan_port = PHONE["port"] and srv_port == PHONE["port"]
-    # Tablet-Version: ausschließlich über den eigenen USB-Zugang (127.0.0.1, per "adb reverse" ans Kabel)
-    on_tablet_port = TABLET["port"] and srv_port == TABLET["port"]
+    # Tablet-Version: nur über die eigenen Tablet-Zugänge (USB per "adb reverse", WLAN falls eingeschaltet)
+    on_tablet_port = srv_port is not None and srv_port in (TABLET["port"], TABLET["wlan_port"])
     if path.startswith("/phone/tablet/") or path == "/phone/tablet":
         if not on_tablet_port:
-            return JSONResponse({"error": "nur per USB-Kabel"}, 404)
+            return JSONResponse({"error": "nur über den Tablet-Zugang"}, 404)
         if path.startswith("/phone/tablet/app"):
             return await call_next(request)             # die Seite selbst ist nicht geheim
         tok = request.headers.get("x-nova-token")
@@ -3054,13 +3054,16 @@ async def phone_app_file(name: str):
 
 # ---- Tablet-Version (eigenes Nova-Terminal mit Train-Sim-World-Fahrpult) ----
 # Eigenes Gespräch und eigene Ereignisse, getrennt von Handy-App und Desktop.
-# Nur per USB-Kabel: Nova lauscht dafür ausschließlich auf 127.0.0.1:TABLET_PORT, und "adb reverse"
-# reicht diesen Port übers Kabel ans Tablet durch (dort ebenfalls http://127.0.0.1:TABLET_PORT).
-# Übers WLAN ist die Tablet-Version nicht erreichbar.
+# Per USB-Kabel: Nova lauscht auf 127.0.0.1:TABLET_PORT, und "adb reverse" reicht diesen Port übers Kabel
+# ans Tablet durch (dort ebenfalls http://127.0.0.1:TABLET_PORT).
+# Per WLAN nur, wenn eingeschaltet (TABLET_WLAN=1): eigener Zugang auf TABLET_WLAN_PORT (0.0.0.0), dort gibt
+# es ausschließlich /phone/tablet/… und nur mit Kopplungsschlüssel. Ändert sich die IP des PCs, findet die
+# App Nova über eine Suche im WLAN wieder (UDP-Rundruf auf TABLET_WLAN_PORT, Antwort ohne Schlüssel).
 import tsw as tsw_mod
 TABLET_APP_DIR = BASE / "tablet" / "web"
 TABLET = {"conv": None, "events": [], "seq": 0, "cond": None, "job": None, "speaker": None,
-          "server": None, "port": None, "task": None, "usb": None, "devices": [], "usb_error": "", "last_seen": 0}
+          "server": None, "port": None, "task": None, "usb": None,
+          "wlan_server": None, "wlan_port": None, "wlan_task": None, "wlan_udp": None, "wlan_error": "", "devices": [], "usb_error": "", "last_seen": 0}
 TSW = tsw_mod.TSW(DATA_DIR / "tsw_paths.json")
 import ets2 as ets2_mod
 TRUCK = ets2_mod.Truck()                                     # Euro Truck Simulator 2 / American Truck Simulator
@@ -3150,18 +3153,83 @@ async def tablet_usb_start():
     return True, ""
 
 
+async def tablet_wlan_start():
+    """Zweiten Tablet-Zugang fürs WLAN öffnen (0.0.0.0, nur /phone/tablet/… mit Schlüssel)."""
+    if TABLET["wlan_server"] is not None:
+        return True, ""
+    import contextlib
+    import uvicorn
+    port = int(cfg("TABLET_WLAN_PORT") or 8772)
+    if not port_free(port, "0.0.0.0"):
+        TABLET["wlan_error"] = f"Port {port} ist belegt."
+        return False, TABLET["wlan_error"]
+    ucfg = uvicorn.Config(app, host="0.0.0.0", port=port, log_level="warning", log_config=None,
+                          http="h11" if FROZEN else "auto", ws="none", lifespan="off")
+    srv = uvicorn.Server(ucfg)
+    srv.capture_signals = contextlib.nullcontext
+    TABLET["wlan_server"], TABLET["wlan_port"], TABLET["wlan_error"] = srv, port, ""
+    TABLET["wlan_task"] = asyncio.create_task(srv.serve())
+    try:                                                 # Suche der App im WLAN beantworten
+        TABLET["wlan_udp"], _ = await asyncio.get_running_loop().create_datagram_endpoint(
+            lambda: _TabletFinder(port), local_addr=("0.0.0.0", port))
+    except OSError as e:
+        print("Tablet (WLAN-Suche):", e)
+    print(f"Tablet: per WLAN erreichbar unter http://{remote.lan_ip()}:{port}")
+    return True, ""
+
+
+class _TabletFinder(asyncio.DatagramProtocol):
+    """Antwortet auf "NOVA_TABLET?" mit dem Port – verrät keinen Schlüssel, nur dass hier Nova läuft."""
+    def __init__(self, port):
+        self.port, self.tr = port, None
+
+    def connection_made(self, tr):
+        self.tr = tr
+
+    def datagram_received(self, data, addr):
+        if data.strip() == b"NOVA_TABLET?" and self.tr is not None:
+            self.tr.sendto(f"NOVA_TABLET {self.port}".encode(), addr)
+
+
+async def tablet_wlan_stop():
+    srv, task = TABLET["wlan_server"], TABLET["wlan_task"]
+    TABLET["wlan_server"] = TABLET["wlan_port"] = TABLET["wlan_task"] = None
+    udp, TABLET["wlan_udp"] = TABLET.get("wlan_udp"), None
+    if udp is not None:
+        udp.close()
+    if srv is not None:
+        srv.should_exit = True
+        if task:
+            import contextlib
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(task, 5)
+
+
 async def tablet_startup():
     if cfg("TABLET_USB") == "1":
         ok, err = await tablet_usb_start()
         if not ok:
             print("Tablet (USB):", err)
+    if cfg("TABLET_WLAN") == "1":
+        ok, err = await tablet_wlan_start()
+        if not ok:
+            print("Tablet (WLAN):", err)
 
 
-def tablet_info():
+def tablet_info(net=False):
     port = TABLET["port"] or int(cfg("TABLET_PORT") or 8771)
     tok = cfg("TABLET_TOKEN")
+    frag = f"#t={tok}" if tok else ""
+    urls = [f"http://127.0.0.1:{port}/phone/tablet/app/{frag}"]          # Reihenfolge = Vorrang in der App
+    wlan = {"enabled": cfg("TABLET_WLAN") == "1", "running": TABLET["wlan_server"] is not None,
+            "port": TABLET["wlan_port"] or int(cfg("TABLET_WLAN_PORT") or 8772), "error": TABLET["wlan_error"],
+            "lan_ip": ""}
+    if net and wlan["running"]:
+        wlan["lan_ip"] = remote.lan_ip()
+        if wlan["lan_ip"]:
+            urls.append(f"http://{wlan['lan_ip']}:{wlan['port']}/phone/tablet/app/{frag}")
     return {"enabled": cfg("TABLET_USB") == "1", "running": TABLET["server"] is not None, "port": port,
-            "url": f"http://127.0.0.1:{port}/phone/tablet/app/" + (f"#t={tok}" if tok else ""),
+            "url": urls[0], "urls": urls, "wlan": wlan,
             "devices": TABLET["devices"], "usb_error": TABLET["usb_error"], "adb": adb_path(),
             "last_seen": int(TABLET["last_seen"]) if TABLET["last_seen"] else 0, "tsw": TSW.state}
 
@@ -3170,7 +3238,7 @@ def tablet_info():
 async def tablet_status(request: Request):
     if request_is_remote(request):
         return JSONResponse({"error": "nur am PC"}, 403)
-    return JSONResponse(tablet_info())
+    return JSONResponse(tablet_info(net=True))
 
 
 @app.post("/tablet/enable")
@@ -3178,12 +3246,24 @@ async def tablet_enable(request: Request):
     """Vom Einrichtungs-Werkzeug am PC aufgerufen: USB-Zugang einschalten (bleibt nach Neustarts an)."""
     if request_is_remote(request):
         return JSONResponse({"error": "nur am PC"}, 403)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
     vals = {"TABLET_USB": "1"}
-    if not cfg("TABLET_TOKEN"):
+    if "wlan" in data:                                   # WLAN ein/aus nur auf ausdrücklichen Wunsch
+        vals["TABLET_WLAN"] = "1" if data.get("wlan") else "0"
+    if not cfg("TABLET_TOKEN") or data.get("new_token"):
         vals["TABLET_TOKEN"] = remote.new_token()
     save_settings(vals)
     ok, err = await tablet_usb_start()
-    info = tablet_info()
+    if cfg("TABLET_WLAN") == "1":
+        wok, werr = await tablet_wlan_start()
+        if not wok:
+            print("Tablet (WLAN):", werr)
+    else:
+        await tablet_wlan_stop()
+    info = tablet_info(net=True)
     if not ok:
         info["error"] = err
     return JSONResponse(info)

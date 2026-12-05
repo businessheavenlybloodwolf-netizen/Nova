@@ -8,11 +8,11 @@ dann Entwickleroptionen -> "USB-Debugging" an, Tablet per USB anstecken, Abfrage
   python nova_tablet.py abspecken      zeigt, was abgeschaltet würde (ändert nichts)
   python nova_tablet.py abspecken --ja schaltet es wirklich ab (Liste wird gesichert)
   python nova_tablet.py zurueck        schaltet alles Abgeschaltete wieder ein
-  python nova_tablet.py installieren   Nova.apk (neueste Version von GitHub oder --apk DATEI) installieren
+  python nova_tablet.py installieren   App "Nova Tablet" (NovaTablet.apk, neueste von GitHub oder --apk DATEI) installieren
   python nova_tablet.py ets2           Lkw-Telemetrie-Plugin in Euro Truck Simulator 2 / ATS kopieren
   python nova_tablet.py karte ORDNER   mit ts-map erzeugte Straßenkarte (Tiles + TileMapInfo.json) übernehmen
-  python nova_tablet.py einrichten     Tablet-Version von Nova (mit Train-Sim-World-Fahrpult) per USB-Kabel
-                                       koppeln und öffnen – das Tablet redet danach nur übers Kabel mit dem PC
+  python nova_tablet.py einrichten     App "Nova Tablet" installieren (falls nötig), per USB-Kabel mit Nova
+                                       koppeln und starten (--wlan: zusätzlich per WLAN, --nur-usb: nur Kabel)
 
 Abschalten heißt "pm disable-user": nichts wird gelöscht, alles lässt sich mit "zurueck" oder einem
 Zurücksetzen auf Werkseinstellungen wiederherstellen. Root oder Bootloader werden nicht angefasst.
@@ -162,9 +162,9 @@ def pruefen(_):
         print(f"{k:30} {v}")
     print("\n=== Was geht damit ===")
     if s >= 24:
-        print("Android 7+: Tablet-Version per USB läuft, die Handy-App ginge auch. Abspecken reicht.")
+        print("Android 7+: App 'Nova Tablet' per USB läuft. Abspecken reicht.")
     elif s >= 21:
-        print("Android 5/6: Tablet-Version per USB läuft (im Browser). Abspecken macht es flüssiger.")
+        print("Android 5/6: App 'Nova Tablet' per USB läuft. Abspecken macht es flüssiger.")
     else:
         print("Android 4.x oder älter: keine USB-Verbindung möglich (adb reverse erst ab Android 5)"
               " -> hier hilft ein neueres System (Custom-ROM, je nach Modell).")
@@ -215,30 +215,50 @@ def zurueck(_):
     print("Alles wieder eingeschaltet.")
 
 
+APP = "de.nova.tablet"
+
+
+def release_download(name):
+    """Datei aus dem neuesten Nova-Release laden -> Pfad (liegt dann neben diesem Skript)."""
+    rel = json.load(urllib.request.urlopen(f"https://api.github.com/repos/{REPO}/releases/latest", timeout=30))
+    url = next((x["browser_download_url"] for x in rel["assets"] if x["name"] == name), None)
+    if not url:
+        sys.exit(f"Im neuesten Release ({rel.get('tag_name')}) ist keine {name}.")
+    dst = HERE / name
+    print("Lade", name, rel["tag_name"], "...")
+    dst.write_bytes(urllib.request.urlopen(url, timeout=300).read())
+    return dst
+
+
+def app_installiert():
+    return f"package:{APP}" in sh(f"pm list packages {APP}")
+
+
+def app_installieren(apk=None):
+    apk = Path(apk) if apk else release_download("NovaTablet.apk")
+    out = adb("install", "-r", str(apk))
+    print(out)
+    if "Success" not in out:
+        sys.exit("Installation fehlgeschlagen. Am Tablet evtl. 'Unbekannte Quellen' bzw. 'Über USB installieren' erlauben.")
+
+
 def installieren(a):
     verbinden()
-    apk = Path(a.apk) if a.apk else None
-    if not apk:
-        rel = json.load(urllib.request.urlopen(f"https://api.github.com/repos/{REPO}/releases/latest", timeout=30))
-        url = next((x["browser_download_url"] for x in rel["assets"] if x["name"] == "Nova.apk"), None)
-        if not url:
-            sys.exit("Im neuesten Release ist keine Nova.apk.")
-        apk = HERE / "Nova.apk"
-        print("Lade", rel["tag_name"], "...")
-        apk.write_bytes(urllib.request.urlopen(url, timeout=300).read())
-    print(adb("install", "-r", str(apk)))
-    print(sh("monkey -p de.nova.assistent -c android.intent.category.LAUNCHER 1"))
+    app_installieren(a.apk)
+    print(sh(f"monkey -p {APP} -c android.intent.category.LAUNCHER 1"))
+    print("Installiert. Jetzt mit Nova koppeln: python nova_tablet.py einrichten")
 
 
 def einrichten(a):
-    """USB-Zugang in Nova einschalten, Port übers Kabel durchreichen, Tablet-Seite auf dem Tablet öffnen."""
+    """USB-Zugang in Nova einschalten, Port übers Kabel durchreichen, App 'Nova Tablet' koppeln und starten."""
     verbinden()                                   # lädt adb bei Bedarf in den Nova-Datenordner
     if 0 < sdk() < 21:
         print("ACHTUNG: Android", prop("ro.build.version.release"), "kann keine Verbindung per 'adb reverse' "
               "(erst ab Android 5). Hier hilft nur ein neueres System auf dem Tablet.")
     nova = a.nova.rstrip("/")
     try:
-        r = urllib.request.Request(nova + "/tablet/enable", data=b"{}", method="POST",
+        body = {} if a.wlan is None else {"wlan": a.wlan}
+        r = urllib.request.Request(nova + "/tablet/enable", data=json.dumps(body).encode(), method="POST",
                                    headers={"Content-Type": "application/json"})
         info = json.load(urllib.request.urlopen(r, timeout=20))
     except Exception as e:
@@ -250,9 +270,31 @@ def einrichten(a):
     if "error" in out.lower():
         sys.exit("adb reverse fehlgeschlagen: " + out)
     sh("settings put global stay_on_while_plugged_in 3")        # Bildschirm bleibt am Kabel an
-    print(sh(f"am start -a android.intent.action.VIEW -d '{info['url']}'"))
-    print(f"Fertig: Das Tablet redet jetzt per USB mit Nova (Port {port}, kein WLAN nötig).")
-    print("Tipp: im Browser-Menü 'Zum Startbildschirm hinzufügen', dann startet es wie eine App.")
+    if a.browser:
+        print(sh(f"am start -a android.intent.action.VIEW -d '{info['url']}'"))
+    else:
+        if a.apk or not app_installiert():
+            app_installieren(a.apk)
+        if sdk() >= 23:                                         # Mikrofon gleich erlauben (Spracheingabe)
+            sh(f"pm grant {APP} android.permission.RECORD_AUDIO")
+        extra = "|".join(info.get("urls", [])[1:])
+        extra = f" --es urls '{extra}'" if extra else ""
+        print(sh(f"am start -n {APP}/.MainActivity -a {APP}.PAIR --es url '{info['url']}'{extra}"))
+    w = info.get("wlan") or {}
+    print(f"Fertig: Das Tablet redet per USB mit Nova (Port {port}).")
+    if w.get("running"):
+        print(f"WLAN ist an (Port {w.get('port')}):")
+        if w.get("lan_ip"):
+            print(f"  PC im WLAN: {w['lan_ip']} (bekommt der PC eine neue IP, sucht die App ihn selbst)")
+        print("  Tablet und PC müssen im selben WLAN/Netz sein. Ohne Kabel nimmt die App automatisch das WLAN.")
+        print("  Windows fragt evtl. einmal nach der Firewall: für Nova 'Zugriff zulassen' (private Netzwerke).")
+    elif w.get("enabled") and w.get("error"):
+        print("WLAN konnte nicht starten:", w["error"])
+    else:
+        print("Nur per USB. WLAN dazuschalten: python nova_tablet.py einrichten --wlan")
+    if not a.browser:
+        print("Tipp: Drückt man am Tablet die Home-Taste, kann man 'Nova Tablet' als Startbildschirm wählen ('Immer').")
+        print("      Dann startet Nova nach jedem Einschalten von selbst.")
 
 
 # ---- Euro Truck Simulator 2 / American Truck Simulator ----
@@ -363,7 +405,7 @@ def main():
     p.set_defaults(f=abspecken)
     sub.add_parser("zurueck").set_defaults(f=zurueck)
     p = sub.add_parser("installieren")
-    p.add_argument("--apk", help="eigene APK-Datei statt der neuesten von GitHub")
+    p.add_argument("--apk", help="eigene NovaTablet.apk statt der neuesten von GitHub")
     p.set_defaults(f=installieren)
     p = sub.add_parser("ets2")
     p.add_argument("--pfad", help="Spielordner, falls nicht automatisch gefunden")
@@ -375,6 +417,12 @@ def main():
     p.set_defaults(f=karte)
     p = sub.add_parser("einrichten")
     p.add_argument("--nova", default="http://127.0.0.1:8765", help="Adresse von Nova am PC")
+    p.add_argument("--apk", help="eigene NovaTablet.apk statt der neuesten von GitHub")
+    p.add_argument("--browser", action="store_true", help="statt der App im Browser öffnen (Notlösung)")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--wlan", dest="wlan", action="store_true", default=None,
+                   help="zusätzlich per WLAN erreichbar machen (Tablet und PC im selben Netz)")
+    g.add_argument("--nur-usb", dest="wlan", action="store_false", help="WLAN wieder ausschalten, nur USB")
     p.set_defaults(f=einrichten)
     a = ap.parse_args()
     a.f(a)
