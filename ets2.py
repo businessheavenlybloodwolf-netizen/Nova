@@ -113,11 +113,27 @@ class _WinMMF:
             pass
 
 
+class _FileMMF:
+    """Nur für Tests: Telemetrie aus einer Datei statt aus dem Spiel (NOVA_TELEMETRY_FILE)."""
+    def __init__(self):
+        self.path = os.environ["NOVA_TELEMETRY_FILE"]
+        if not os.path.isfile(self.path):
+            raise FileNotFoundError(self.path)
+
+    def read(self):
+        with open(self.path, "rb") as f:
+            return f.read(READ_SIZE).ljust(READ_SIZE, b"\0")
+
+    def close(self):
+        pass
+
+
 class Truck:
     """Liest die Telemetrie (nur solange ein Tablet zuschaut) und bereitet sie fürs Tablet auf."""
 
     def __init__(self, opener=None):
-        self.opener = opener or (_WinMMF if os.name == "nt" else None)
+        self.opener = opener or (_FileMMF if os.environ.get("NOVA_TELEMETRY_FILE")
+                                 else _WinMMF if os.name == "nt" else None)
         self.mmf = None
         self.state = {"connected": False, "driving": False, "error": "noch nicht gestartet", "ts": 0}
         self.raw = {}

@@ -58,6 +58,7 @@ PyInstaller.__main__.run([
     "--hidden-import", "relay",
     "--hidden-import", "google_api",
     "--hidden-import", "tsw",
+    "--hidden-import", "ets2",
     "--collect-submodules", "cryptography",
     "--exclude-module", "torch",
     "--exclude-module", "matplotlib",
