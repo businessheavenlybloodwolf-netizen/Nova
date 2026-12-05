@@ -614,17 +614,25 @@ function friendly(e) {
 const HANDY_DESC = 'Steuert dieses Handy: aktion = app_oeffnen (ziel=App-Name), anrufen (ziel=Kontaktname oder Nummer), sms / whatsapp '
   + '(ziel=Kontakt, text=Nachricht – wird nur vorbereitet, der Nutzer tippt Senden), wecker (zeit=HH:MM, text=Bezeichnung), timer (sekunden, text), '
   + 'navigation (ziel=Adresse/Ort), webseite (ziel=URL oder Suchbegriff), lautstaerke (wert=0-100, lauter, leiser, stumm), '
-  + 'klingelmodus (wert=normal, vibrieren, lautlos), taschenlampe (wert=an/aus), musik (wert=play, pause, weiter, zurück), akku.';
-const HANDY_PROPS = { aktion: { type: 'string', enum: ['app_oeffnen', 'anrufen', 'sms', 'whatsapp', 'wecker', 'timer', 'navigation', 'webseite', 'lautstaerke', 'klingelmodus', 'taschenlampe', 'musik', 'akku'] },
+  + 'klingelmodus (wert=normal, vibrieren, lautlos), taschenlampe (wert=an/aus), musik (wert=play, pause, weiter, zurück), akku, '
+  + 'einstellungen (ziel=wlan, bluetooth, mobile daten, flugmodus, display, akku, standort, töne, apps …). '
+  + 'Jede App bedienen (Bedienhilfe): bildschirm (liest den Bildschirm mit nummerierten Elementen), tippen (ziel=sichtbarer Text oder Nummer), '
+  + 'lange_tippen (ziel), eingeben (text, optional ziel=Feld), scrollen (wert=runter/hoch/links/rechts), '
+  + 'taste (wert=zurück, home, letzte apps, benachrichtigungen, schnelleinstellungen, sperren, screenshot). '
+  + 'Vorgehen: App öffnen → bildschirm → tippen/eingeben → Ergebnis prüfen (die Antwort zeigt den neuen Bildschirm), Schritt für Schritt bis erledigt. '
+  + 'Senden/Kaufen/Löschen u. ä. bestätigt der Nutzer am Handy selbst.';
+const HANDY_PROPS = { aktion: { type: 'string', enum: ['app_oeffnen', 'anrufen', 'sms', 'whatsapp', 'wecker', 'timer', 'navigation', 'webseite', 'lautstaerke', 'klingelmodus', 'taschenlampe', 'musik', 'akku',
+    'einstellungen', 'bildschirm', 'tippen', 'lange_tippen', 'eingeben', 'scrollen', 'taste'] },
   ziel: { type: 'string' }, text: { type: 'string' }, zeit: { type: 'string' }, sekunden: { type: 'number' }, wert: { type: 'string' } };
 const canPhone = () => !!(NATIVE && NovaPhone);
 async function runHandy(input) {
   if (!canPhone()) return 'Die Handy-Steuerung gibt es nur in der installierten Nova-App.';
-  const { aktion, ...args } = input || {};
+  const { aktion, bestaetigt, ...args } = input || {};       // bestätigen darf nur der Nutzer selbst (Einblendung am Handy)
   try {
     const r = await NovaPhone.run({ action: String(aktion || ''), args });
-    if (r.text) addMsg('tool', '📱 ' + r.text);
-    if (r.ok && r.text && aktion !== 'akku') phoneLog(r.text);
+    const short = String(r.text || '').split('\n\n')[0];
+    if (aktion !== 'bildschirm' && short) addMsg('tool', '📱 ' + short);
+    if (r.ok && short && !['akku', 'bildschirm', 'scrollen', 'taste'].includes(aktion)) phoneLog(short);
     return r.text || (r.ok ? 'Erledigt.' : 'Hat nicht geklappt.');
   }
   catch (e) { return 'Fehler: ' + e.message; }
@@ -1271,9 +1279,18 @@ async function renderPhoneCtl() {
   if (!canPhone()) { box.textContent = 'Nur in der installierten Nova-App (APK).'; return; }
   let st = {}; try { st = await NovaPhone.status(); } catch {}
   const mk = (label, fn) => { const b = document.createElement('button'); b.className = 'btn sec'; b.textContent = label; b.onclick = async () => { try { await fn(); } catch (e) { addMsg('err', e.message); } setTimeout(renderPhoneCtl, 900); }; btns.append(b); };
-  const parts = [st.assistant ? '✓ Nova ist Ihr Standard-Assistent (Taste lang drücken)' : '○ Nova ist noch nicht Standard-Assistent',
+  const parts = [st.access ? '✓ Bedienhilfe: Nova kann jede App bedienen' : '○ Bedienhilfe aus (Nova kann Apps öffnen, aber nicht darin tippen)', st.assistant ? '✓ Nova ist Ihr Standard-Assistent (Taste lang drücken)' : '○ Nova ist noch nicht Standard-Assistent',
                  st.contacts ? '✓ Kontakte' : '○ Kontakte (für „Ruf Mama an“)', st.phone ? '✓ direkt anrufen' : '○ direkt anrufen', st.dnd ? '✓ Lautlos' : '○ ganz lautlos (sonst Vibration)'];
   box.textContent = parts.join(' · ');
+  if (!st.access) {
+    mk('Bedienhilfe „Nova“ einschalten', () => NovaPhone.openAccessSettings());
+    mk('Falls ausgegraut: Eingeschränkte Einstellungen zulassen', () => NovaPhone.openAppInfo());
+    const n = document.createElement('p'); n.className = 'note';
+    n.textContent = 'So geht’s: „Bedienhilfe einschalten“ → „Installierte Apps“ / „Heruntergeladene Apps“ → Nova → einschalten. '
+      + 'Ist der Schalter ausgegraut (Android 13+): „Eingeschränkte Einstellungen zulassen“ antippen → oben rechts ⋮ → '
+      + '„Eingeschränkte Einstellungen zulassen“, dann nochmal.';
+    btns.append(n);
+  }
   if (!st.assistant) mk('Nova als Standard-Assistent wählen', () => NovaPhone.openAssistantSettings());
   if (!st.contacts || !st.phone) mk('Kontakte & Anrufen erlauben', () => NovaPhone.requestPermissions());
   if (!st.dnd) mk('Lautlos-Zugriff erlauben', () => NovaPhone.openDndSettings());

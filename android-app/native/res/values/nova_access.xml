@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nova_access_summary">Nova darf Apps für Sie bedienen</string>
+    <string name="nova_access_desc">Damit kann Ihr Assistent Nova auf Ihren Sprachbefehl hin jede App bedienen: den Bildschirm lesen, tippen, Text eingeben, scrollen, Zurück und Startseite. Nova handelt nur, wenn Sie (oder Nova am PC in Ihrem Auftrag) es beauftragen. Knöpfe wie Senden, Kaufen oder Löschen fragt Nova vorher nach. Nichts wird gespeichert oder ins Internet geschickt, außer dem Bildschirmtext an Ihr gewähltes KI-Gehirn, wenn Nova gerade für Sie eine App bedient.</string>
+</resources>

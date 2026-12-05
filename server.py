@@ -403,7 +403,8 @@ _S = {"type": "string"}
 import google_api
 GOOGLE_ACTIONS = google_api.ACTIONS
 PHONE_ACTIONS_LIST = ("app_oeffnen", "anrufen", "sms", "whatsapp", "wecker", "timer", "navigation", "webseite",
-                      "lautstaerke", "klingelmodus", "taschenlampe", "musik", "akku")
+                      "lautstaerke", "klingelmodus", "taschenlampe", "musik", "akku", "einstellungen",
+                      "bildschirm", "tippen", "lange_tippen", "eingeben", "scrollen", "taste")
 _PATH = {"type": "string", "description": "Pfad, z. B. 'Downloads/rechnung.pdf' oder 'C:\\\\Users\\\\...'"}
 
 TOOLS = [
@@ -491,8 +492,13 @@ TOOLS = [
     {"name": "phone_control", "description": "Steuert das Handy des Nutzers über die Nova-App (auch unterwegs): "
      "aktion = app_oeffnen (ziel=App), anrufen (ziel=Kontakt/Nummer), sms/whatsapp (ziel, text – nur vorbereitet), "
      "wecker (zeit=HH:MM, text), timer (sekunden, text), navigation (ziel), webseite (ziel), lautstaerke (wert=0-100/lauter/leiser/stumm), "
-     "klingelmodus (wert=normal/vibrieren/lautlos), taschenlampe (wert=an/aus), musik (wert=play/pause/weiter/zurück), akku. "
-     "Fenster/Apps öffnet Android aus dem Hintergrund nicht direkt – dann liegt eine Benachrichtigung zum Antippen bereit.",
+     "klingelmodus (wert=normal/vibrieren/lautlos), taschenlampe (wert=an/aus), musik (wert=play/pause/weiter/zurück), akku, "
+     "einstellungen (ziel=wlan/bluetooth/mobile daten/flugmodus/display/akku/standort/töne/apps). "
+     "Jede App bedienen (braucht die Bedienhilfe in der App): bildschirm (liest den Handy-Bildschirm, nummerierte Elemente), "
+     "tippen / lange_tippen (ziel=sichtbarer Text oder Nummer), eingeben (text, optional ziel), scrollen (wert=runter/hoch/links/rechts), "
+     "taste (wert=zurück/home/letzte apps/benachrichtigungen/schnelleinstellungen/sperren/screenshot). Schritt für Schritt: "
+     "öffnen → bildschirm → tippen/eingeben → Ergebnis prüfen. Ohne Bedienhilfe öffnet Android Apps aus dem Hintergrund "
+     "nicht direkt – dann liegt eine Benachrichtigung zum Antippen bereit.",
      "input_schema": _schema({"aktion": {"type": "string", "enum": list(PHONE_ACTIONS_LIST)}, "ziel": _S, "text": _S, "zeit": _S,
                               "sekunden": {"type": "number"}, "wert": _S}, ["aktion"])},
     {"name": "call_user", "description": "Ruft den Nutzer JETZT auf dem Handy an und sagt ihm text (zuerst klingelt die "
@@ -1146,7 +1152,7 @@ async def phone_command(action, args):
     PHONE_CMDS[rid] = fut
     try:
         await r.send({"t": "phone_cmd", "id": rid, "action": action, "args": args})
-        res = await asyncio.wait_for(fut, 25)
+        res = await asyncio.wait_for(fut, 60)          # Bestätigung am Handy kann etwas dauern
         return res.get("text") or ("Erledigt." if res.get("ok") else "Hat nicht geklappt.")
     except asyncio.TimeoutError:
         return "Das Handy antwortet nicht (kein Internet, oder die Nova-App ist dort nicht eingerichtet)."
@@ -1154,14 +1160,20 @@ async def phone_command(action, args):
         PHONE_CMDS.pop(rid, None)
 
 
-def t_phone_control(aktion, ziel=None, text=None, zeit=None, sekunden=None, wert=None):
+PHONE_RISKY = (r"\b(senden|send|absenden|abschicken|kaufen|buy|bezahlen|zahlen|pay|bestellen|order|kostenpflichtig|überweisen|"
+               r"löschen|delete|entfernen|deinstallieren|uninstall|zurücksetzen|reset|abonnieren|posten|veröffentlichen|teilen|"
+               r"share|anrufen|bestätigen|confirm|abmelden)\b")
+
+
+def t_phone_control(aktion, ziel=None, text=None, zeit=None, sekunden=None, wert=None, bestaetigt=None):
     if aktion not in PHONE_ACTIONS:
         return f"Unbekannte Handy-Aktion {aktion}."
     loop = OVERLAY["loop"]
     if not loop:
         return "Gerade nicht möglich."
-    args = {k: v for k, v in (("ziel", ziel), ("text", text), ("zeit", zeit), ("sekunden", sekunden), ("wert", wert)) if v not in (None, "")}
-    return asyncio.run_coroutine_threadsafe(phone_command(aktion, args), loop).result(35)
+    args = {k: v for k, v in (("ziel", ziel), ("text", text), ("zeit", zeit), ("sekunden", sekunden), ("wert", wert),
+                              ("bestaetigt", bestaetigt)) if v not in (None, "")}
+    return asyncio.run_coroutine_threadsafe(phone_command(aktion, args), loop).result(70)
 
 
 GOOGLE = google_api.Google(DATA_DIR, cfg, parse_when=lambda t: parse_when(t))
@@ -1309,8 +1321,14 @@ async def exec_tool(name, inp, ask):
     if name == "google" and inp.get("aktion") in google_api.CONFIRM:
         q = (f"Soll ich die Mail an {inp.get('an')} wirklich senden?", f"Betreff: {inp.get('betreff', '')}\n\n{inp.get('text', '')}") \
             if inp.get("aktion") == "mail_senden" else (f"Soll ich den Termin „{inp.get('suche', '')}“ wirklich löschen?", "Google-Kalender")
+    if name == "phone_control":
+        inp.pop("bestaetigt", None)                   # bestätigen darf nur der Nutzer
+        if inp.get("aktion") in ("tippen", "lange_tippen") and re.search(PHONE_RISKY, str(inp.get("ziel", "")), re.I):
+            q = (f"Soll ich auf dem Handy „{inp.get('ziel')}“ antippen?", "Handy-Steuerung")
     if q and not await ask("Wirklich?", q[1], q[0]):
         return "Der Nutzer hat abgelehnt – nichts gemacht."
+    if q and name == "phone_control":
+        inp["bestaetigt"] = True                      # am PC bestätigt -> Handy fragt nicht nochmal
     if name == "wait":
         await asyncio.sleep(max(0.0, min(float(inp.get("seconds", 1)), 15)))
         return "Gewartet."

@@ -284,7 +284,28 @@ jobs:
             echo "=== Handy-Steuerung vom PC ==="
             python3 src/android-app/ci/call_e2e.py cmd akku || true
             python3 src/android-app/ci/call_e2e.py cmd taschenlampe '{"wert":"an"}' || true
-            adb logcat -d | grep -E "NovaCall|AndroidRuntime|FATAL" | grep -v "Capacitor" | tail -20 || true
+            echo "=== Bedienhilfe: Nova bedient Apps ==="
+            adb shell settings put secure enabled_accessibility_services de.nova.assistent/de.nova.assistent.NovaAccessService
+            adb shell settings put secure accessibility_enabled 1
+            sleep 5
+            adb shell input keyevent KEYCODE_HOME
+            sleep 2
+            python3 src/android-app/ci/call_e2e.py cmd app_oeffnen '{"ziel":"Settings"}' || true
+            sleep 3
+            python3 src/android-app/ci/call_e2e.py cmd bildschirm || true
+            python3 src/android-app/ci/call_e2e.py cmd tippen '{"ziel":"Search settings"}' || true
+            python3 src/android-app/ci/call_e2e.py cmd eingeben '{"text":"reset"}' || true
+            sleep 3
+            (python3 src/android-app/ci/call_e2e.py cmd tippen '{"ziel":"Reset options"}' > confirm.txt 2>&1 &)
+            sleep 8
+            adb exec-out screencap -p > bedien.png
+            python3 -c "import base64;print('BEDIENB64:'+base64.b64encode(open('bedien.png','rb').read()).decode())"
+            sleep 50
+            cat confirm.txt || true
+            python3 src/android-app/ci/call_e2e.py cmd taste '{"wert":"home"}' || true
+            python3 src/android-app/ci/call_e2e.py cmd einstellungen '{"ziel":"bluetooth"}' || true
+            python3 src/android-app/ci/call_e2e.py cmd scrollen '{"wert":"runter"}' || true
+            adb logcat -d | grep -E "NovaCall|NovaAccess|AndroidRuntime|FATAL|Background activity start" | grep -v "Capacitor" | tail -30 || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -292,5 +313,6 @@ jobs:
           path: |
             app-start.png
             anruf.png
+            bedien.png
             logcat.txt
           retention-days: 7

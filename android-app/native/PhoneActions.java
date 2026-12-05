@@ -68,6 +68,21 @@ final class PhoneActions {
                 case "taschenlampe": return torch(c, a.optString("wert"));
                 case "musik": return media(c, a.optString("wert"));
                 case "akku": return battery(c);
+                case "einstellungen": return settings(c, a.optString("ziel", a.optString("wert")), background);
+                case "bildschirm": case "tippen": case "lange_tippen": case "eingeben": case "scrollen": case "taste": {
+                    NovaAccessService s = NovaAccessService.inst;
+                    if (s == null) return result(false, "Dafür muss in der Nova-App unter ⚙ → Handy-Steuerung die Bedienhilfe "
+                            + "\"Nova\" eingeschaltet sein (einmalig).");
+                    boolean ok2 = a.optBoolean("bestaetigt", false);
+                    switch (action) {
+                        case "bildschirm": return result(true, s.screen(3500));
+                        case "tippen": return s.tapAction(a.optString("ziel"), false, ok2);
+                        case "lange_tippen": return s.tapAction(a.optString("ziel"), true, ok2);
+                        case "eingeben": return s.type(a.optString("text"), a.optString("ziel"));
+                        case "scrollen": return s.scroll(a.optString("wert", a.optString("ziel", "runter")));
+                        default: return s.key(a.optString("wert", a.optString("ziel")));
+                    }
+                }
                 default: return result(false, "Unbekannte Handy-Aktion: " + action);
             }
         } catch (SecurityException e) {
@@ -83,9 +98,13 @@ final class PhoneActions {
         if (fallback != null && i.resolveActivity(c.getPackageManager()) == null) {
             i = fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         }
-        if (!background) {
-            c.startActivity(i);
-            return result(true, label + " – erledigt.");
+        if (!background || NovaAccessService.running()) {   // mit Bedienhilfe darf Nova auch aus dem Hintergrund öffnen
+            try {
+                c.startActivity(i);
+                return result(true, label + " – erledigt.");
+            } catch (Exception e) {
+                if (!background) throw e;
+            }
         }
         NovaCallService.createChannels(c);
         PendingIntent pi = PendingIntent.getActivity(c, (int) (SystemClock.uptimeMillis() % 100000), i,
@@ -99,6 +118,30 @@ final class PhoneActions {
                 .setContentIntent(pi);
         c.getSystemService(NotificationManager.class).notify(100 + (int) (SystemClock.uptimeMillis() % 1000), b.build());
         return result(true, label + " – liegt als Benachrichtigung auf dem Handy bereit (Android erlaubt das Öffnen aus dem Hintergrund nicht).");
+    }
+
+    static JSONObject settings(Context c, String what, boolean bg) {
+        String w = norm(what);
+        String act = android.provider.Settings.ACTION_SETTINGS, name = "Einstellungen";
+        boolean q = android.os.Build.VERSION.SDK_INT >= 29;
+        if (w.contains("wlan") || w.contains("wifi")) { act = q ? android.provider.Settings.Panel.ACTION_WIFI : android.provider.Settings.ACTION_WIFI_SETTINGS; name = "WLAN"; }
+        else if (w.contains("bluetooth")) { act = android.provider.Settings.ACTION_BLUETOOTH_SETTINGS; name = "Bluetooth"; }
+        else if (w.contains("daten") || w.contains("internet") || w.contains("mobil")) { act = q ? android.provider.Settings.Panel.ACTION_INTERNET_CONNECTIVITY : android.provider.Settings.ACTION_WIRELESS_SETTINGS; name = "Internet"; }
+        else if (w.contains("flug")) { act = android.provider.Settings.ACTION_AIRPLANE_MODE_SETTINGS; name = "Flugmodus"; }
+        else if (w.contains("nfc")) { act = android.provider.Settings.ACTION_NFC_SETTINGS; name = "NFC"; }
+        else if (w.contains("hotspot") || w.contains("tether")) { act = android.provider.Settings.ACTION_WIRELESS_SETTINGS; name = "Netzwerk & Hotspot"; }
+        else if (w.contains("lautstarke") || w.contains("volume")) { act = q ? android.provider.Settings.Panel.ACTION_VOLUME : android.provider.Settings.ACTION_SOUND_SETTINGS; name = "Lautstärke"; }
+        else if (w.contains("ton") || w.contains("sound") || w.contains("klingel")) { act = android.provider.Settings.ACTION_SOUND_SETTINGS; name = "Töne"; }
+        else if (w.contains("display") || w.contains("hellig") || w.contains("bildschirm")) { act = android.provider.Settings.ACTION_DISPLAY_SETTINGS; name = "Display"; }
+        else if (w.contains("akku") || w.contains("batter") || w.contains("energie")) { act = android.provider.Settings.ACTION_BATTERY_SAVER_SETTINGS; name = "Akku"; }
+        else if (w.contains("standort") || w.contains("gps") || w.contains("location")) { act = android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS; name = "Standort"; }
+        else if (w.contains("app")) { act = android.provider.Settings.ACTION_APPLICATION_SETTINGS; name = "Apps"; }
+        else if (w.contains("speicher")) { act = android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS; name = "Speicher"; }
+        else if (w.contains("datum") || w.contains("uhr")) { act = android.provider.Settings.ACTION_DATE_SETTINGS; name = "Datum & Uhrzeit"; }
+        else if (w.contains("sprache")) { act = android.provider.Settings.ACTION_LOCALE_SETTINGS; name = "Sprache"; }
+        else if (w.contains("bedienungshilfe") || w.contains("barriere")) { act = android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS; name = "Bedienungshilfen"; }
+        else if (w.contains("storen")) { act = "android.settings.ZEN_MODE_SETTINGS"; name = "Bitte nicht stören"; }
+        return launch(c, new Intent(act), "Einstellungen: " + name, bg, new Intent(android.provider.Settings.ACTION_SETTINGS));
     }
 
     static JSONObject openApp(Context c, String name, boolean bg) {

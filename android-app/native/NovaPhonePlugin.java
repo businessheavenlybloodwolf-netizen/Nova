@@ -27,13 +27,13 @@ public class NovaPhonePlugin extends Plugin {
     public void run(PluginCall call) {
         String action = call.getString("action", "");
         JSObject args = call.getObject("args", new JSObject());
-        getActivity().runOnUiThread(() -> {
+        new Thread(() -> {                         // nicht im UI-Thread: Bedienhilfe wartet ggf. auf Bestätigung
             JSONObject r = PhoneActions.run(getActivity(), action, args, false);
             JSObject out = new JSObject();
             out.put("ok", r.optBoolean("ok"));
             out.put("text", r.optString("text"));
             call.resolve(out);
-        });
+        }).start();
     }
 
     @PluginMethod
@@ -48,6 +48,7 @@ public class NovaPhonePlugin extends Plugin {
             assistant = rm != null && rm.isRoleHeld(RoleManager.ROLE_ASSISTANT);
         }
         r.put("assistant", assistant);
+        r.put("access", NovaAccessService.running());
         call.resolve(r);
     }
 
@@ -74,6 +75,18 @@ public class NovaPhonePlugin extends Plugin {
     @PluginMethod
     public void openDndSettings(PluginCall call) {
         open(call, new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS));
+    }
+
+    /** Android-Einstellung "Bedienungshilfen" (dort "Nova" einschalten). */
+    @PluginMethod
+    public void openAccessSettings(PluginCall call) {
+        open(call, new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+    }
+
+    /** App-Info von Nova (dort ⋮ → "Eingeschränkte Einstellungen zulassen", nötig bei Android 13+ für installierte APKs). */
+    @PluginMethod
+    public void openAppInfo(PluginCall call) {
+        open(call, new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + getContext().getPackageName())));
     }
 
     /** Android-Einstellung "Standard-Apps" -> "Digitaler Assistent" (dort Nova auswählen). */

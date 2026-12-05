@@ -174,7 +174,12 @@ public class NovaCallService extends Service {
                 msg.put("t", "phone_result");
                 msg.put("rid", obj.optString("id"));
                 msg.put("ok", res.optBoolean("ok"));
-                msg.put("text", res.optString("text"));
+                String text = res.optString("text");
+                msg.put("text", text);
+                while (msg.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 2700 && text.length() > 50) {
+                    text = text.substring(0, (int) (text.length() * 0.85)) + " …";   // ntfy-Grenze (4 KB nach Verschlüsselung)
+                    msg.put("text", text);
+                }
                 for (int i = 0; i < 3; i++) {
                     try { NovaCrypto.publish(server, rid, key, new JSONObject(msg.toString())); break; }
                     catch (Exception e) { Thread.sleep(1500L * (i + 1)); }

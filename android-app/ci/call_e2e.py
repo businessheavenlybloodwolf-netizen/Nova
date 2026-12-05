@@ -50,7 +50,7 @@ def main():
                             print(f"HANDY-BEFEHL {action}:", obj.get("ok"), obj.get("text"))
                             return
         try:
-            asyncio.run(asyncio.wait_for(run(), 35))
+            asyncio.run(asyncio.wait_for(run(), 70))
         except Exception as e:
             print(f"HANDY-BEFEHL {action}: keine Antwort", repr(e))
     elif cmd == "wait":

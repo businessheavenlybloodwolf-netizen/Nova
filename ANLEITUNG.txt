@@ -192,8 +192,17 @@ HANDY STEUERN & STANDARD-ASSISTENT (Android-App)
 Nova kann Ihr Handy steuern: "Öffne Spotify", "Ruf Mama an", "Schreib Lisa per WhatsApp, dass ich später komme"
 (SMS/WhatsApp werden nur vorbereitet – Senden tippen Sie), "Stell einen Wecker auf 6:30", "Timer 10 Minuten",
 "Navigiere nach Hause", "Lautstärke 30 Prozent", "Handy lautlos", "Taschenlampe an", "Nächstes Lied", "Wie voll ist
-mein Akku?" – in der App und auch vom PC aus ("Stell mein Handy auf lautlos"). Vom PC aus kann Android keine Apps
-direkt öffnen; dann liegt eine Benachrichtigung zum Antippen bereit.
+mein Akku?" – in der App und auch vom PC aus ("Stell mein Handy auf lautlos").
+
+JEDE APP BEDIENEN (Bedienhilfe): Schalten Sie in der App unter ⚙ -> "Handy-Steuerung & Assistent" die Bedienhilfe
+"Nova" ein. Dann kann Nova den Bildschirm lesen, tippen, Text eingeben, scrollen, Zurück/Startseite drücken usw. –
+z. B. "Schreib Lisa auf WhatsApp, dass ich später komme, und schick es ab", "Mach WLAN aus", "Such auf YouTube nach
+Kochvideos", "Lies mir vor, was auf dem Bildschirm steht". Auch vom PC aus öffnet Nova Apps dann direkt.
+Senden, Kaufen, Löschen u. ä. fragt Nova vorher nach (Einblendung oben am Handy bzw. am PC).
+Einschalten: "Bedienhilfe einschalten" -> "Installierte/Heruntergeladene Apps" -> Nova -> an. Ist der Schalter
+ausgegraut (Android 13+ bei selbst installierten Apps): in der App "Eingeschränkte Einstellungen zulassen" antippen
+-> oben rechts ⋮ -> "Eingeschränkte Einstellungen zulassen" -> danach nochmal einschalten.
+Ohne Bedienhilfe kann Android Apps vom PC aus nicht direkt öffnen; dann liegt eine Benachrichtigung zum Antippen bereit.
 In der App: ⚙ -> "Handy-Steuerung & Assistent" -> Kontakte & Anrufen erlauben, Lautlos-Zugriff erlauben.
 Standard-Assistent: dort "Nova als Standard-Assistent wählen" -> "Digitaler Assistent" -> Nova. Danach startet
 Nova beim langen Drücken der Power-/Home-Taste (bzw. der Headset-Taste) und hört sofort zu.

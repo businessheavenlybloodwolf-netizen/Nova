@@ -35,6 +35,10 @@ raw = res / "raw"
 raw.mkdir(exist_ok=True)
 for f in (here / "native/res").glob("*.mp3"):            # z. B. der Nova-Klingelton
     (raw / f.name).write_bytes(f.read_bytes())
+for sub in ("xml", "values"):                            # Bedienhilfe: Beschreibung + Einstellungen
+    (res / sub).mkdir(exist_ok=True)
+    for f in (here / "native/res" / sub).glob("*.xml"):
+        (res / sub / f.name).write_bytes(f.read_bytes())
 man = here / "android/app/src/main/AndroidManifest.xml"
 x = man.read_text()
 if "NovaCallService" not in x:
@@ -52,12 +56,18 @@ if "NovaCallService" not in x:
         <intent><action android:name="android.intent.action.DIAL" /></intent>
         <intent><action android:name="android.intent.action.SENDTO" /><data android:scheme="smsto" /></intent>
         <intent><action android:name="android.intent.action.SET_ALARM" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="https" /></intent>
     </queries>"""
     x = x.replace('<uses-permission android:name="android.permission.INTERNET" />',
                   '<uses-permission android:name="android.permission.INTERNET" />\n' + perms, 1)
     comps = """
         <service android:name=".NovaCallService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Eingehende Anrufe des persönlichen Assistenten Nova" />
+        </service>
+        <service android:name=".NovaAccessService" android:exported="true" android:label="Nova"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/nova_access" />
         </service>
         <receiver android:name=".NovaCallReceiver" android:exported="true">
             <intent-filter>
