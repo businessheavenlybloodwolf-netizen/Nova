@@ -151,9 +151,9 @@ DEFAULTS = {
     "TTS_ENGINE": "edge",                      # edge (Microsoft, kostenlos) | gemini (Google, steuerbar) | elevenlabs
     "GEMINI_TTS_VOICE": "Charon",              # Gemini-Stimme (männlich, ruhig)
     "GEMINI_TTS_MODEL": "auto",
-    "TTS_STYLE": ("Lies den folgenden Text auf Deutsch vor – wie ein erfahrener, kultivierter britischer Butler: "
-                  "ruhig, warm und würdevoll, mit feinem, trockenem Humor, natürlichem Tempo und echten kleinen Pausen "
-                  "zum Atmen. Klinge wie ein Mensch, nicht wie eine Ansage. Lies nur den Text, füge nichts hinzu:"),
+    "TTS_STYLE": ("Ein erfahrener, kultivierter britischer Butler, der Deutsch spricht: ruhig, warm und würdevoll, "
+                  "mit feinem, trockenem Humor, natürlichem Tempo und echten kleinen Pausen zum Atmen. "
+                  "Klingt wie ein Mensch, nicht wie eine Ansage."),
     "ELEVEN_API_KEY": "",
     "ELEVEN_VOICE": "JBFqnCBsd6RMkjVDRZzb",    # "George" – warmer britischer Erzähler (spricht auch Deutsch)
     "ELEVEN_MODEL": "eleven_multilingual_v2",
@@ -1384,11 +1384,20 @@ def pcm_to_mp3(pcm: bytes, rate: int) -> bytes:
 
     import av
     import numpy as np
+    a = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2").astype(np.float32)
+    # Gegen das Knacken: sanft ein- und ausblenden, Gleichanteil weg, kurze Stille am Ende
+    if a.size:
+        a -= float(a.mean())
+        fi, fo = min(a.size, int(rate * 0.012)), min(a.size, int(rate * 0.06))
+        a[:fi] *= np.linspace(0.0, 1.0, fi, dtype=np.float32)
+        a[a.size - fo:] *= np.linspace(1.0, 0.0, fo, dtype=np.float32) ** 2
+    a = np.concatenate([a, np.zeros(int(rate * 0.15), dtype=np.float32)])
+    samples = np.clip(a, -32768, 32767).astype("<i2")
     out = _io.BytesIO()
     cont = av.open(out, "w", format="mp3")
     st = cont.add_stream("libmp3lame", rate=rate)
     st.layout = "mono"
-    frame = av.AudioFrame.from_ndarray(np.frombuffer(pcm, dtype="<i2").reshape(1, -1), format="s16", layout="mono")
+    frame = av.AudioFrame.from_ndarray(samples.reshape(1, -1), format="s16", layout="mono")
     frame.sample_rate = rate
     for p in st.encode(frame):
         cont.mux(p)
@@ -1428,9 +1437,34 @@ async def tts_gemini(text):
     if not key:
         raise RuntimeError("kein Gemini-Key")
     model = await gemini_tts_model(key)
-    body = {"contents": [{"parts": [{"text": f"{cfg('TTS_STYLE')}\n\n{text}"}]}],
+    voice = cfg("GEMINI_TTS_VOICE") or "Charon"
+    style = tts_style_clean(cfg("TTS_STYLE"))
+    # Aufbau nach Googles Empfehlung: Regieanweisung getrennt vom Text, vorgelesen wird nur das TRANSKRIPT
+    prompt = (f"# AUDIO-PROFIL\n{style}\n\n### REGIEANWEISUNG (nicht vorlesen)\nSprache: Deutsch. Lies ausschließlich das "
+              f"Transkript unten vor, Wort für Wort, ohne etwas hinzuzufügen.\n\n#### TRANSKRIPT\n{text}")
+    for attempt in range(2):
+        pcm, rate = await _gemini_tts_call(key, model, voice, prompt)
+        secs = len(pcm) / 2 / rate
+        # Hat das Modell die Anweisung mitgelesen? Dann ist die Aufnahme viel länger als der Text -> einfach nochmal, knapp
+        if secs <= len(text) / 8 + 4 or attempt:
+            break
+        print(f"Gemini-Stimme: Aufnahme zu lang ({secs:.1f} s für {len(text)} Zeichen) – Anweisung wohl mitgelesen, wiederhole.")
+        prompt = f"Sag ruhig und würdevoll auf Deutsch: {text}"
+    return await asyncio.to_thread(pcm_to_mp3, pcm, rate)
+
+
+def tts_style_clean(style):
+    """Alte Stil-Texte ("Lies den folgenden Text … vor:") in eine reine Beschreibung umwandeln."""
+    s = (style or DEFAULTS["TTS_STYLE"]).strip()
+    s = re.sub(r"(?i)^lies (den folgenden|diesen|den) text (auf deutsch )?vor\s*[–-]?\s*(wie )?", "", s)
+    s = re.sub(r"(?i)\s*lies nur den text,? füge nichts hinzu\s*:?\s*$", "", s).rstrip(" :")
+    return s[:1].upper() + s[1:] if s else DEFAULTS["TTS_STYLE"]
+
+
+async def _gemini_tts_call(key, model, voice, prompt):
+    body = {"contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"responseModalities": ["AUDIO"],
-                                 "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": cfg("GEMINI_TTS_VOICE") or "Charon"}}}}}
+                                 "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}}
     async with httpx.AsyncClient(timeout=40) as c:
         r = await c.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                          params={"key": key}, json=body)
@@ -1438,7 +1472,7 @@ async def tts_gemini(text):
         raise RuntimeError(f"{r.status_code} {r.text[:150]}")
     part = r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]
     mm = re.search(r"rate=(\d+)", part.get("mimeType", ""))
-    return await asyncio.to_thread(pcm_to_mp3, base64.b64decode(part["data"]), int(mm.group(1)) if mm else 24000)
+    return base64.b64decode(part["data"]), int(mm.group(1)) if mm else 24000
 
 
 async def tts_eleven(text):
@@ -3437,7 +3471,7 @@ def public_config():
         **{k: cfg(k) for k in CLAUDE_SETTING_KEYS}, "GREETING": greeting_setting(),
         "TTS_VOICE": cfg("TTS_VOICE"), "CONFIRM_COMMANDS": cfg("CONFIRM_COMMANDS") == "1",
         "TTS_ENGINE": cfg("TTS_ENGINE"), "GEMINI_TTS_VOICE": cfg("GEMINI_TTS_VOICE"), "ELEVEN_VOICE": cfg("ELEVEN_VOICE"),
-        "TTS_STYLE": cfg("TTS_STYLE"), "hasElevenKey": bool(cfg("ELEVEN_API_KEY")), "ttsError": TTS_STATE["last_error"],
+        "TTS_STYLE": tts_style_clean(cfg("TTS_STYLE")), "hasElevenKey": bool(cfg("ELEVEN_API_KEY")), "ttsError": TTS_STATE["last_error"],
         "MIC_DEVICE": cfg("MIC_DEVICE"), "CAM_DEVICE": cfg("CAM_DEVICE"),
         "STT_ENGINE": cfg("STT_ENGINE"), "STT_MODEL": cfg("STT_MODEL"), "WINDOW_MODE": cfg("WINDOW_MODE"),
         "appWindow": bool(WINDOW["win"]), "hasSearchKey": bool(os.getenv("SEARCH_API_KEY")),
