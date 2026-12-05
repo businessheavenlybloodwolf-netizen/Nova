@@ -37,6 +37,15 @@ oder ein Neustart des Tablets sind kein Problem. Braucht Android 5 oder neuer au
 - Fährt ein Zug, schaltet das Tablet automatisch aufs Fahrpult, danach zurück zu Nova.
   Fragt man Nova während der Fahrt („Wie schnell darf ich hier?“), kennt Nova die Live-Daten.
 
+- **STEUERN**: Fahrschalter und Bremse als Schieber, Richtung vor/neutral/zurück, „Bremse lösen“ und
+  Schnellbremsung. Die Schieber folgen den Hebeln im Spiel. Welcher Hebel im aktuellen Zug wie heißt, sucht Nova selbst.
+- **Sprachbefehle** (Mikrofon-Knopf, auch im Fahrpult): „Fahrschalter auf 50 Prozent“, „Gas auf siebzig“,
+  „Bremse auf 30 Prozent“, „Bremse lösen“, „Notbremse“, „Richtung vorwärts/rückwärts/neutral“, „Fahrschalter weg“.
+  Das geht sofort ohne KI. Alles andere beantwortet Nova wie gewohnt, mit den Live-Daten.
+- **Beifahrer** (an/aus unter STEUERN): sagt rechtzeitig Geschwindigkeitswechsel an („In 450 Metern 60.
+  Langsam bremsen.“), warnt bei zu hoher Geschwindigkeit und vergibt Punkte (Abzug für zu schnell und
+  ruppiges Bremsen). An jedem Halt gibt es eine kurze Rückmeldung. „Neue Fahrt“ setzt die Punkte zurück.
+
 **Alle Train-Sim-World-Teile:** Nova sucht die Datenschlüssel aller installierten Teile
 (`Dokumente\My Games\TrainSimWorld*`, Steam und Epic) und nimmt den, den das laufende Spiel annimmt.
 Für jeden Wert werden mehrere mögliche Datenpfade probiert. Teile, die die Schnittstelle nicht haben,

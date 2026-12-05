@@ -3210,10 +3210,12 @@ async def tablet_job(text):
     st = tablet_state()
     speaker = Speaker(tablet_send)
     st["speaker"] = speaker
-    live = TSW.summary()                                 # fährt gerade ein Zug? Dann weiß Nova Bescheid
-    if live:
-        text = f"{text}\n\n[{live}]"
     try:
+        if await tablet_train_command(text, speaker):    # "Fahrschalter auf 50 Prozent" – sofort, ohne KI
+            return
+        live = TSW.summary()                             # fährt gerade ein Zug? Dann weiß Nova Bescheid
+        if live:
+            text = f"{text}\n\n[{live}]"
         await handle(text, st["conv"], tablet_send, tablet_ask, speaker)
     except asyncio.CancelledError:
         speaker.cancel()
@@ -3270,7 +3272,8 @@ async def tablet_stop_ep():
 async def tablet_tsw():
     """Live-Fahrdaten für das Fahrpult (das Tablet fragt ca. 4x pro Sekunde)."""
     TSW.touch()
-    return JSONResponse(TSW.state)
+    coach_start()
+    return JSONResponse({**TSW.state, "coach": coach_info()})
 
 
 @app.get("/phone/tablet/tsw/scan")
@@ -3285,6 +3288,183 @@ async def tablet_tsw_scan(path: str = ""):
     except Exception as e:
         out["list"] = f"Fehler: {e}"
     return JSONResponse(out)
+
+
+# ---- Führerstand per Sprache und Touch (nur Tablet) ----
+_NUM_WORDS = {"null": 0, "zehn": 10, "zwanzig": 20, "dreißig": 30, "dreissig": 30, "vierzig": 40, "fünfzig": 50,
+              "fuenfzig": 50, "sechzig": 60, "siebzig": 70, "achtzig": 80, "neunzig": 90, "hundert": 100,
+              "voll": 100, "halb": 50, "ganz": 100, "viertel": 25}
+
+
+def _percent(t):
+    m = re.search(r"(\d{1,3})\s*(?:%|prozent)?", t)
+    if m:
+        return min(100, int(m.group(1)))
+    for w, v in _NUM_WORDS.items():
+        if re.search(rf"\b{w}\b", t):
+            return v
+    return None
+
+
+def parse_train_command(text):
+    """Einfache Führerstandsbefehle erkennen -> (art, wert, Antwort) oder None."""
+    t = text.lower().strip().rstrip(".!?")
+    if re.search(r"\b(not ?bremse|notbremsung|schnellbremsung|vollbremsung)\b", t):
+        return "brake", 1.0, "Schnellbremsung!"
+    if re.search(r"\bbremse\b.*\b(lösen|loesen|los|aus|lösen)\b|\bbremse lösen\b", t):
+        return "brake", 0.0, "Bremse gelöst."
+    if re.search(r"\b(richtung|wender|fahrtrichtung)\b|\b(vorwärts|vorwaerts|rückwärts|rueckwaerts)\b", t):
+        if re.search(r"vorw", t):
+            return "reverser", 1.0, "Richtung vorwärts."
+        if re.search(r"rückw|rueckw|zurück", t):
+            return "reverser", -1.0, "Richtung rückwärts."
+        if "neutral" in t or "mitte" in t:
+            return "reverser", 0.0, "Richtung neutral."
+    m = re.search(r"\b(fahrschalter|leistung|gas|zugkraft|regler|fahrhebel|bremse|bremshebel)\b.*\bauf\b(.*)", t)
+    if m:
+        v = _percent(m.group(2))
+        if v is None:
+            return None
+        if m.group(1).startswith("brems"):
+            return "brake", v / 100, f"Bremse auf {v} Prozent."
+        return "power", v / 100, f"Fahrschalter auf {v} Prozent."
+    if re.search(r"\b(fahrschalter|leistung|gas)\b.*\b(weg|null|aus)\b", t):
+        return "power", 0.0, "Fahrschalter auf null."
+    return None
+
+
+async def tablet_train_command(text, speaker):
+    cmd = parse_train_command(text)
+    if not cmd:
+        return False
+    kind, value, say = cmd
+    try:
+        if kind in ("power", "brake") and value > 0:        # nicht gleichzeitig ziehen und bremsen
+            try:
+                await TSW.set_control("brake" if kind == "power" else "power", 0.0)
+            except Exception:
+                pass
+        await TSW.set_control(kind, value)
+    except Exception as e:
+        say = f"Das ging nicht: {e}"
+    await tablet_send({"type": "reply", "text": say})
+    speaker.say(say)
+    await speaker.finish()
+    return True
+
+
+@app.post("/phone/tablet/tsw/set")
+async def tablet_tsw_set(req: Request):
+    """Touch-Führerstand: {"control": "power"|"brake"|"reverser", "value": Zahl}."""
+    d = await req.json()
+    kind = str(d.get("control", ""))
+    if kind not in ("power", "brake", "reverser"):
+        return JSONResponse({"error": "unbekannt"}, 400)
+    try:
+        value = max(-1.0, min(1.0, float(d.get("value", 0))))
+        node = await TSW.set_control(kind, value)
+        return JSONResponse({"ok": True, "node": node})
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)})
+
+
+# ---- Beifahrer: warnt vor Begrenzungen, merkt sich Fehler, bewertet die Fahrt ----
+COACH = {"on": cfg("TABLET_COACH") != "0", "task": None, "score": 100.0, "over_s": 0.0, "harsh": 0,
+         "announced": None, "last_over_say": 0.0, "last_speed": None, "last_ts": 0.0, "moving": False,
+         "stopped_since": 0.0, "dist_km": 0.0}
+
+
+def coach_info():
+    return {"on": COACH["on"], "score": round(COACH["score"]), "over_s": round(COACH["over_s"]),
+            "harsh": COACH["harsh"], "dist_km": round(COACH["dist_km"], 1)}
+
+
+async def coach_say(text):
+    await tablet_send({"type": "coach", "text": text})
+    sp = Speaker(tablet_send)
+    sp.say(text)
+    sp.flush()
+    if sp.task:
+        try:
+            await sp.task
+        except Exception:
+            pass
+
+
+def coach_reset():
+    COACH.update(score=100.0, over_s=0.0, harsh=0, announced=None, dist_km=0.0)
+
+
+async def coach_loop():
+    while True:
+        await asyncio.sleep(0.5)
+        if time.time() - TABLET["last_seen"] > 20:          # kein Tablet mehr da -> Pause
+            COACH["last_speed"] = None
+            continue
+        s = TSW.state
+        now = time.time()
+        if not s.get("driving") or s.get("speed") is None:
+            COACH["last_speed"] = None
+            continue
+        v = s["speed"]
+        lim, nxt, dist = s.get("limit"), s.get("next_limit"), s.get("next_limit_dist")
+        dt = now - COACH["last_ts"] if COACH["last_speed"] is not None else 0
+        if 0 < dt < 3:
+            COACH["dist_km"] += v / 3.6 * dt / 1000
+            decel = (COACH["last_speed"] - v) / 3.6 / dt
+            if decel > 1.6 and v > 5:                        # ruppig gebremst (> 1,6 m/s²)
+                COACH["harsh"] += 1
+                COACH["score"] = max(0, COACH["score"] - 2)
+            if lim and v > lim + 3:
+                COACH["over_s"] += dt
+                COACH["score"] = max(0, COACH["score"] - 0.5 * dt)
+        COACH["last_speed"], COACH["last_ts"] = v, now
+        if not COACH["on"]:
+            continue
+        # Halt erkannt: kurze Rückmeldung zur Fahrt seit dem letzten Halt
+        if v > 20:
+            COACH["moving"] = True
+            COACH["stopped_since"] = 0
+        elif v < 0.5 and COACH["moving"]:
+            COACH["stopped_since"] = COACH["stopped_since"] or now
+            if now - COACH["stopped_since"] > 4:
+                COACH["moving"] = False
+                sc = round(COACH["score"])
+                note = "sehr sauber" if sc >= 95 else "gut" if sc >= 80 else "geht so" if sc >= 60 else "da geht noch was"
+                await coach_say(f"Halt. Bisher {sc} von 100 Punkten, {note}.")
+        # Begrenzung voraus: rechtzeitig ansagen (Bremsweg bei ca. 0,5 m/s² plus Reserve)
+        if nxt and dist and nxt < v - 5:
+            need = ((v / 3.6) ** 2 - (nxt / 3.6) ** 2) / (2 * 0.5) + 150
+            key = (round(nxt), round(lim or 0))
+            if dist <= need and COACH["announced"] != key:
+                COACH["announced"] = key
+                where = f"{dist / 1000:.1f} Kilometern".replace(".", ",") if dist >= 1000 else f"{int(dist // 50 * 50)} Metern"
+                await coach_say(f"In {where} {nxt:.0f}. Langsam bremsen.")
+        # Zu schnell: höchstens alle 15 Sekunden erinnern
+        if lim and v > lim + 3 and now - COACH["last_over_say"] > 15:
+            COACH["last_over_say"] = now
+            await coach_say(f"Zu schnell, erlaubt sind {lim:.0f}.")
+
+
+def coach_start():
+    if COACH["task"] is None or COACH["task"].done():
+        COACH["task"] = asyncio.create_task(coach_loop())
+
+
+@app.get("/phone/tablet/coach")
+async def tablet_coach_get():
+    return JSONResponse(coach_info())
+
+
+@app.post("/phone/tablet/coach")
+async def tablet_coach_set(req: Request):
+    d = await req.json()
+    if "on" in d:
+        COACH["on"] = bool(d["on"])
+        save_settings({"TABLET_COACH": "1" if COACH["on"] else "0"})
+    if d.get("reset"):
+        coach_reset()
+    return JSONResponse(coach_info())
 
 
 @app.get("/phone/tablet/app")

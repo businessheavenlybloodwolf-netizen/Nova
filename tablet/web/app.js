@@ -45,12 +45,17 @@
     view = v;
     $('nova').className = 'view' + (v === 'nova' ? ' on' : '');
     $('train').className = 'view' + (v === 'train' ? ' on' : '');
+    $('ctrl').className = 'view' + (v === 'ctrl' ? ' on' : '');
     $('tabNova').className = v === 'nova' ? 'on' : '';
     $('tabTrain').className = v === 'train' ? 'on' : '';
+    $('tabCtrl').className = v === 'ctrl' ? 'on' : '';
+    $('fab').style.display = v === 'nova' || !SR ? 'none' : '';
     if (manual) manualUntil = Date.now() + 60000;   // von Hand gewählt: 1 Minute nicht automatisch umschalten
   }
   $('tabNova').onclick = function () { show('nova', true); };
   $('tabTrain').onclick = function () { show('train', true); };
+  $('tabCtrl').onclick = function () { show('ctrl', true); };
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 
   // ---------- Nova: Gespräch ----------
   var log = $('log'), orb = $('orb');
@@ -90,26 +95,31 @@
     playing = null;
   }
 
-  var busy = false, after = 0, round = 0;
-  function poll(r) {
-    if (r !== round) return;
+  // Ereignisse vom PC: läuft dauernd (Antworten von Nova und Ansagen des Beifahrers)
+  var busy = false, after = 0, coachTimer = null;
+  function coachBanner(text) {
+    var c = $('coach');
+    c.textContent = text; c.style.display = 'block';
+    clearTimeout(coachTimer);
+    coachTimer = setTimeout(function () { c.style.display = 'none'; }, 7000);
+  }
+  function listen() {
     req('GET', '/phone/tablet/events?after=' + after + '&wait=20', null, 28000, function (err, j) {
-      if (r !== round) return;
-      if (err || !j) { setTimeout(function () { poll(r); }, 1500); return; }
-      var done = false;
+      if (err || !j) { setTimeout(listen, 2000); return; }
+      if (j.last < after) after = j.last;              // Nova am PC wurde neu gestartet
       for (var i = 0; i < j.events.length; i++) {
         var e = j.events[i];
         after = Math.max(after, e.seq);
-        if (e.type === 'status') setOrb('thinking', e.text);
+        if (e.type === 'status') { if (busy) setOrb('thinking', e.text); }
         else if (e.type === 'tool' && e.text) addMsg('tool', e.text);
         else if (e.type === 'reply') addMsg('bot', e.text);
+        else if (e.type === 'coach') { coachBanner(e.text); addMsg('tool', 'Beifahrer: ' + e.text); }
         else if (e.type === 'audio') { audioQ.push({ mp3: e.data }); playNext(); }
         else if (e.type === 'noaudio') { audioQ.push({ text: e.text }); playNext(); }
         else if (e.type === 'error') addMsg('err', e.text);
-        else if (e.type === 'done' || e.type === 'stopped') done = true;
+        else if (e.type === 'done' || e.type === 'stopped') { busy = false; uiBusy(); if (!playing && !audioQ.length) setOrb(''); }
       }
-      if (done) { busy = false; uiBusy(); if (!playing && !audioQ.length) setOrb(''); return; }
-      poll(r);
+      listen();
     });
   }
   function uiBusy() {
@@ -124,29 +134,63 @@
     $('inp').value = '';
     busy = true; uiBusy(); setOrb('thinking');
     req('POST', '/phone/tablet/say', { text: text }, 8000, function (err, j) {
-      if (err || !j) { busy = false; uiBusy(); setOrb(''); addMsg('err', 'Nova am PC ist nicht erreichbar – USB-Kabel und Nova prüfen.'); return; }
-      after = j.after; round++; poll(round);
+      if (err || !j) { busy = false; uiBusy(); setOrb(''); addMsg('err', 'Nova am PC ist nicht erreichbar – USB-Kabel und Nova prüfen.'); }
     });
   }
   $('send').onclick = function () { ask($('inp').value); };
   $('inp').onkeydown = function (e) { if ((e.keyCode || e.which) === 13) ask($('inp').value); };
-  $('stop').onclick = function () { stopAudio(); req('POST', '/phone/tablet/stop', {}, 5000); round++; busy = false; uiBusy(); setOrb(''); };
+  $('stop').onclick = function () { stopAudio(); req('POST', '/phone/tablet/stop', {}, 5000); busy = false; uiBusy(); setOrb(''); };
 
-  // Spracheingabe, falls der Browser sie kann (Google-Spracherkennung)
-  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (SR) {
-    var rec = null;
-    $('mic').style.display = '';
-    $('mic').onclick = function () {
-      if (rec) { try { rec.stop(); } catch (e) {} return; }
-      stopAudio();
-      rec = new SR(); rec.lang = 'de-DE'; rec.interimResults = false; rec.maxAlternatives = 1;
-      $('mic').className = 'on'; setOrb('listening');
-      rec.onresult = function (ev) { ask(ev.results[0][0].transcript); };
-      rec.onerror = function () { setOrb(''); };
-      rec.onend = function () { rec = null; $('mic').className = ''; if (!busy) setOrb(''); };
-      try { rec.start(); } catch (e) { rec = null; $('mic').className = ''; setOrb(''); }
-    };
+  // Spracheingabe, falls der Browser sie kann (Google-Spracherkennung). Auch im Fahrpult/Steuern (runder Knopf).
+  var rec = null;
+  function listenVoice() {
+    if (!SR) return;
+    if (rec) { try { rec.stop(); } catch (e) {} return; }
+    stopAudio();
+    rec = new SR(); rec.lang = 'de-DE'; rec.interimResults = false; rec.maxAlternatives = 1;
+    $('mic').className = 'on'; $('fab').className = 'on'; setOrb('listening');
+    rec.onresult = function (ev) { ask(ev.results[0][0].transcript); };
+    rec.onerror = function () { setOrb(''); };
+    rec.onend = function () { rec = null; $('mic').className = ''; $('fab').className = ''; if (!busy) setOrb(''); };
+    try { rec.start(); } catch (e) { rec = null; $('mic').className = ''; $('fab').className = ''; setOrb(''); }
+  }
+  if (SR) { $('mic').style.display = ''; $('mic').onclick = listenVoice; $('fab').onclick = listenVoice; }
+
+  // ---------- Steuern: Hebel per Touch ----------
+  var sendT = {}, lastSent = {};
+  function setControl(kind, value) {
+    sendT.lastTouch = Date.now();
+    clearTimeout(sendT[kind]);
+    sendT[kind] = setTimeout(function () {             // beim Schieben höchstens ~6x pro Sekunde senden
+      if (lastSent[kind] === value) return;
+      lastSent[kind] = value;
+      req('POST', '/phone/tablet/tsw/set', { control: kind, value: value }, 4000, function (err, j) {
+        $('ctrlMsg').textContent = err ? 'Keine Verbindung' : j && !j.ok ? j.error : '';
+      });
+    }, 150);
+  }
+  function slider(id, kind, label) {
+    var el = $(id), out = $(id + 'V');
+    function upd() { out.textContent = el.value + ' %'; setControl(kind, el.value / 100); }
+    el.oninput = upd; el.onchange = upd;
+    return function (v) { el.value = v; out.textContent = v + ' %'; };
+  }
+  var setPowerUI = slider('sPower', 'power'), setBrakeUI = slider('sBrake', 'brake');
+  function revBtn(id, v) { $(id).onclick = function () { lastSent.reverser = null; setControl('reverser', v); }; }
+  revBtn('rFwd', 1); revBtn('rNeu', 0); revBtn('rBack', -1);
+  $('bRelease').onclick = function () { setBrakeUI(0); lastSent.brake = null; setControl('brake', 0); };
+  $('bEmerg').onclick = function () { setPowerUI(0); setBrakeUI(100); lastSent.power = lastSent.brake = null;
+    setControl('power', 0); setTimeout(function () { setControl('brake', 1); }, 160); };
+  $('coachOn').onclick = function () {
+    req('POST', '/phone/tablet/coach', { on: $('coachOn').className !== 'on' }, 4000, function (err, j) { if (j) coachUI(j); });
+  };
+  $('coachReset').onclick = function () { req('POST', '/phone/tablet/coach', { reset: true }, 4000, function (err, j) { if (j) coachUI(j); }); };
+  function coachUI(c) {
+    if (!c) return;
+    $('coachOn').className = c.on ? 'on' : '';
+    $('coachOn').textContent = c.on ? 'Beifahrer: AN' : 'Beifahrer: AUS';
+    $('score').textContent = c.score;
+    $('scoreInfo').textContent = c.dist_km + ' km · ' + c.over_s + ' s zu schnell · ' + c.harsh + 'x ruppig gebremst';
   }
 
   // ---------- Fahrpult (Train Sim World) ----------
@@ -172,8 +216,8 @@
     if (driving) lastDrive = Date.now();
     // automatisch umschalten: Zug fährt -> Fahrpult; 10 s keine Fahrdaten -> zurück zu Nova
     if (Date.now() > manualUntil) {
-      if (driving && view !== 'train') show('train');
-      else if (!driving && view === 'train' && wasDriving && Date.now() - lastDrive > 10000) show('nova');
+      if (driving && view === 'nova') show('train');
+      else if (!driving && view !== 'nova' && wasDriving && Date.now() - lastDrive > 10000) show('nova');
     }
     if (driving) wasDriving = true; else if (Date.now() - lastDrive > 10000) wasDriving = false;
     $('dash').style.display = driving ? 'block' : 'none';
@@ -182,6 +226,13 @@
       $('tswMsg').textContent = (s && s.error) || 'Warte auf Train Sim World …';
       document.body.className = '';
       return;
+    }
+    coachUI(s.coach);
+    $('cSpeed').textContent = fmt(s.speed);
+    $('cLimit').textContent = fmt(s.limit);
+    if (Date.now() - (sendT.lastTouch || 0) > 1500) {   // Schieber dem Spiel nachführen, wenn gerade keiner schiebt
+      if (s.power !== null && s.power !== undefined) setPowerUI(Math.round(pct(s.power)));
+      if (s.brake !== null && s.brake !== undefined) setBrakeUI(Math.round(pct(s.brake)));
     }
     var over = s.limit && s.speed > s.limit + 2;
     $('speed').textContent = fmt(s.speed);
@@ -207,11 +258,13 @@
       if (err) setStatus(err === 'timeout' || err === 'offline' ? 'Keine Verbindung – USB-Kabel prüfen' : ''); else setStatus('');
       render(err ? null : j);
       // im Fahrpult schnell (4x/s), sonst nur gelegentlich schauen, ob ein Zug losfährt
-      setTimeout(tswLoop, view === 'train' && j && j.driving ? 250 : 2000);
+      setTimeout(tswLoop, view !== 'nova' && j && j.driving ? 250 : 2000);
     });
   }
   tswLoop();
   req('GET', '/phone/tablet/ping', null, 5000, function (err, j) {
     if (!err && j) { after = j.seq; document.title = (j.name || 'Nova') + ' Tablet'; }
+    listen();
   });
+  show('nova');
 })();

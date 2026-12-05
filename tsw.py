@@ -307,6 +307,70 @@ class TSW:
             s["error"] = f"{self.game} verbunden – warte, bis du einen Zug fährst …"
         self.state = s
 
+    # ---- Steuern (nur Tablet-Version): Hebel im Führerstand setzen ----
+    # Die Bedienelemente heißen je nach Zug anders ("Throttle(Lever)", "MasterController", "TrainBrake" …).
+    # Deshalb wird die Liste des aktuellen Zugs nach Stichwörtern durchsucht und das Ergebnis gemerkt.
+    CONTROL_WORDS = {
+        "power":    (("throttle", "masterController", "mastercontroller", "combinedthrottle", "power", "regulator",
+                      "fahrschalter", "fahrbremshebel"), ("dynamicbrake", "lamp", "light", "indicator")),
+        "brake":    (("trainbrake", "automaticbrake", "brakehandle", "brake"),
+                     ("independent", "locobrake", "engine", "dynamic", "park", "hand", "lamp", "light", "indicator", "test")),
+        "reverser": (("reverser", "direction", "fahrtrichtung"), ("lamp", "light", "indicator")),
+    }
+
+    @staticmethod
+    def _names(obj, out=None):
+        """Alle Knotennamen aus einer /list-Antwort einsammeln (Aufbau je nach Spielversion verschieden)."""
+        out = [] if out is None else out
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if k in ("NodeName", "Name") and isinstance(v, str):
+                    out.append(v)
+                else:
+                    TSW._names(v, out)
+        elif isinstance(obj, list):
+            for v in obj:
+                TSW._names(v, out)
+        return out
+
+    async def discover(self):
+        """Bedienelemente des aktuellen Zugs suchen -> {"power": "Throttle(Lever)", …}."""
+        self.client = self.client or httpx.AsyncClient()
+        if not self.key and not self._load_key():
+            raise RuntimeError(self._no_key_msg())
+        names = self._names(await self.list("CurrentDrivableActor"))
+        found = {}
+        for kind, (want, deny) in self.CONTROL_WORDS.items():
+            for w in want:
+                hit = next((n for n in names if w.lower() in n.lower().replace("_", "")
+                            and not any(d in n.lower() for d in deny)), None)
+                if hit:
+                    found[kind] = hit
+                    break
+        self.controls = found
+        self.controls_for = self.state.get("game", "")
+        return found
+
+    async def set_control(self, kind, value):
+        """Hebel setzen: kind = power/brake/reverser, value meist 0..1 (Richtung -1/0/1)."""
+        if not getattr(self, "controls", None) or kind not in self.controls:
+            await self.discover()
+        node = self.controls.get(kind)
+        if not node:
+            raise RuntimeError({"power": "Fahrschalter", "brake": "Bremshebel", "reverser": "Richtungswender"}[kind]
+                               + " in diesem Zug nicht gefunden")
+        path = f"CurrentDrivableActor/{node}.InputValue"
+        r = await self.client.patch(f"{URL}/set/{path}", params={"Value": f"{float(value):.3f}"},
+                                    headers={"DTGCommKey": self.key}, timeout=2)
+        try:
+            ok = str(r.json().get("Result", "")).lower() in ("success", "ok")
+        except ValueError:
+            ok = r.status_code < 300
+        if not ok:
+            self.controls = {}                         # Zug gewechselt? Beim nächsten Mal neu suchen
+            raise RuntimeError(f"Spiel hat '{node}' nicht angenommen")
+        return node
+
     # ---- für Nova (Sprache) ----
     def summary(self):
         s = self.state
