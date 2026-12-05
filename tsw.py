@@ -22,8 +22,17 @@ from pathlib import Path
 import httpx
 
 URL = os.getenv("TSW_URL", "http://127.0.0.1:31270")
-POLL = 0.25                  # Sekunden zwischen zwei Abfragen, solange ein Tablet zuschaut
+POLL = 0.25                  # Sekunden zwischen zwei Durchläufen, solange ein Tablet zuschaut
 IDLE_AFTER = 15              # so lange nach der letzten Tablet-Abfrage weiterlesen, dann Pause
+STALE = 3.0                  # so lange gilt ein Wert noch, wenn eine Abfrage mal ausfällt (kein Flackern)
+CONNECT_FAILS = 3            # erst nach so vielen Fehlversuchen hintereinander gilt das Spiel als weg
+RETRY_UNKNOWN = 10.0         # Werte, die dieser Zug gar nicht hat, erst nach so vielen Sekunden neu suchen
+TRANSIENT = (httpx.ReadError, httpx.ReadTimeout, httpx.RemoteProtocolError, httpx.WriteError,
+             httpx.PoolTimeout, httpx.WriteTimeout)
+
+# Wie oft ein Wert gelesen wird (jeder n-te Durchlauf). Die Schnittstelle des Spiels ist langsam und
+# verträgt keine Anfrageschwälle – deshalb nacheinander und nur so oft wie nötig.
+EVERY = {"speed": 1, "power": 1, "brake": 1, "reverser": 1, "aid": 4, "signal": 4, "time": 20, "player": 0}
 
 # Name -> Liste möglicher Pfade (je nach Train-Sim-World-Teil/Zug heißen sie anders). Der erste, der
 # antwortet, wird gemerkt. Umrechnung "ms" = Meter/Sekunde -> km/h, "aid" = Datenblock zum Durchsuchen.
@@ -151,6 +160,11 @@ class TSW:
         self.paths = {k: list(v) for k, v in PATHS.items()}
         self.good = {}                # Name -> Pfad, der zuletzt geantwortet hat
         self.misses = {}
+        self.last = {}                # Name -> (Zeit, Wert, Umrechnung) – letzter gültiger Wert
+        self.retry_at = {}            # Name -> Zeitpunkt, ab dem ein unbekannter Wert neu gesucht wird
+        self.tick = 0
+        self.conn_fails = 0
+        self.controls = {}
         if extra_paths_file and Path(extra_paths_file).is_file():
             try:
                 for k, v in json.loads(Path(extra_paths_file).read_text(encoding="utf-8")).items():
@@ -185,8 +199,30 @@ class TSW:
         return (f"Gefunden: {names} – aber ohne Datenschlüssel. Spiel mit der Startoption -HTTPAPI starten "
                 "(Steam/Epic → Eigenschaften → Startoptionen). Ältere Teile ohne diese Schnittstelle liefern keine Daten.")
 
+    def _new_client(self):
+        # wenige, langlebige Verbindungen: das Spiel bedient Anfragen nacheinander
+        return httpx.AsyncClient(limits=httpx.Limits(max_connections=2, max_keepalive_connections=1))
+
+    async def _reset_client(self):
+        old, self.client = self.client, self._new_client()
+        if old is not None:
+            try:
+                await old.aclose()
+            except Exception:
+                pass
+
+    async def _request(self, method, url, **kw):
+        """Anfrage ans Spiel; bricht die Verbindung kurz ab (passiert bei TSW öfter), einmal neu versuchen."""
+        if self.client is None:
+            self.client = self._new_client()
+        try:
+            return await self.client.request(method, url, **kw)
+        except TRANSIENT:
+            await self._reset_client()
+            return await self.client.request(method, url, **kw)
+
     async def get(self, path):
-        r = await self.client.get(f"{URL}/get/{path}", headers={"DTGCommKey": self.key}, timeout=1.5)
+        r = await self._request("GET", f"{URL}/get/{path}", headers={"DTGCommKey": self.key}, timeout=2.0)
         if r.status_code in (401, 403):
             raise PermissionError("Schlüssel abgelehnt")
         try:
@@ -198,12 +234,12 @@ class TSW:
         return j.get("Values", j)
 
     async def list(self, path=""):
-        r = await self.client.get(f"{URL}/list/{path}".rstrip("/"), headers={"DTGCommKey": self.key}, timeout=3)
+        r = await self._request("GET", f"{URL}/list/{path}".rstrip("/"), headers={"DTGCommKey": self.key}, timeout=4)
         return r.json()
 
     async def info(self):
         try:
-            r = await self.client.get(f"{URL}/info", headers={"DTGCommKey": self.key}, timeout=2)
+            r = await self._request("GET", f"{URL}/info", headers={"DTGCommKey": self.key}, timeout=2)
             return r.json()
         except Exception:
             return None
@@ -216,7 +252,7 @@ class TSW:
             self.task = asyncio.create_task(self._loop())
 
     async def _loop(self):
-        self.client = self.client or httpx.AsyncClient()
+        self.client = self.client or self._new_client()
         while time.time() - self.wanted < IDLE_AFTER:
             try:
                 if not self.key and not self._load_key():
@@ -224,23 +260,43 @@ class TSW:
                     await asyncio.sleep(3)
                     continue
                 await self._read()
+                self.conn_fails = 0
                 await asyncio.sleep(POLL)
             except PermissionError:
                 # Schlüssel passt nicht zum laufenden Teil (z. B. TSW 6 offen, Schlüssel von TSW 5) -> nächsten
                 self.tried.add(str(self.key_path))
                 self.key = ""
-                self.good.clear()
+                self._forget()
                 self._fail(f"{self.game}: Schlüssel passt nicht – probiere den nächsten Teil …")
                 await asyncio.sleep(0.5)
-            except (httpx.ConnectError, httpx.ConnectTimeout):
-                self.key = ""                    # beim nächsten Start neu suchen (anderer Teil?)
-                self._fail("Train Sim World läuft nicht (oder ohne Startoption -HTTPAPI)")
-                await asyncio.sleep(2)
+            except (httpx.ConnectError, httpx.ConnectTimeout) + TRANSIENT as e:
+                # einzelne Aussetzer überbrücken; erst nach mehreren Fehlschlägen hintereinander "nicht verbunden"
+                self.conn_fails += 1
+                if self.conn_fails >= CONNECT_FAILS:
+                    if isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)):
+                        self.key = ""            # Spiel neu gestartet / anderer Teil? Schlüssel neu suchen
+                        self._forget()
+                        self._fail("Train Sim World läuft nicht (oder ohne Startoption -HTTPAPI)")
+                    else:
+                        self._fail("Train Sim World antwortet gerade nicht (lädt es noch?)")
+                    await asyncio.sleep(2)
+                else:
+                    await asyncio.sleep(0.5)
             except Exception as e:
                 self._fail(f"Train Sim World: {e}")
                 await asyncio.sleep(1)
 
+    def _forget(self):
+        """Alles Zug-Spezifische vergessen (anderer Teil, anderer Zug)."""
+        self.good.clear()
+        self.misses.clear()
+        self.last.clear()
+        self.retry_at.clear()
+        self.controls = {}
+
     def _fail(self, msg):
+        if self.state.get("connected") or self.state.get("error") != msg:
+            print("TSW:", msg)
         self.state = {"connected": False, "driving": False, "error": msg, "ts": time.time(), "game": self.game}
 
     async def _fetch(self, name):
@@ -252,26 +308,53 @@ class TSW:
                 self.misses[name] = 0
                 return v, conv
             self.misses[name] = self.misses.get(name, 0) + 1
-            if self.misses[name] < 8:              # kurz weg (Zugwechsel, Menü) – nicht gleich vergessen
+            if self.misses[name] < 12:             # kurz weg (Zugwechsel, Menü, Ladebildschirm) – nicht gleich vergessen
                 return None, conv
             self.good.pop(name, None)
+            if name == "speed":
+                self.controls = {}                 # vermutlich anderer Zug: Hebel beim nächsten Mal neu suchen
+        if time.time() < self.retry_at.get(name, 0):
+            return None, ""                        # dieser Zug hat den Wert nicht – nicht dauernd nachfragen
         for path, conv in self.paths.get(name, []):
             v = await self.get(path)
             if v is not None:
                 self.good[name] = (path, conv)
                 self.misses[name] = 0
+                self.retry_at.pop(name, None)
                 return v, conv
+        self.retry_at[name] = time.time() + RETRY_UNKNOWN
         return None, ""
 
     async def _read(self):
-        names = list(self.paths)
-        res = await asyncio.gather(*(self._fetch(n) for n in names), return_exceptions=True)
+        self.tick += 1
+        now = time.time()
+        got_any = False
+        for n in self.paths:
+            every = EVERY.get(n, 4)
+            fresh = self.last.get(n)
+            if every == 0:                          # Ausweich-Quellen nur, wenn die Hauptquelle fehlt
+                sp = self.last.get("speed")
+                if sp and now - sp[0] < STALE:
+                    continue
+                every = 4
+            if fresh and self.tick % every and now - fresh[0] < STALE:
+                continue                            # noch frisch genug, diesmal nicht fragen
+            try:
+                v, c = await self._fetch(n)
+            except PermissionError:
+                raise
+            except TRANSIENT:
+                continue                            # Aussetzer bei einem Wert: alten Wert weiter benutzen
+            if v is not None:
+                self.last[n] = (now, v, c)
+                got_any = True
+        if not got_any and not any(now - t < STALE for t, _, _ in self.last.values()):
+            await self.info_or_raise()
         raw, conv = {}, {}
-        for n, r in zip(names, res):
-            if isinstance(r, PermissionError):
-                raise r
-            if not isinstance(r, Exception) and r[0] is not None:
-                raw[n], conv[n] = r
+        for n, (t, v, c) in list(self.last.items()):
+            limit = STALE if EVERY.get(n, 4) <= 1 else STALE * 5
+            if now - t < limit:
+                raw[n], conv[n] = v, c
         self.raw = raw
         s = {"connected": True, "error": "", "ts": time.time(), "game": self.game}
         sp = raw.get("speed")
@@ -305,7 +388,15 @@ class TSW:
         s["driving"] = s.get("speed") is not None
         if not s["driving"]:
             s["error"] = f"{self.game} verbunden – warte, bis du einen Zug fährst …"
+        if s["driving"] != self.state.get("driving") or not self.state.get("connected"):
+            print("TSW:", f"{self.game}: Zug erkannt" if s["driving"] else s["error"])
         self.state = s
+
+    async def info_or_raise(self):
+        """Gar nichts kam zurück: läuft das Spiel überhaupt noch? (wirft ConnectError, wenn nicht)"""
+        r = await self._request("GET", f"{URL}/info", headers={"DTGCommKey": self.key}, timeout=2)
+        if r.status_code in (401, 403):
+            raise PermissionError("Schlüssel abgelehnt")
 
     # ---- Steuern (nur Tablet-Version): Hebel im Führerstand setzen ----
     # Die Bedienelemente heißen je nach Zug anders ("Throttle(Lever)", "MasterController", "TrainBrake" …).
@@ -335,10 +426,12 @@ class TSW:
 
     async def discover(self):
         """Bedienelemente des aktuellen Zugs suchen -> {"power": "Throttle(Lever)", …}."""
-        self.client = self.client or httpx.AsyncClient()
+        self.client = self.client or self._new_client()
         if not self.key and not self._load_key():
             raise RuntimeError(self._no_key_msg())
         names = self._names(await self.list("CurrentDrivableActor"))
+        if not names:
+            raise RuntimeError("Kein Zug gefunden – sitzt du im Führerstand?")
         found = {}
         for kind, (want, deny) in self.CONTROL_WORDS.items():
             for w in want:
@@ -351,7 +444,7 @@ class TSW:
         self.controls_for = self.state.get("game", "")
         return found
 
-    async def set_control(self, kind, value):
+    async def set_control(self, kind, value, _retry=True):
         """Hebel setzen: kind = power/brake/reverser, value meist 0..1 (Richtung -1/0/1)."""
         if not getattr(self, "controls", None) or kind not in self.controls:
             await self.discover()
@@ -360,14 +453,16 @@ class TSW:
             raise RuntimeError({"power": "Fahrschalter", "brake": "Bremshebel", "reverser": "Richtungswender"}[kind]
                                + " in diesem Zug nicht gefunden")
         path = f"CurrentDrivableActor/{node}.InputValue"
-        r = await self.client.patch(f"{URL}/set/{path}", params={"Value": f"{float(value):.3f}"},
-                                    headers={"DTGCommKey": self.key}, timeout=2)
+        r = await self._request("PATCH", f"{URL}/set/{path}", params={"Value": f"{float(value):.3f}"},
+                                headers={"DTGCommKey": self.key}, timeout=3)
         try:
             ok = str(r.json().get("Result", "")).lower() in ("success", "ok")
         except ValueError:
             ok = r.status_code < 300
         if not ok:
-            self.controls = {}                         # Zug gewechselt? Beim nächsten Mal neu suchen
+            self.controls = {}                         # Zug gewechselt? Neu suchen und einmal nochmal probieren
+            if _retry:
+                return await self.set_control(kind, value, _retry=False)
             raise RuntimeError(f"Spiel hat '{node}' nicht angenommen")
         return node
 
