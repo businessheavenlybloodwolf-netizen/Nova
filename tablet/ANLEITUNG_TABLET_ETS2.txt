@@ -104,6 +104,26 @@ USB-Kabel, sonst WLAN.
  - Bekommt der PC vom Router eine neue IP-Adresse, sucht die App
    Nova im WLAN von selbst wieder. Neu einrichten ist nicht nötig.
 
+ Es muss nicht das WLAN zu Hause sein. Jedes lokale Netz, in dem
+ Tablet und PC gleichzeitig sind, funktioniert (Internet nicht nötig):
+   - Hotspot vom PC (Windows: Einstellungen -> Netzwerk -> Mobiler
+     Hotspot), Tablet verbindet sich damit. Manche Windows-Versionen
+     schalten den Hotspot nur ein, wenn der PC selbst Internet hat.
+   - Hotspot vom Tablet oder Handy, PC (und Tablet) verbinden sich damit
+   - kleiner Reise-Router, beide verbinden sich damit
+   - LAN-Kabel über einen USB-LAN-Adapter am Tablet (falls unterstützt)
+ Die App findet den PC im neuen Netz von selbst.
+
+ Zwei Stolperfallen:
+   1. Windows-Firewall: Neue Netze stuft Windows oft als "Öffentlich"
+      ein und blockiert dann. Lösung: das Netz in Windows auf "Privat"
+      stellen (Einstellungen -> Netzwerk -> WLAN/Ethernet -> Eigenschaften
+      -> Netzwerkprofil "Privat") ODER bei der Firewall-Abfrage für Nova
+      auch "Öffentliche Netzwerke" erlauben.
+   2. Gäste-WLAN, Hotel-WLAN, öffentliche WLANs: Dort dürfen Geräte
+      oft nicht miteinander reden (Client-Isolation). Dann geht es dort
+      nicht, egal was Nova macht -> eigenen Hotspot nehmen.
+
  Sicherheit: Über WLAN gibt es nur die Tablet-Seiten und nur mit dem
  geheimen Kopplungsschlüssel. Die PC-Einstellungen sind darüber nicht erreichbar.
 
@@ -199,7 +219,8 @@ schnell, vergibt Punkte. "Neue Fahrt" setzt die Punkte zurück.
 - Installation der App scheitert: am Tablet unter Entwickleroptionen
   "Über USB installieren" bzw. "Unbekannte Quellen" erlauben.
 - Per WLAN keine Verbindung: PC und Tablet im selben WLAN? Windows-Firewall
-  für Nova erlaubt? Hilft das nicht: einmal per Kabel "einrichten --wlan".
+  für Nova erlaubt (bei fremden Netzen auch "Öffentlich")? Gäste-/Hotel-WLAN?
+  Hilft das nicht: einmal per Kabel "einrichten --wlan".
 - Notlösung ohne App:  python nova_tablet.py einrichten --browser
 - FAHRPULT leer: TSW mit -HTTPAPI gestartet? Einmal komplett neu starten.
   Manche sehr alte Teile haben die Schnittstelle nicht, das Tablet zeigt

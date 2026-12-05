@@ -32,7 +32,10 @@ oder ein Neustart des Tablets sind kein Problem. Braucht Android 5 oder neuer au
 **Zusätzlich per WLAN (wahlweise):** `python nova_tablet.py einrichten --wlan` (einmal per Kabel) öffnet
 einen zweiten Tablet-Zugang auf Port 8772. Dort gibt es nur die Tablet-Seiten und nur mit dem
 Kopplungsschlüssel, PC-Einstellungen und Handy-Zugang sind darüber nicht erreichbar.
-- Tablet und PC müssen im selben WLAN bzw. Netz sein. Zusätzliche Programme braucht es nicht.
+- Tablet und PC müssen im selben lokalen Netz sein (Heim-WLAN, Hotspot von PC/Tablet/Handy, Reise-Router,
+  LAN-Adapter), Internet ist nicht nötig. Zusätzliche Programme braucht es nicht. Stolperfallen: Windows stuft
+  neue Netze oft als „Öffentlich“ ein (dann auf „Privat“ stellen oder Nova für öffentliche Netze erlauben);
+  Gäste-, Hotel- und öffentliche WLANs trennen die Geräte oft voneinander.
 - Die App nimmt zuerst das USB-Kabel, sonst das WLAN. Reißt die Verbindung ab, verbindet sie sich von selbst
   neu. Hat der PC inzwischen eine andere IP, findet die App ihn per Rundruf im WLAN (UDP, Port 8772). Nova
   antwortet darauf nur mit dem Port, nie mit dem Schlüssel.
