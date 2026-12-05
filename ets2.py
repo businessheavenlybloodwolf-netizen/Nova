@@ -59,6 +59,7 @@ FIELDS = {
     "truckBrand":         (2364, "64s"),
     "truckName":          (2492, "64s"),
     "cargo":              (2620, "64s"),
+    "cityDstId":          (2684, "64s"),         # interner Name der Zielstadt (z. B. "muenchen")
     "cityDst":            (2748, "64s"),
     "compDst":            (2876, "64s"),
     "citySrc":            (3004, "64s"),
@@ -196,6 +197,7 @@ class Truck:
             "job": r["onJob"], "cargo": r["cargo"], "cargo_damage": round(100 * r["cargoDamage"]),
             "src": ", ".join(x for x in (r["citySrc"], r["compSrc"]) if x),
             "dst": ", ".join(x for x in (r["cityDst"], r["compDst"]) if x),
+            "dst_city": r["cityDst"], "dst_city_id": r["cityDstId"],
             "income": r["jobIncome"], "truck": " ".join(x for x in (r["truckBrand"], r["truckName"]) if x),
             "game_time": r["time_abs"],
         }
@@ -249,6 +251,56 @@ def map_info(data_dir, ats):
         return info
     except Exception:
         return None
+
+
+_CITIES = {}
+
+
+def _norm(s):
+    s = str(s or "").lower()
+    for a, b in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss"), ("é", "e"), ("è", "e"), ("á", "a"),
+                 ("ó", "o"), ("í", "i"), ("ú", "u"), ("ł", "l"), ("ø", "o"), ("å", "a")):
+        s = s.replace(a, b)
+    return "".join(ch for ch in s if ch.isalnum())
+
+
+def cities(data_dir, ats):
+    """Städteliste aus dem ts-map-Export (Cities.json) – zwischengespeichert, solange sich die Datei nicht ändert."""
+    import json
+    p = os.path.join(map_dir(data_dir, ats), "Cities.json")
+    try:
+        mt = os.path.getmtime(p)
+    except OSError:
+        return []
+    hit = _CITIES.get(p)
+    if hit and hit[0] == mt:
+        return hit[1]
+    try:
+        with open(p, encoding="utf-8-sig") as f:
+            raw = json.load(f)
+    except Exception:
+        raw = []
+    out = []
+    for c in raw if isinstance(raw, list) else []:
+        try:
+            names = {_norm(c.get("Name"))} | {_norm(v) for v in (c.get("LocalizedNames") or {}).values()}
+            out.append({"name": c.get("Name") or "", "x": float(c["X"]), "z": float(c["Y"]), "keys": names - {""}})
+        except (KeyError, TypeError, ValueError):
+            continue
+    _CITIES[p] = (mt, out)
+    return out
+
+
+def find_city(data_dir, ats, name="", city_id=""):
+    """Zielstadt in der Städteliste suchen: zuerst über den internen Namen, dann über den angezeigten."""
+    keys = [k for k in (_norm(city_id), _norm(name)) if k]
+    if not keys:
+        return None
+    for k in keys:
+        for c in cities(data_dir, ats):
+            if k in c["keys"]:
+                return {"name": name or c["name"], "x": c["x"], "z": c["z"]}
+    return None
 
 
 def world_to_pixel(info, x, z, zoom):

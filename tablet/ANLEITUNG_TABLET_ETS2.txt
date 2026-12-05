@@ -195,7 +195,10 @@ schnell, vergibt Punkte. "Neue Fahrt" setzt die Punkte zurück.
      LKW:  Tempo, Tempolimit, Tempomat, Gang, Drehzahl, Tank + Reichweite,
            Schaden, Licht/Blinker, Warnungen, aktueller Auftrag
      NAVI: Karte, Position + Fahrtrichtung, gefahrene Spur,
-           Restweg und Restzeit.  + / - zoomen, mit dem Finger verschieben,
+           Restweg und Restzeit. Das Ziel des Auftrags ist gelb
+           markiert (Zielstadt) mit gestrichelter Linie dorthin; liegt
+           es außerhalb des Bildes, zeigt ein gelber Pfeil am Rand hin.
+           (Die genaue Route wie im Spiel-Navi gibt das Spiel nicht her.)  + / - zoomen, mit dem Finger verschieben,
            Knopf mit dem Kreis = wieder dem Lkw folgen.
    Der Beifahrer warnt bei mehr als 6 km/h über dem Limit, bei Tank unter
    15 % und kurz vor dem Ziel.
@@ -209,9 +212,14 @@ schnell, vergibt Punkte. "Neue Fahrt" setzt die Punkte zurück.
    2. TsMap.Canvas.exe starten.
    3. Den Spielordner von ETS2 (bzw. ATS) auswählen und laden lassen.
       Mods/DLC-Karten, die du fährst, mit auswählen.
-   4. Im Menü "Export" -> "Tile map" (Kachelkarte) wählen,
-      "TileMapInfo" anhaken, einen leeren Zielordner angeben, z. B. C:\Karte_ETS2.
-      Höchster Zoom 7 bis 8 reicht gut. Mehr dauert sehr lange und braucht viel Platz.
+   4. Im Menü "Export as Web Tile Map" wählen und anhaken:
+        - Generate Tiles
+        - Generate TileMap Info
+        - Generate City List  + darunter "Localized Names"
+          (die Städteliste braucht Nova für die Ziel-Markierung)
+      "End" (höchster Zoom) auf 8 oder 9 stellen. Je höher, desto
+      schärfer beim Reinzoomen, aber der Export dauert länger und braucht
+      mehr Platz. Einen leeren Zielordner angeben, z. B. C:\Karte_ETS2.
    5. Danach:
          python nova_tablet.py karte C:\Karte_ETS2
       bzw. für American Truck Simulator:
