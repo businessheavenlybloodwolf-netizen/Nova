@@ -305,6 +305,14 @@ jobs:
             python3 src/android-app/ci/call_e2e.py cmd taste '{"wert":"home"}' || true
             python3 src/android-app/ci/call_e2e.py cmd einstellungen '{"ziel":"bluetooth"}' || true
             python3 src/android-app/ci/call_e2e.py cmd scrollen '{"wert":"runter"}' || true
+            echo "=== Overlay (Assistenten-Knopf) ==="
+            adb shell am start -a android.settings.SETTINGS
+            sleep 3
+            adb shell am start -n de.nova.assistent/.AssistActivity -a android.intent.action.ASSIST
+            sleep 12
+            adb exec-out screencap -p > overlay.png
+            python3 -c "import base64;print('OVERLAYB64:'+base64.b64encode(open('overlay.png','rb').read()).decode())"
+            adb shell dumpsys activity activities | grep -E "topResumedActivity|AssistActivity" | head -5 || true
             adb logcat -d | grep -E "NovaCall|NovaAccess|AndroidRuntime|FATAL|Background activity start" | grep -v "Capacitor" | tail -30 || true
       - uses: actions/upload-artifact@v4
         if: always()
@@ -314,5 +322,6 @@ jobs:
             app-start.png
             anruf.png
             bedien.png
+            overlay.png
             logcat.txt
           retention-days: 7
