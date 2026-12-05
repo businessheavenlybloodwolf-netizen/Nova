@@ -12,6 +12,9 @@ const plugin = name => (NATIVE && CAP.registerPlugin ? CAP.registerPlugin(name) 
 const SpeechRec = plugin('SpeechRecognition'), NativeTTS = plugin('TextToSpeech'), Scanner = plugin('BarcodeScanner');
 const NovaPhone = plugin('NovaPhone');
 let APP_BUILD = '', relayKey = null;
+// Overlay-Modus: als Standard-Assistent per Knopf gestartet (durchsichtig über der aktuellen App)
+let ASSIST = false, assistLast = 0;
+const assistP = NovaPhone ? NovaPhone.isAssist().then(r => !!(r && r.assist)).catch(() => false) : Promise.resolve(false);
 
 /* ================= Speicher ================= */
 const store = {
@@ -87,7 +90,8 @@ for (let i = 0; i < N; i++) {
   pts.push([Math.cos(th) * r, y, Math.sin(th) * r, 0.82 + Math.random() ** 2 * 0.45, 0.4 + Math.random() * 0.6]);
 }
 let col = [...COLORS.idle], t0 = performance.now(), level = 0, lastFrame = 0;
-function resize() { const dpr = Math.min(devicePixelRatio || 1, 2); cv.width = innerWidth * dpr; cv.height = innerHeight * dpr; }
+function resize() { const dpr = Math.min(devicePixelRatio || 1, 2), b = cv.getBoundingClientRect();
+  cv.width = (b.width || innerWidth) * dpr; cv.height = (b.height || innerHeight) * dpr; }
 addEventListener('resize', resize); resize();
 function draw(now) {
   requestAnimationFrame(draw);
@@ -100,7 +104,7 @@ function draw(now) {
   level += (want - level) * 0.15;
   ctx.clearRect(0, 0, W, H);
   ctx.globalCompositeOperation = 'lighter';
-  const R = Math.min(W, H * 0.62) * 0.27, cx = W / 2, cy = H * 0.29;
+  const R = Math.min(W, H * 0.62) * (ASSIST ? 0.2 : 0.27), cx = W / 2, cy = H * (ASSIST ? 0.17 : 0.29);
   const spin = 0.15 + (state === 'thinking' ? 1.2 : 0) + level * 0.6, a = t * spin, cs = Math.cos(a), sn = Math.sin(a);
   const pulse = state === 'thinking' ? 0.06 * Math.sin(t * 7) : state === 'listening' ? 0.03 * Math.sin(t * 3) : 0;
   const [r, g, b] = col.map(Math.round), dot = Math.max(1.6, R / 60);
@@ -1370,7 +1374,7 @@ function endCall(goodbye) {
 }
 // Klingelt es gerade / wurde über die Benachrichtigung angenommen?
 async function pollCall() {
-  if (!NATIVE || !NovaCall || inCall || document.hidden) return;
+  if (!NATIVE || !NovaCall || inCall || document.hidden || ASSIST) return;     // Anrufe zeigt die normale App
   try {
     const r = await NovaCall.takeCall();
     if (r && r.state === 'answered') startCall(r.call);
@@ -1382,7 +1386,30 @@ if (NATIVE) { setInterval(pollCall, 1500); document.addEventListener('visibility
 // Als Standard-Assistent gestartet (Taste lang drücken / Headset-Taste) -> sofort zuhören
 async function checkAssist() {
   if (!canPhone() || document.hidden || inCall) return;
-  try { const r = await NovaPhone.takeAssist(); if (r && r.assist && !listening) { stopSpeech(); setTimeout(() => listen(false), 250); } } catch {}
+  try {
+    const r = await NovaPhone.takeAssist();
+    if (r && r.assist) {
+      if (ASSIST && Date.now() - assistLast > 180000) { conv = []; $('log').innerHTML = ''; }   // nach 3 Min. frisch anfangen
+      assistLast = Date.now();
+      if (!listening) { stopSpeech(); setTimeout(() => listen(false), 250); }
+    }
+  } catch {}
+}
+function enterAssist() {
+  ASSIST = true; assistLast = Date.now();
+  document.documentElement.classList.add('assist');
+  const shade = document.createElement('div'); shade.id = 'shade'; document.body.prepend(shade);
+  resize();
+  // Tippen auf den freien (durchsichtigen) Bereich oben schließt das Overlay
+  document.addEventListener('pointerdown', e => {
+    if (!ASSIST || e.clientY > innerHeight * 0.36 || e.target.closest('#bar, #log, #confirm, #callScreen, #settings')) return;
+    closeAssist();
+  });
+  setTimeout(() => NovaPhone.assistReady().catch(() => {}), 60);
+}
+function closeAssist() {
+  stopListening(); stopSpeech(); setState('idle');
+  NovaPhone.closeAssist().catch(() => {});
 }
 if (NATIVE) { document.addEventListener('visibilitychange', checkAssist); setInterval(checkAssist, 1000); }
 
@@ -1390,11 +1417,12 @@ if (NATIVE) { document.addEventListener('visibilitychange', checkAssist); setInt
 applyName(); showMode();
 if (!NATIVE && (!SR || !window.isSecureContext)) hint(SERVED_BY_PC ? 'Direkt vom PC geladen: zum Sprechen das Mikrofon der Tastatur nutzen.' : '');
 (async () => {
+  if (await assistP) enterAssist();
   await checkPc();
   if (pc && (justPaired || pcOnline)) await syncFromPc(justPaired);
   else if (pc && hasRelay() && !cfg.key && !cfg.gemKey) relaySync().catch(() => {});
-  setupCalls(false); pollCall();
-  scheduleLocalReminders(); syncNow().catch(() => {});
+  if (!ASSIST) { setupCalls(false); pollCall(); scheduleLocalReminders(); }
+  syncNow().catch(() => {});
   if (!pc && !cfg.key && !cfg.gemKey) {
     const m = addMsg('tool', NATIVE ? 'Willkommen! Zum Koppeln am PC in Nova ⚙ → „Handy-App“ öffnen und hier tippen, um den QR-Code zu scannen.'
       : 'Willkommen! Koppeln Sie die App einmal zu Hause: am PC in Nova ⚙ → „Handy-App“ → QR-Code scannen.');
@@ -1443,7 +1471,7 @@ async function pastePairing() {
 const newer = (a, b) => { const x = (a.match(/\d+/g) || []).map(Number), y = (b.match(/\d+/g) || []).map(Number);
   for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
 async function checkAppUpdate() {
-  if (!NATIVE) return;
+  if (!NATIVE || ASSIST) return;
   try {
     const v = await (await fetch('version.json')).json();
     APP_BUILD = v.version || '';

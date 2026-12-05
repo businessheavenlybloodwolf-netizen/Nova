@@ -74,6 +74,17 @@ label.check { display: flex; gap: 10px; align-items: center; margin: 10px 0; fon
 .cs-btn { width: 78px; height: 78px; border-radius: 50%; border: none; color: #fff; font-size: 32px; position: relative; }
 .cs-btn span { position: absolute; top: 88px; left: 50%; transform: translateX(-50%); font-size: 14px; opacity: .85; white-space: nowrap; }
 .cs-btn.yes { background: #22c55e; } .cs-btn.no { background: #ef4444; }
+/* Overlay-Modus (Assistenten-Knopf): nur Partikel, Gespräch und Eingabe unten – die App dahinter bleibt sichtbar */
+#shade { display: none; }
+html.assist, html.assist body { background: transparent; }
+html.assist #top, html.assist #status { display: none; }
+html.assist #shade { display: block; position: fixed; left: 0; right: 0; bottom: 0; height: 64vh; z-index: 0; pointer-events: none;
+  background: linear-gradient(to bottom, rgba(2,3,10,0) 0%, rgba(2,3,10,.78) 18%, rgba(2,3,10,.94) 40%, #02030a 100%); }
+html.assist #orb { top: auto; bottom: 0; height: 64vh; }
+html.assist #log { max-height: 21vh; }
+html.assist #log .msg:not(:nth-last-child(-n+4)) { display: none; }
+html.assist #bar { background: none; }
+html.assist #mic { width: 62px; height: 62px; font-size: 26px; }
 </style>
 </head>
 <body>

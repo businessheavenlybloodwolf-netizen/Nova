@@ -101,6 +101,28 @@ public class NovaPhonePlugin extends Plugin {
         }
     }
 
+    /** Läuft diese Ansicht als Overlay (Assistenten-Knopf)? */
+    @PluginMethod
+    public void isAssist(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("assist", getActivity() instanceof AssistActivity);
+        call.resolve(r);
+    }
+
+    /** Overlay ist bereit (durchsichtig umgestellt) -> einblenden. */
+    @PluginMethod
+    public void assistReady(PluginCall call) {
+        if (getActivity() instanceof AssistActivity) getActivity().runOnUiThread(() -> ((AssistActivity) getActivity()).reveal());
+        call.resolve();
+    }
+
+    /** Overlay schließen (bleibt im Hintergrund warm, damit es beim nächsten Mal sofort da ist). */
+    @PluginMethod
+    public void closeAssist(PluginCall call) {
+        if (getActivity() instanceof AssistActivity) getActivity().runOnUiThread(() -> getActivity().moveTaskToBack(true));
+        call.resolve();
+    }
+
     /** Wurde Nova als Assistent gestartet (langes Drücken / Headset-Taste)? Wird beim Abfragen zurückgesetzt. */
     @PluginMethod
     public void takeAssist(PluginCall call) {

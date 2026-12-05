@@ -77,8 +77,12 @@ if "NovaCallService" not in x:
         </receiver>
     </application>"""
     x = x.replace("    </application>", comps, 1)
-    # Standard-Assistent: Nova beantwortet "Assistent starten" (Taste lang drücken) und die Headset-Sprachtaste
+    # Standard-Assistent: Taste lang drücken / Headset-Sprachtaste öffnet Nova als durchsichtiges Overlay
     assist = """
+        <activity android:name=".AssistActivity" android:exported="true" android:theme="@style/NovaAssistTheme"
+            android:launchMode="singleTask" android:taskAffinity="de.nova.assistent.assist" android:excludeFromRecents="true"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation">
             <intent-filter>
                 <action android:name="android.intent.action.ASSIST" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -87,10 +91,10 @@ if "NovaCallService" not in x:
                 <action android:name="android.intent.action.VOICE_COMMAND" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
-            <meta-data android:name="com.android.systemui.action_assist_icon" android:resource="@mipmap/ic_launcher" />"""
-    marker = '<category android:name="android.intent.category.LAUNCHER" />\n            </intent-filter>'
-    assert marker in x, "Launcher-Filter nicht gefunden"
-    x = x.replace(marker, marker + assist, 1)
+            <meta-data android:name="com.android.systemui.action_assist_icon" android:resource="@mipmap/ic_launcher" />
+        </activity>
+    </application>"""
+    x = x.replace("    </application>", assist, 1)
     assert "NovaCallService" in x and "POST_NOTIFICATIONS" in x, "Manifest unerwartet"
     man.write_text(x)
 print("Android angepasst:", version, code)

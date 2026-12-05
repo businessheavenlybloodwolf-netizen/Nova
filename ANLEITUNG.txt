@@ -206,6 +206,8 @@ Ohne Bedienhilfe kann Android Apps vom PC aus nicht direkt öffnen; dann liegt e
 In der App: ⚙ -> "Handy-Steuerung & Assistent" -> Kontakte & Anrufen erlauben, Lautlos-Zugriff erlauben.
 Standard-Assistent: dort "Nova als Standard-Assistent wählen" -> "Digitaler Assistent" -> Nova. Danach startet
 Nova beim langen Drücken der Power-/Home-Taste (bzw. der Headset-Taste) und hört sofort zu.
+Dabei erscheint Nova als Overlay über der aktuellen App: unten nur die Partikel, Ihr Gesagtes, Novas Antwort und
+das Eingabefeld – die App dahinter bleibt sichtbar. Tippen auf den freien Bereich oben (oder Zurück) schließt es.
 
 STIMME
 ------
