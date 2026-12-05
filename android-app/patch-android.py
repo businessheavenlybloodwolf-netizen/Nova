@@ -25,6 +25,10 @@ g = here / "android/app/build.gradle"
 s = g.read_text()
 s = re.sub(r"versionCode \d+", f"versionCode {max(code, 1)}", s)
 s = re.sub(r'versionName "[^"]*"', f'versionName "{version}"', s)
+# Verbindung zur Nova-Uhr-App (Wear OS Datenschicht)
+if "play-services-wearable" not in s:
+    s = s.replace("dependencies {", "dependencies {\n    implementation 'com.google.android.gms:play-services-wearable:19.0.0'", 1)
+    assert "play-services-wearable" in s, "build.gradle unerwartet"
 g.write_text(s)
 # Eigener Baustein: App-Update herunterladen und installieren
 java = here / "android/app/src/main/java/de/nova/assistent"
@@ -68,6 +72,12 @@ if "NovaCallService" not in x:
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/nova_access" />
+        </service>
+        <service android:name=".NovaWearService" android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/nova" />
+            </intent-filter>
         </service>
         <receiver android:name=".NovaCallReceiver" android:exported="true">
             <intent-filter>

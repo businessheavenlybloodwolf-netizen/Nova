@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Daran erkennt die Nova-Uhr-App das Handy mit Nova -->
+    <string-array name="android_wear_capabilities" translatable="false">
+        <item>nova_phone</item>
+    </string-array>
+</resources>

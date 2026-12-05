@@ -1,0 +1,30 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Versionsnummer kommt vom Build (z. B. -PnovaVersion=v1.2.3), sonst 1.0.0
+def ver = (project.findProperty('novaVersion') ?: 'v1.0.0').toString().replaceFirst('^v', '')
+def nums = (ver.findAll(/\d+/).collect { it as int } + [0, 0, 0]).take(3)
+
+android {
+    namespace 'de.nova.assistent'
+    compileSdk 35
+
+    defaultConfig {
+        // Gleiche App-ID und gleiche Signatur wie die Handy-App – sonst dürfen Uhr und Handy nicht miteinander reden
+        applicationId 'de.nova.assistent'
+        minSdk 30
+        targetSdk 34
+        versionCode Math.max(nums[0] * 10000 + nums[1] * 100 + nums[2], 1)
+        versionName ver
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'com.google.android.gms:play-services-wearable:19.0.0'
+}
