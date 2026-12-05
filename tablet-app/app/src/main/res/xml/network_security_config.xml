@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Unverschlüsselt erlaubt, weil Nova am PC nur über HTTP erreichbar ist:
-     127.0.0.1 = USB-Kabel (adb reverse); WLAN im eigenen Netz bzw. Tailscale (dort verschlüsselt der Tunnel).
-     Die App öffnet nur die Adressen, die beim Koppeln vom PC kamen, und jede Anfrage braucht den Schlüssel. -->
+     127.0.0.1 = USB-Kabel (adb reverse), sonst der PC im eigenen WLAN.
+     Die App öffnet nur Nova-Adressen, und jede Anfrage braucht den Kopplungsschlüssel. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

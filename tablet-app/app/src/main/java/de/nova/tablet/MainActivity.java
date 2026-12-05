@@ -28,14 +28,18 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.util.ArrayList;
 
 /**
  * Nova Tablet: Vollbild-App für das Nova-Terminal.
  * Verbindung zu Nova am PC: zuerst per USB-Kabel (127.0.0.1 über adb reverse), sonst per WLAN im Heimnetz
- * oder über Tailscale aus einem anderen Netz – je nachdem, was beim Koppeln eingeschaltet war.
+ * im WLAN (falls beim Koppeln eingeschaltet). Hat der PC inzwischen eine andere IP, sucht die App Nova im WLAN.
  * Die Oberfläche kommt von Nova am PC, damit sie immer zur PC-Version passt.
  * Dazu kommen Dinge, die eine Webseite nicht kann: Vollbild, Bildschirm bleibt an,
  * Sprachausgabe ohne Antippen, Spracherkennung von Android, Warte-Bildschirm ohne PC,
@@ -115,7 +119,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Kopplung vom PC: nova_tablet.py einrichten schickt die Adressen (USB, WLAN, Tailscale) samt Schlüssel. */
+    /** Kopplung vom PC: nova_tablet.py einrichten schickt die Adressen (USB, WLAN) samt Schlüssel. */
     private boolean takePairing(Intent i) {
         if (i == null) return false;
         String usb = i.getStringExtra("url");
@@ -168,7 +172,7 @@ public class MainActivity extends Activity {
         String[] u = urls();
         showStatus("Nova Tablet\n\nKeine Verbindung zum PC.\n\n"
                 + (u != null && u.length > 1
-                   ? "USB-Kabel anstecken oder WLAN/Tailscale einschalten und Nova am PC starten –\n"
+                   ? "USB-Kabel anstecken oder WLAN einschalten und Nova am PC starten –\n"
                    : "USB-Kabel stecken lassen und Nova am PC starten –\n")
                 + "das Tablet verbindet sich dann von selbst.");
         probe();
@@ -188,6 +192,7 @@ public class MainActivity extends Activity {
                     if (code == 200) { ok = u; break; }
                     if (code == 401 || code == 403) denied = true;
                 }
+                if (ok == null && !denied && all.length > 1) ok = discover(all);   // neue IP des PCs?
                 final String found = ok;
                 final boolean refused = denied;
                 ui.post(new Runnable() {
@@ -211,6 +216,51 @@ public class MainActivity extends Activity {
                 });
             }
         }).start();
+    }
+
+    /** Nova im WLAN suchen (Rundruf). Antwortet ein PC und kennt er unseren Schlüssel, wird seine Adresse gemerkt. */
+    private String discover(String[] all) {
+        String wlan = all[1];
+        String tok = wlan.substring(wlan.indexOf("#t=") + 3);
+        int port;
+        try {
+            port = new URL(base(wlan)).getPort();
+        } catch (Exception e) {
+            return null;
+        }
+        DatagramSocket sock = null;
+        try {
+            sock = new DatagramSocket();
+            sock.setBroadcast(true);
+            sock.setSoTimeout(1500);
+            byte[] q = "NOVA_TABLET?".getBytes("UTF-8");
+            sock.send(new DatagramPacket(q, q.length, InetAddress.getByName("255.255.255.255"), port));
+            long end = System.currentTimeMillis() + 2000;
+            byte[] buf = new byte[64];
+            while (System.currentTimeMillis() < end) {
+                DatagramPacket r = new DatagramPacket(buf, buf.length);
+                try {
+                    sock.receive(r);
+                } catch (SocketTimeoutException t) {
+                    break;
+                }
+                String msg = new String(r.getData(), 0, r.getLength(), "UTF-8").trim();
+                if (!msg.startsWith("NOVA_TABLET ")) continue;
+                String ip = r.getAddress().getHostAddress();
+                String u = "http://" + ip + ":" + msg.substring(12).trim() + "/phone/tablet/app/#t=" + tok;
+                if (ping(u) == 200) {
+                    all[1] = u;
+                    StringBuilder b = new StringBuilder(all[0]);
+                    for (int i = 1; i < all.length; i++) b.append('\n').append(all[i]);
+                    prefs.edit().putString("urls", b.toString()).apply();
+                    return u;
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (sock != null) sock.close();
+        }
+        return null;
     }
 
     private static int ping(String u) {

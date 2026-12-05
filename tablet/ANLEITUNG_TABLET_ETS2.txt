@@ -5,7 +5,7 @@
 
 Kurz gesagt: Nova läuft am PC. Auf dem Tablet läuft die eigene App
 "Nova Tablet". Sie ist Bildschirm, Touch und Mikrofon und redet per USB-Kabel
-mit dem PC, auf Wunsch auch per WLAN, sogar aus einem anderen Netz (Kapitel 3b).
+mit dem PC, auf Wunsch auch per WLAN (Kapitel 3b).
 Handy-App und Smartwatch bleiben davon unberührt.
 
 
@@ -94,23 +94,15 @@ Einmal mit angestecktem Kabel:
 
    python nova_tablet.py einrichten --wlan
 
-Danach geht es auch ohne Kabel. Die App nimmt automatisch den Weg, der
-gerade funktioniert: USB-Kabel -> Heimnetz (WLAN) -> Tailscale.
+Danach geht es auch ohne Kabel, rein per WLAN, ohne Zusatzprogramme.
+Tablet und PC müssen dafür im selben WLAN bzw. Netz sein.
+Die App nimmt automatisch den Weg, der gerade funktioniert:
+USB-Kabel, sonst WLAN.
 
- Im selben WLAN wie der PC:
-   Geht sofort. Windows fragt evtl. einmal nach der Firewall:
+ - Windows fragt evtl. einmal nach der Firewall:
    für Nova "Zugriff zulassen" (private Netzwerke).
-
- Aus einem ANDEREN Netz (unterwegs, bei Freunden, Handy-Hotspot):
-   Dafür braucht es Tailscale (kostenlos, privates verschlüsseltes Netz,
-   nichts am Router einstellen):
-   1. Tailscale am PC installieren (tailscale.com) und anmelden.
-   2. Tailscale-App auf dem Tablet installieren und mit DEMSELBEN Konto
-      anmelden. (Ob sie auf dem Tablet läuft, hängt von dessen
-      Android-Version ab.)
-   3. Tablet per Kabel anstecken und nochmal:
-         python nova_tablet.py einrichten --wlan
-      Jetzt kennt die App auch die Tailscale-Adresse des PCs.
+ - Bekommt der PC vom Router eine neue IP-Adresse, sucht die App
+   Nova im WLAN von selbst wieder. Neu einrichten ist nicht nötig.
 
  Sicherheit: Über WLAN gibt es nur die Tablet-Seiten und nur mit dem
  geheimen Kopplungsschlüssel. Die PC-Einstellungen sind darüber nicht erreichbar.
@@ -207,8 +199,7 @@ schnell, vergibt Punkte. "Neue Fahrt" setzt die Punkte zurück.
 - Installation der App scheitert: am Tablet unter Entwickleroptionen
   "Über USB installieren" bzw. "Unbekannte Quellen" erlauben.
 - Per WLAN keine Verbindung: PC und Tablet im selben WLAN? Windows-Firewall
-  für Nova erlaubt? Aus anderen Netzen: Tailscale auf beiden Geräten an und
-  mit demselben Konto angemeldet? Danach einmal per Kabel "einrichten --wlan".
+  für Nova erlaubt? Hilft das nicht: einmal per Kabel "einrichten --wlan".
 - Notlösung ohne App:  python nova_tablet.py einrichten --browser
 - FAHRPULT leer: TSW mit -HTTPAPI gestartet? Einmal komplett neu starten.
   Manche sehr alte Teile haben die Schnittstelle nicht, das Tablet zeigt

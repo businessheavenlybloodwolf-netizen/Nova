@@ -32,13 +32,10 @@ oder ein Neustart des Tablets sind kein Problem. Braucht Android 5 oder neuer au
 **Zusätzlich per WLAN (wahlweise):** `python nova_tablet.py einrichten --wlan` (einmal per Kabel) öffnet
 einen zweiten Tablet-Zugang auf Port 8772. Dort gibt es nur die Tablet-Seiten und nur mit dem
 Kopplungsschlüssel, PC-Einstellungen und Handy-Zugang sind darüber nicht erreichbar.
-- **Im selben Netz:** direkt über die IP des PCs.
-- **Aus einem anderen Netz:** über [Tailscale](https://tailscale.com) (kostenlos, privates verschlüsseltes
-  Netz, keine Portfreigabe im Router). Tailscale auf PC und Tablet installieren, mit demselben Konto
-  anmelden, dann `einrichten --wlan` nochmal ausführen. Dabei kommt die Tailscale-Adresse dazu. Ob die
-  Tailscale-App auf dem Tablet läuft, hängt von dessen Android-Version ab.
-- Die App probiert der Reihe nach USB → Heimnetz → Tailscale und nimmt den ersten Weg, der antwortet.
-  Reißt die Verbindung ab, sucht sie von selbst neu.
+- Tablet und PC müssen im selben WLAN bzw. Netz sein. Zusätzliche Programme braucht es nicht.
+- Die App nimmt zuerst das USB-Kabel, sonst das WLAN. Reißt die Verbindung ab, verbindet sie sich von selbst
+  neu. Hat der PC inzwischen eine andere IP, findet die App ihn per Rundruf im WLAN (UDP, Port 8772). Nova
+  antwortet darauf nur mit dem Port, nie mit dem Schlüssel.
 - Zurück zu nur USB: `einrichten --nur-usb`. Ein neuer Schlüssel (alte Kopplungen ungültig) entsteht über
   `POST /tablet/enable {"new_token": true}`.
 - Windows fragt beim ersten Mal evtl. nach der Firewall: für Nova „Zugriff zulassen“ (private Netzwerke).

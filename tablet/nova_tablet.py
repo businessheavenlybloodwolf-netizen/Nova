@@ -12,7 +12,7 @@ dann Entwickleroptionen -> "USB-Debugging" an, Tablet per USB anstecken, Abfrage
   python nova_tablet.py ets2           Lkw-Telemetrie-Plugin in Euro Truck Simulator 2 / ATS kopieren
   python nova_tablet.py karte ORDNER   mit ts-map erzeugte Straßenkarte (Tiles + TileMapInfo.json) übernehmen
   python nova_tablet.py einrichten     App "Nova Tablet" installieren (falls nötig), per USB-Kabel mit Nova
-                                       koppeln und starten (--wlan: zusätzlich per WLAN/Tailscale, --nur-usb)
+                                       koppeln und starten (--wlan: zusätzlich per WLAN, --nur-usb: nur Kabel)
 
 Abschalten heißt "pm disable-user": nichts wird gelöscht, alles lässt sich mit "zurueck" oder einem
 Zurücksetzen auf Werkseinstellungen wiederherstellen. Root oder Bootloader werden nicht angefasst.
@@ -285,14 +285,9 @@ def einrichten(a):
     if w.get("running"):
         print(f"WLAN ist an (Port {w.get('port')}):")
         if w.get("lan_ip"):
-            print(f"  im Heimnetz:        {w['lan_ip']}")
-        if w.get("tailscale_ip"):
-            print(f"  aus anderen Netzen: {w['tailscale_ip']} (Tailscale)")
-        else:
-            print("  aus anderen Netzen: Tailscale auf PC und Tablet installieren und anmelden,"
-                  " danach 'einrichten' nochmal ausführen.")
-        print("  Ohne Kabel nimmt die App automatisch den Weg, der gerade geht. Windows fragt evtl. einmal nach der"
-              " Firewall: für Nova 'Zugriff zulassen' (private Netzwerke).")
+            print(f"  PC im WLAN: {w['lan_ip']} (bekommt der PC eine neue IP, sucht die App ihn selbst)")
+        print("  Tablet und PC müssen im selben WLAN/Netz sein. Ohne Kabel nimmt die App automatisch das WLAN.")
+        print("  Windows fragt evtl. einmal nach der Firewall: für Nova 'Zugriff zulassen' (private Netzwerke).")
     elif w.get("enabled") and w.get("error"):
         print("WLAN konnte nicht starten:", w["error"])
     else:
@@ -426,7 +421,7 @@ def main():
     p.add_argument("--browser", action="store_true", help="statt der App im Browser öffnen (Notlösung)")
     g = p.add_mutually_exclusive_group()
     g.add_argument("--wlan", dest="wlan", action="store_true", default=None,
-                   help="zusätzlich per WLAN (Heimnetz) und Tailscale (andere Netze) erreichbar machen")
+                   help="zusätzlich per WLAN erreichbar machen (Tablet und PC im selben Netz)")
     g.add_argument("--nur-usb", dest="wlan", action="store_false", help="WLAN wieder ausschalten, nur USB")
     p.set_defaults(f=einrichten)
     a = ap.parse_args()
