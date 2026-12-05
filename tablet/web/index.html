@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#02030a">
+<title>Nova Tablet</title>
+<!-- Absichtlich schlicht (ES5, keine Module, keine WebGL), damit es auch auf sehr alten Tablets flüssig läuft. -->
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#02030a;color:#d6e6ff;font-family:Roboto,"Droid Sans",Arial,sans-serif;overflow:hidden}
+#tabs{position:absolute;top:0;left:0;right:0;height:52px;display:-webkit-box;display:flex;border-bottom:1px solid #1a2440}
+#tabs div{-webkit-box-flex:1;flex:1;text-align:center;line-height:52px;font-size:18px;letter-spacing:.2em;color:#6f86b0}
+#tabs div.on{color:#3aa8ff;border-bottom:3px solid #3aa8ff}
+#status{position:absolute;top:0;right:12px;line-height:52px;font-size:13px;color:#ff6b80}
+.view{position:absolute;top:52px;left:0;right:0;bottom:0;display:none}
+.view.on{display:block}
+
+/* ---- Nova ---- */
+#orbBox{height:34%;text-align:center;padding-top:3%}
+#orb{display:inline-block;width:150px;height:150px;border-radius:50%;
+  background:radial-gradient(circle at 40% 35%,#9fd6ff 0,#3aa8ff 30%,#0b3a7a 70%,#02030a 100%);
+  box-shadow:0 0 40px #3aa8ff55;-webkit-transition:-webkit-transform .4s,opacity .4s;transition:transform .4s,opacity .4s;opacity:.75}
+#orb.listening{-webkit-transform:scale(1.12);transform:scale(1.12);opacity:1;box-shadow:0 0 60px #3affc8aa}
+#orb.thinking{opacity:.5}
+#orb.speaking{-webkit-transform:scale(1.06);transform:scale(1.06);opacity:1}
+#orbText{margin-top:10px;font-size:15px;color:#6f86b0;min-height:20px}
+#log{position:absolute;top:36%;bottom:78px;left:0;right:0;overflow-y:auto;padding:0 16px;-webkit-overflow-scrolling:touch}
+.m{display:table;margin:8px 0;padding:10px 14px;border-radius:14px;max-width:85%;font-size:17px;line-height:1.35;word-wrap:break-word}
+.m.me{margin-left:auto;background:#12305a;text-align:right}
+.m.bot{background:#0f1830}
+.m.tool{background:none;color:#6f86b0;font-size:14px;padding:2px 14px}
+.m.err{background:#3a0f1a;color:#ffb3c0}
+#bar{position:absolute;left:0;right:0;bottom:0;height:78px;padding:12px;display:-webkit-box;display:flex;background:#050814}
+#inp{-webkit-box-flex:1;flex:1;font-size:19px;padding:0 14px;border-radius:12px;border:1px solid #ffffff33;background:#0b1020;color:#fff;min-width:0}
+#bar button{width:64px;margin-left:10px;border:none;border-radius:12px;font-size:24px;background:#3aa8ff;color:#02030a}
+#mic.on{background:#3affc8}
+#stop{background:#2a3350 !important;color:#d6e6ff !important}
+
+/* ---- Fahrpult ---- */
+#train{padding:14px}
+#tswMsg{text-align:center;color:#6f86b0;font-size:18px;margin-top:30%;padding:0 24px;line-height:1.5}
+#dash{display:none;height:100%}
+#row1{height:58%;display:-webkit-box;display:flex;-webkit-box-align:center;align-items:center}
+#speedBox{-webkit-box-flex:2;flex:2;text-align:center}
+#speed{font-size:150px;font-weight:300;line-height:1;color:#fff}
+#speed.over{color:#ff4d6a}
+#unit{font-size:22px;color:#6f86b0;letter-spacing:.2em}
+#limBox{-webkit-box-flex:1;flex:1;text-align:center}
+.sign{display:inline-block;width:130px;height:130px;border-radius:50%;background:#fff;border:14px solid #e3001b;color:#000;
+  font-size:50px;font-weight:bold;line-height:102px;text-align:center}
+.sign.small{width:84px;height:84px;border-width:9px;font-size:30px;line-height:66px}
+.lbl{color:#6f86b0;font-size:14px;letter-spacing:.15em;margin-top:8px}
+#nextBox{margin-top:16px}
+#row2{height:42%;display:-webkit-box;display:flex}
+.cell{-webkit-box-flex:1;flex:1;margin:6px;padding:12px;border-radius:14px;background:#0b1020;text-align:center}
+.val{font-size:30px;color:#fff;margin-top:6px}
+.meter{height:16px;border-radius:8px;background:#1a2440;margin-top:12px;overflow:hidden}
+.meter i{display:block;height:100%;width:0;background:#3aa8ff}
+#brakeM i{background:#ff8a3a}
+body.overspeed #train{-webkit-animation:flash 1s infinite;animation:flash 1s infinite}
+@-webkit-keyframes flash{0%,100%{background:#02030a}50%{background:#3a0010}}
+@keyframes flash{0%,100%{background:#02030a}50%{background:#3a0010}}
+#unpaired{display:none;position:absolute;top:0;left:0;right:0;bottom:0;background:#02030a;text-align:center;padding:20% 30px;font-size:19px;line-height:1.6}
+#unpaired h1{color:#3aa8ff;letter-spacing:.4em;font-weight:500}
+</style>
+</head>
+<body>
+<div id="tabs"><div id="tabNova" class="on">NOVA</div><div id="tabTrain">FAHRPULT</div></div>
+<div id="status"></div>
+
+<div id="nova" class="view on">
+  <div id="orbBox"><div id="orb"></div><div id="orbText">Bereit</div></div>
+  <div id="log"></div>
+  <div id="bar">
+    <input id="inp" placeholder="Frag Nova …" autocomplete="off">
+    <button id="mic" style="display:none">🎤</button>
+    <button id="send">➤</button>
+    <button id="stop" style="display:none">■</button>
+  </div>
+</div>
+
+<div id="train" class="view">
+  <div id="tswMsg">Warte auf Train Sim World …</div>
+  <div id="dash">
+    <div id="row1">
+      <div id="speedBox"><div id="speed">0</div><div id="unit">KM/H</div></div>
+      <div id="limBox">
+        <div class="sign" id="limit">–</div><div class="lbl">ERLAUBT</div>
+        <div id="nextBox"><div class="sign small" id="nextLimit">–</div><div class="lbl" id="nextDist">&nbsp;</div></div>
+      </div>
+    </div>
+    <div id="row2">
+      <div class="cell"><div class="lbl">FAHRSCHALTER</div><div class="val" id="power">–</div><div class="meter" id="powerM"><i></i></div></div>
+      <div class="cell"><div class="lbl">BREMSE</div><div class="val" id="brake">–</div><div class="meter" id="brakeM"><i></i></div></div>
+      <div class="cell"><div class="lbl">RICHTUNG</div><div class="val" id="rev">–</div></div>
+      <div class="cell"><div class="lbl">SIGNAL</div><div class="val" id="sig">–</div><div class="lbl" id="sigDist">&nbsp;</div></div>
+      <div class="cell"><div class="lbl">STEIGUNG</div><div class="val" id="grad">–</div><div class="lbl" id="clock">&nbsp;</div></div>
+    </div>
+  </div>
+</div>
+
+<div id="unpaired"><h1>NOVA</h1>Dieses Tablet ist noch nicht mit Nova gekoppelt.<br>
+Am PC: <b>python tablet/nova_tablet.py einrichten</b><br>(oder Nova ⚙ → Handy-App → „Handy koppeln“ und den Link hier öffnen).</div>
+
+<script src="app.js"></script>
+</body>
+</html>

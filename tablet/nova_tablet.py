@@ -9,6 +9,7 @@ dann Entwickleroptionen -> "USB-Debugging" an, Tablet per USB anstecken, Abfrage
   python nova_tablet.py abspecken --ja schaltet es wirklich ab (Liste wird gesichert)
   python nova_tablet.py zurueck        schaltet alles Abgeschaltete wieder ein
   python nova_tablet.py installieren   Nova.apk (neueste Version von GitHub oder --apk DATEI) installieren
+  python nova_tablet.py einrichten     Tablet-Version von Nova (mit Train-Sim-World-Fahrpult) koppeln und öffnen
 
 Abschalten heißt "pm disable-user": nichts wird gelöscht, alles lässt sich mit "zurueck" oder einem
 Zurücksetzen auf Werkseinstellungen wiederherstellen. Root oder Bootloader werden nicht angefasst.
@@ -223,6 +224,28 @@ def installieren(a):
     print(sh("monkey -p de.nova.assistent -c android.intent.category.LAUNCHER 1"))
 
 
+def einrichten(a):
+    """Nova am PC fragen (Heimnetz-Zugang einschalten), dann die Tablet-Seite gekoppelt auf dem Tablet öffnen."""
+    nova = a.nova.rstrip("/")
+    try:
+        info = json.load(urllib.request.urlopen(nova + "/handy/status", timeout=5))
+        if not info.get("enabled") or not info.get("running"):
+            r = urllib.request.Request(nova + "/handy/enable", data=b"{}", method="POST",
+                                       headers={"Content-Type": "application/json"})
+            info = json.load(urllib.request.urlopen(r, timeout=20))
+    except Exception as e:
+        sys.exit(f"Nova am PC nicht erreichbar ({e}). Nova starten und nochmal versuchen.")
+    if info.get("error") or not info.get("local_url"):
+        sys.exit("Nova konnte den Heimnetz-Zugang nicht öffnen: " + str(info.get("error") or "keine IP gefunden"))
+    pair = info["local_url"].split("#pair=", 1)[1]
+    url = f"{info['lan_url']}/phone/tablet/app/#pair={pair}"
+    print("Tablet-Seite:", info["lan_url"] + "/phone/tablet/app/")
+    verbinden()
+    sh("settings put global stay_on_while_plugged_in 3")      # Bildschirm bleibt am Ladekabel an
+    print(sh(f"am start -a android.intent.action.VIEW -d '{url}'"))
+    print("Geöffnet. Im Browser-Menü 'Zum Startbildschirm hinzufügen', dann startet es wie eine App.")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -235,6 +258,9 @@ def main():
     p = sub.add_parser("installieren")
     p.add_argument("--apk", help="eigene APK-Datei statt der neuesten von GitHub")
     p.set_defaults(f=installieren)
+    p = sub.add_parser("einrichten")
+    p.add_argument("--nova", default="http://127.0.0.1:8765", help="Adresse von Nova am PC")
+    p.set_defaults(f=einrichten)
     a = ap.parse_args()
     a.f(a)
 

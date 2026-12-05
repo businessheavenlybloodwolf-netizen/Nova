@@ -2853,7 +2853,7 @@ async def phone_guard(request: Request, call_next):
         return await call_next(request)
     if request.method == "OPTIONS":
         return _phone_cors(request, Response(status_code=204))
-    if path.startswith("/phone/app/") or path == "/phone/app":
+    if path.startswith(("/phone/app/", "/phone/tablet/app/")) or path in ("/phone/app", "/phone/tablet/app"):
         return await call_next(request)                 # die App-Dateien selbst sind nicht geheim
     if cfg("PHONE_LAN") != "1" or not phone_token_ok(request.headers.get("x-nova-token")):
         return _phone_cors(request, JSONResponse({"error": "nicht gekoppelt"}, 401))
@@ -3030,6 +3030,139 @@ async def phone_app_file(name: str):
         return FileResponse(BASE / "personality_default.txt", media_type="text/plain; charset=utf-8")
     p = (PHONE_APP_DIR / name).resolve()
     if PHONE_APP_DIR.resolve() not in p.parents or not p.is_file():
+        return JSONResponse({"error": "nicht gefunden"}, 404)
+    return FileResponse(p, headers={"Cache-Control": "no-cache"})
+
+
+# ---- Tablet-Version (eigenes Nova-Terminal mit Train-Sim-World-Fahrpult) ----
+# Eigenes Gespräch und eigene Ereignisse, getrennt von Handy-App und Desktop. Läuft über denselben
+# Heimnetz-Zugang und Kopplungsschlüssel wie die Handy-App (/phone/…).
+import tsw as tsw_mod
+TABLET_APP_DIR = BASE / "tablet" / "web"
+TABLET = {"conv": None, "events": [], "seq": 0, "cond": None, "job": None, "speaker": None}
+TSW = tsw_mod.TSW(DATA_DIR / "tsw_paths.json")
+
+
+def tablet_state():
+    if TABLET["conv"] is None:
+        TABLET["conv"] = Conversation()
+        TABLET["cond"] = asyncio.Condition()
+    return TABLET
+
+
+async def tablet_send(obj):
+    st = tablet_state()
+    async with st["cond"]:
+        st["seq"] += 1
+        st["events"].append({"seq": st["seq"], **obj})
+        del st["events"][:-300]
+        st["cond"].notify_all()
+
+
+async def tablet_ask(title, detail, say=None):
+    # Rückfragen (z. B. "Datei löschen?") bestätigt das Tablet nicht – lieber am PC oder Handy.
+    await tablet_send({"type": "tool", "text": f"Bitte am PC bestätigen: {title}"})
+    return False
+
+
+def tablet_stop():
+    if TABLET.get("speaker"):
+        TABLET["speaker"].cancel()
+    if TABLET["job"] and not TABLET["job"].done():
+        TABLET["job"].cancel()
+
+
+async def tablet_job(text):
+    st = tablet_state()
+    speaker = Speaker(tablet_send)
+    st["speaker"] = speaker
+    live = TSW.summary()                                 # fährt gerade ein Zug? Dann weiß Nova Bescheid
+    if live:
+        text = f"{text}\n\n[{live}]"
+    try:
+        await handle(text, st["conv"], tablet_send, tablet_ask, speaker)
+    except asyncio.CancelledError:
+        speaker.cancel()
+        await tablet_send({"type": "stopped"})
+    except Exception as e:
+        print("Tablet-Fehler:", repr(e))
+        speaker.cancel()
+        await tablet_send({"type": "error", "text": friendly_error(e)})
+        await tablet_send({"type": "done"})
+
+
+@app.get("/phone/tablet/ping")
+async def tablet_ping():
+    return JSONResponse({"ok": True, "name": cfg("ASSISTANT_NAME"), "version": VERSION, "seq": tablet_state()["seq"]})
+
+
+@app.post("/phone/tablet/say")
+async def tablet_say(req: Request):
+    data = await req.json()
+    text = str(data.get("text", "")).strip()[:4000]
+    if not text:
+        return JSONResponse({"error": "leer"}, 400)
+    st = tablet_state()
+    tablet_stop()
+    start = st["seq"]
+    st["job"] = asyncio.create_task(tablet_job(text))
+    return JSONResponse({"ok": True, "after": start})
+
+
+@app.get("/phone/tablet/events")
+async def tablet_events(after: int = 0, wait: float = 20):
+    st = tablet_state()
+    wait = max(0.0, min(float(wait), 25.0))
+
+    def pick():
+        return [e for e in st["events"] if e["seq"] > after]
+    async with st["cond"]:
+        if not pick() and wait:
+            try:
+                await asyncio.wait_for(st["cond"].wait_for(lambda: bool(pick())), wait)
+            except asyncio.TimeoutError:
+                pass
+        evs = pick()
+    return JSONResponse({"events": evs, "last": st["seq"]})
+
+
+@app.post("/phone/tablet/stop")
+async def tablet_stop_ep():
+    tablet_stop()
+    return JSONResponse({"ok": True})
+
+
+@app.get("/phone/tablet/tsw")
+async def tablet_tsw():
+    """Live-Fahrdaten für das Fahrpult (das Tablet fragt ca. 4x pro Sekunde)."""
+    TSW.touch()
+    return JSONResponse(TSW.state)
+
+
+@app.get("/phone/tablet/tsw/scan")
+async def tablet_tsw_scan(path: str = ""):
+    """Zum Einrichten: was bietet das Spiel an (Pfadliste) und was kam zuletzt roh zurück."""
+    TSW.touch()
+    out = {"state": TSW.state, "raw": TSW.raw, "paths": TSW.paths,
+           "key_file": str(TSW.key_path or ""), "list": None}
+    try:
+        if TSW.client and TSW.key:
+            out["list"] = await TSW.list(path)
+    except Exception as e:
+        out["list"] = f"Fehler: {e}"
+    return JSONResponse(out)
+
+
+@app.get("/phone/tablet/app")
+async def tablet_app_root():
+    return RedirectResponse("/phone/tablet/app/", 307)
+
+
+@app.get("/phone/tablet/app/{name:path}")
+async def tablet_app_file(name: str):
+    name = name or "index.html"
+    p = (TABLET_APP_DIR / name).resolve()
+    if TABLET_APP_DIR.resolve() not in p.parents or not p.is_file():
         return JSONResponse({"error": "nicht gefunden"}, 404)
     return FileResponse(p, headers={"Cache-Control": "no-cache"})
 

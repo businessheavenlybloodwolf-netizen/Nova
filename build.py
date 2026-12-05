@@ -21,6 +21,7 @@ PyInstaller.__main__.run([
     "--add-data", f"personality_kumpel.txt{sep}.",
     "--add-data", f"google_apps_script.gs{sep}.",
     "--add-data", f"mobile{sep}mobile",                 # Handy-App (auch direkt vom PC abrufbar)
+    "--add-data", f"tablet/web{sep}tablet/web",         # Tablet-Version (Nova-Terminal + Train-Sim-World-Fahrpult)
     "--collect-submodules", "uvicorn",
     "--collect-submodules", "websockets",
     "--collect-submodules", "openai",
@@ -56,6 +57,7 @@ PyInstaller.__main__.run([
     "--hidden-import", "remote",
     "--hidden-import", "relay",
     "--hidden-import", "google_api",
+    "--hidden-import", "tsw",
     "--collect-submodules", "cryptography",
     "--exclude-module", "torch",
     "--exclude-module", "matplotlib",
