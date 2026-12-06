@@ -41,19 +41,20 @@
 
   // ---------- Ansichten ----------
   var view = 'nova', manualUntil = 0;
-  var VIEWS = { nova: 'tabNova', train: 'tabTrain', ctrl: 'tabCtrl', truck: 'tabTruck', navi: 'tabNavi' };
+  var VIEWS = { nova: 'tabNova', train: 'tabTrain', plan: 'tabPlan', ctrl: 'tabCtrl', truck: 'tabTruck', navi: 'tabNavi' };
   function show(v, manual) {
     view = v;
     for (var k in VIEWS) {
       $(k).className = 'view' + (k === v ? ' on' : '');
       $(VIEWS[k]).className = k === v ? 'on' : '';
     }
-    $('fab').style.display = v === 'nova' || !SR ? 'none' : '';
+    $('fab').style.display = v === 'nova' || v === 'plan' || !SR ? 'none' : '';
     if (v === 'navi') drawMap();
     if (manual) manualUntil = Date.now() + 60000;   // von Hand gewählt: 1 Minute nicht automatisch umschalten
   }
   $('tabNova').onclick = function () { show('nova', true); };
   $('tabTrain').onclick = function () { show('train', true); };
+  $('tabPlan').onclick = function () { show('plan', true); };
   $('tabCtrl').onclick = function () { show('ctrl', true); };
   $('tabTruck').onclick = function () { show('truck', true); };
   $('tabNavi').onclick = function () { show('navi', true); };
@@ -248,13 +249,15 @@
     // automatisch umschalten: Zug fährt -> Fahrpult; 10 s keine Fahrdaten -> zurück zu Nova
     if (Date.now() > manualUntil) {
       if (driving && view === 'nova') show('train');
-      else if (!driving && (view === 'train' || view === 'ctrl') && wasDriving && Date.now() - lastDrive > 10000) show('nova');
+      else if (!driving && (view === 'train' || view === 'ctrl' || view === 'plan') && wasDriving && Date.now() - lastDrive > 10000) show('nova');
     }
     if (driving) wasDriving = true; else if (Date.now() - lastDrive > 10000) wasDriving = false;
     $('dash').style.display = driving ? 'block' : 'none';
     $('tswMsg').style.display = driving ? 'none' : 'block';
+    $('planBox').style.display = driving ? 'block' : 'none';
+    $('planMsg').style.display = driving ? 'none' : 'block';
     if (!driving) {
-      $('tswMsg').textContent = (s && s.error) || 'Warte auf Train Sim World …';
+      $('tswMsg').textContent = $('planMsg').textContent = (s && s.error) || 'Warte auf Train Sim World …';
       document.body.className = '';
       return;
     }
@@ -283,13 +286,76 @@
     $('sigDist').textContent = s.signal_dist ? fmt(s.signal_dist) + ' M' : ' ';
     $('grad').textContent = fmt(s.gradient, 1);
     $('clock').textContent = s.time ? String(s.time).replace(/^.*T/, '').substr(0, 5) : ' ';
+    if (view === 'plan') renderPlan(s);
+  }
+
+  // ---------- Fahrplan (EBuLa-Stil) ----------
+  var ASPECT = { clear: ['Fahrt', '#18a558'], stop: ['Halt', '#e3001b'], approach: ['Halt erwarten', '#f2b705'],
+                 caution: ['Halt erwarten', '#f2b705'], restricted: ['Langsamfahrt', '#f2b705'] };
+  function aspect(a) {
+    var k = String(a || '').toLowerCase();
+    for (var w in ASPECT) if (k.indexOf(w) >= 0) return ASPECT[w];
+    return [String(a || '–').replace(/_/g, ' '), '#f2b705'];
+  }
+  function esc(t) {
+    return String(t === null || t === undefined ? '' : t).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  }
+  function km(v) { return v === null || v === undefined ? '' : fmt(v, 1); }
+  function dist(m) { return m >= 1000 ? fmt(m / 1000, 1) + ' km' : fmt(Math.max(0, m)) + ' m'; }
+  function gameSec(t) {
+    var m = /T(\d\d):(\d\d):(\d\d)/.exec(String(t || ''));
+    return m ? +m[1] * 3600 + +m[2] * 60 + +m[3] : null;
+  }
+  function hhmm(sec) {
+    sec = ((Math.round(sec) % 86400) + 86400) % 86400;
+    var h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60;
+    return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m;
+  }
+  function prow(cls, kmv, v, name, d, t) {
+    return '<div class="pr ' + cls + '"><div class="pc pkm">' + kmv + '</div><div class="pc pv">' + v + '</div><div class="pc pn">' +
+      name + '</div><div class="pc pd">' + d + '</div><div class="pc pt">' + t + '</div></div>';
+  }
+  function gleis(it) { return it.track ? '<span class="gl">Gl. ' + esc(it.track) + '</span>' : ''; }
+  function renderPlan(s) {
+    var r = s.route || {}, now = gameSec(r.time || s.time), out = [], i, it, a, eta;
+    var ahead = r.ahead || [], passed = r.passed || [];
+    var m = /T(\d\d:\d\d:\d\d)/.exec(String(r.time || s.time || ''));
+    $('pClock').textContent = m ? m[1] : '--:--:--';
+    $('pSpeed').textContent = fmt(s.speed) + ' km/h' + (s.limit ? '  ·  erlaubt ' + fmt(s.limit) : '');
+    $('pOdo').textContent = km(r.odo_km) + ' km gefahren';
+    for (i = ahead.length - 1; i >= 0; i--) {             // weiteste oben, nächste unten (wie im Führerstand)
+      it = ahead[i];
+      eta = now === null || it.eta_s === undefined ? '' : hhmm(now + it.eta_s);
+      if (it.type === 'stop') {
+        out.push(prow('stop', km(it.km), '', esc(it.name) + gleis(it), dist(it.dist), eta));
+      } else if (it.type === 'tunnel') {
+        out.push(prow('tunnel', km(it.km), '', '<span class="tun"></span>' + esc(it.name) + (it.len ? ' (' + fmt(it.len) + ' m)' : ''),
+          dist(it.dist), ''));
+      } else if (it.type === 'limit') {
+        out.push(prow('limit', km(it.km), '<span class="vs">' + fmt(it.kmh) + '</span>', 'Geschwindigkeitswechsel', dist(it.dist), ''));
+      } else if (it.type === 'signal') {
+        a = aspect(it.aspect);
+        out.push(prow('signal', km(it.km), '', '<span class="dot" style="background:' + a[1] + '"></span>Signal: ' + esc(a[0]),
+          dist(it.dist), ''));
+      }
+    }
+    out.push(prow('now', km(r.odo_km), s.limit ? '<span class="vs">' + fmt(s.limit) + '</span>' : '', '▶ Standort',
+      fmt(s.speed) + ' km/h', m ? m[1].substr(0, 5) : ''));
+    for (i = passed.length - 1; i >= 0; i--) {             // zuletzt passierte direkt unter dem Standort
+      it = passed[i];
+      out.push(prow('passed', km(it.km), '', esc(it.name) + gleis(it), it.halt ? 'Halt' : 'durch',
+        it.halt ? esc(it.arr) + (it.dep && it.dep !== it.arr ? '–' + esc(it.dep) : '') : esc(it.dep)));
+    }
+    $('pRows').innerHTML = out.join('');
   }
   function tswLoop() {
     req('GET', '/phone/tablet/tsw', null, 3000, function (err, j) {
       if (err) setStatus(err === 'timeout' || err === 'offline' ? 'Keine Verbindung – USB-Kabel prüfen' : ''); else setStatus('');
       render(err ? null : j);
       // im Fahrpult schnell (4x/s), sonst nur gelegentlich schauen, ob ein Zug losfährt
-      setTimeout(tswLoop, (view === 'train' || view === 'ctrl') && j && j.driving ? 250 : 2000);
+      setTimeout(tswLoop, (view === 'train' || view === 'ctrl' || view === 'plan') && j && j.driving ? 250 : 2000);
     });
   }
   tswLoop();
