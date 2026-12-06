@@ -405,10 +405,13 @@ def _schema(props=None, required=()):
 _S = {"type": "string"}
 import google_api
 import media_ctl
+import adb_ctl
+adb_ctl.setup(DATA_DIR, log=print)
 GOOGLE_ACTIONS = google_api.ACTIONS
 PHONE_ACTIONS_LIST = ("app_oeffnen", "anrufen", "sms", "whatsapp", "wecker", "timer", "navigation", "webseite",
                       "lautstaerke", "klingelmodus", "taschenlampe", "musik", "medien", "akku", "einstellungen",
-                      "bildschirm", "tippen", "lange_tippen", "eingeben", "scrollen", "taste")
+                      "bildschirm", "tippen", "lange_tippen", "eingeben", "scrollen", "taste",
+                      "benachrichtigungen", "antworten", "rechte", "adb_wlan")
 _PATH = {"type": "string", "description": "Pfad, z. B. 'Downloads/rechnung.pdf' oder 'C:\\\\Users\\\\...'"}
 
 TOOLS = [
@@ -528,10 +531,24 @@ TOOLS = [
      "Jede App bedienen (braucht die Bedienhilfe in der App): bildschirm (liest den Handy-Bildschirm, nummerierte Elemente), "
      "tippen / lange_tippen (ziel=sichtbarer Text oder Nummer), eingeben (text, optional ziel), scrollen (wert=runter/hoch/links/rechts), "
      "taste (wert=zurück/home/letzte apps/benachrichtigungen/schnelleinstellungen/sperren/screenshot). Schritt für Schritt: "
-     "öffnen → bildschirm → tippen/eingeben → Ergebnis prüfen. Ohne Bedienhilfe öffnet Android Apps aus dem Hintergrund "
+     "öffnen → bildschirm → tippen/eingeben → Ergebnis prüfen. "
+     "Nachrichten: benachrichtigungen (wert=neu [Standard]/alle, optional ziel=App/Person) liest neue Benachrichtigungen "
+     "(WhatsApp, SMS, Mails …) vor; antworten (ziel=Person/App, text) antwortet direkt darauf (wird bestätigt). "
+     "rechte = welche Rechte die App hat; adb_wlan (wert=an/aus) schaltet WLAN-Debugging für handy_adb. Ohne Bedienhilfe öffnet Android Apps aus dem Hintergrund "
      "nicht direkt – dann liegt eine Benachrichtigung zum Antippen bereit.",
      "input_schema": _schema({"aktion": {"type": "string", "enum": list(PHONE_ACTIONS_LIST)}, "ziel": _S, "text": _S, "zeit": _S,
                               "sekunden": {"type": "number"}, "wert": _S}, ["aktion"])},
+    {"name": "handy_adb", "description": "Handy per ADB vom PC (nur wenn eingerichtet und im selben WLAN/USB): "
+     "wlan, mobile_daten, bluetooth, flugmodus, standort, nfc, hotspot (ziel=Passwort), energiesparen, nicht_stoeren, "
+     "auto_helligkeit, drehen (wert=an/aus); helligkeit (wert 0-100); bildschirm_an, sperren, akku; screenshot (zeigt den "
+     "Handy-Bildschirm) und dann tippen (x, y) / wischen (x, y, x2, y2) / text (wert) / taste (wert=zurück, home, apps, "
+     "enter, lauter, leiser, play …); app_starten / app_beenden / app_deinstallieren (ziel=App); apk_installieren "
+     "(ziel=Pfad am PC); datei_senden (ziel=Datei am PC, landet in Download); datei_holen (ziel=Pfad am Handy, z. B. "
+     "DCIM/Camera); shell (befehl + erklaerung, wird bestätigt); status, verbinden. Für alles, was ohne ADB geht, "
+     "lieber phone_control.",
+     "input_schema": _schema({"aktion": {"type": "string", "enum": list(adb_ctl.ACTIONS)}, "wert": _S, "ziel": _S,
+                              "x": {"type": "number"}, "y": {"type": "number"}, "x2": {"type": "number"},
+                              "y2": {"type": "number"}, "befehl": _S, "erklaerung": _S}, ["aktion"])},
     {"name": "call_user", "description": "Ruft den Nutzer JETZT auf dem Handy an und sagt ihm text (zuerst klingelt die "
      "Nova-App, nimmt er nicht ab, kommt ein normaler Telefonanruf). Nur wenn er darum bittet oder etwas wirklich "
      "Wichtiges/Dringendes passiert ist. Für einen späteren Anruf set_reminder mit call=true.",
@@ -551,7 +568,7 @@ CONSOLE_TOOL = {"name": "run_command", "description": "Führt einen PowerShell-B
                 "passt). erklaerung = in einfachen Worten, was der Befehl tut – das wird dem Nutzer vor der Bestätigung "
                 "vorgelesen. Timeout 60 s.",
                 "input_schema": _schema({"command": _S, "erklaerung": _S}, ["command", "erklaerung"])}
-OLLAMA_TOOL_NAMES = {"open", "close_app", "window", "list_apps", "volume", "media", "video", "musik", "app_lautstaerke", "power", "system_info",
+OLLAMA_TOOL_NAMES = {"open", "close_app", "window", "list_apps", "volume", "media", "video", "musik", "app_lautstaerke", "phone_control", "handy_adb", "power", "system_info",
                      "find_files", "read_file", "type_text", "press_keys", "web_search", "web_fetch", "set_reminder",
                      "remember", "forget", "create", "delete", "move", "screenshot", "mouse", "run_command"}
 
@@ -854,7 +871,7 @@ def sync_tomb(kind, item_id, mt):
 
 
 SYNC_LOG_TOOLS = {"open", "close_app", "window", "volume", "media", "video", "musik", "app_lautstaerke", "brightness", "power", "create", "rename", "move",
-                  "copy", "delete", "set_reminder", "cancel_reminder", "remember", "forget", "call_user", "phone_control",
+                  "copy", "delete", "set_reminder", "cancel_reminder", "remember", "forget", "call_user", "phone_control", "handy_adb",
                   "clipboard", "save_screenshot", "anruf"}
 
 
@@ -1196,6 +1213,25 @@ PHONE_RISKY = (r"\b(senden|send|absenden|abschicken|kaufen|buy|bezahlen|zahlen|p
                r"share|anrufen|bestätigen|confirm|abmelden)\b")
 
 
+def t_handy_adb(aktion, wert=None, ziel=None, x=None, y=None, x2=None, y2=None, befehl=None, erklaerung=None):
+    """ADB-Werkzeug. Ist das Handy nicht verbunden, bittet Nova die App (über die Fernverbindung), das WLAN-Debugging
+    einzuschalten, und versucht es dann nochmal."""
+    try:
+        dev = adb_ctl.connect()
+    except Exception as e:
+        return f"Fehler: ADB nicht verfügbar ({e}). Einrichten: Nova ⚙ → „Handy per ADB“."
+    if not dev and aktion != "verbinden" and RELAY["r"] and OVERLAY["loop"]:
+        try:
+            asyncio.run_coroutine_threadsafe(phone_command("adb_wlan", {"wert": "an"}), OVERLAY["loop"]).result(20)
+        except Exception:
+            pass
+        for _ in range(4):
+            time.sleep(2)
+            if adb_ctl.connect():
+                break
+    return adb_ctl.tool(aktion, wert=wert, ziel=ziel, x=x, y=y, x2=x2, y2=y2, befehl=befehl, erklaerung=erklaerung)
+
+
 def t_phone_control(aktion, ziel=None, text=None, zeit=None, sekunden=None, wert=None, bestaetigt=None):
     if aktion not in PHONE_ACTIONS:
         return f"Unbekannte Handy-Aktion {aktion}."
@@ -1278,7 +1314,7 @@ IMPL = {"open": t_open, "run_command": t_run_command, "screenshot": t_screenshot
         "clipboard": pc.clipboard, "web_search": t_web_search, "web_fetch": t_web_fetch,
         "set_reminder": t_set_reminder, "list_reminders": t_list_reminders, "cancel_reminder": t_cancel_reminder,
         "remember": t_remember, "forget": t_forget, "call_user": lambda text: t_call_user(text),
-        "phone_control": t_phone_control, "google": lambda aktion, **kw: t_google(aktion, **kw)}
+        "phone_control": t_phone_control, "handy_adb": t_handy_adb, "google": lambda aktion, **kw: t_google(aktion, **kw)}
 SLOW_TOOLS = {"web_search": "web", "web_fetch": "web", "find_files": "files"}
 ACTION_LOG = DATA_DIR / "actions.log"
 LAST_POWER = {"ts": 0.0}
@@ -1328,6 +1364,7 @@ def describe(name, inp):
         "musik": lambda: f"Musik {inp.get('aktion')} {inp.get('suche') or ''}".strip(),
         "app_lautstaerke": lambda: f"Lautstärke {inp.get('app') or ''} {inp.get('aktion')} {inp.get('wert') or ''}".strip(),
         "jetzt_laeuft": lambda: "schaue, was gerade läuft",
+        "handy_adb": lambda: f"Handy (ADB): {inp.get('aktion')} {inp.get('wert') or inp.get('ziel') or ''}".strip(),
         "brightness": lambda: f"Helligkeit {inp.get('action')} {inp.get('level') or ''}".strip(),
         "show_details": lambda: f"zeige Details: {inp.get('title') or ''}".strip(),
         "list_apps": lambda: "schaue, was offen ist",
@@ -1361,6 +1398,12 @@ async def exec_tool(name, inp, ask):
         inp.pop("bestaetigt", None)                   # bestätigen darf nur der Nutzer
         if inp.get("aktion") in ("tippen", "lange_tippen") and re.search(PHONE_RISKY, str(inp.get("ziel", "")), re.I):
             q = (f"Soll ich auf dem Handy „{inp.get('ziel')}“ antippen?", "Handy-Steuerung")
+        if inp.get("aktion") == "antworten":
+            q = (f"Soll ich {inp.get('ziel') or 'der Person'} auf dem Handy antworten?", f"„{inp.get('text', '')}“")
+    if name == "handy_adb" and inp.get("aktion") in adb_ctl.RISKY:
+        what = {"shell": f"am Handy ausführen: {inp.get('befehl', '')}", "app_deinstallieren": f"„{inp.get('ziel')}“ vom Handy deinstallieren",
+                "apk_installieren": f"{inp.get('ziel')} aufs Handy installieren"}[inp["aktion"]]
+        q = (f"Soll ich {(inp.get('erklaerung') or what).rstrip('.')}?", what)
     if q and not await ask("Wirklich?", q[1], q[0]):
         return "Der Nutzer hat abgelehnt – nichts gemacht."
     if q and name == "phone_control":
@@ -1745,7 +1788,7 @@ def system_prompt_parts(provider):
                if cfg("ALLOW_CONSOLE") == "1" else "Konsolenbefehle sind ausgeschaltet.")
     rules = f"""Du läufst auf einem {os_name}-PC und kannst ihn mit Werkzeugen steuern. Die Eingaben kommen aus einer Spracherkennung und können Hörfehler enthalten – interpretiere sie sinnvoll.
 Wenn etwas am PC erledigt werden soll, mach es mit den Werkzeugen, statt zu erklären, wie es geht. {see} {console}
-Medien steuerst du mit den passenden Werkzeugen: Programme starten/beenden (open, close_app), Videos im Browser (video – "spiel Video 2" = nummer 2, sonst titel/suche), Musik (musik), Lautstärke gesamt (volume) oder pro Programm (app_lautstaerke), was gerade läuft (jetzt_laeuft).
+Medien steuerst du mit den passenden Werkzeugen: Programme starten/beenden (open, close_app), Videos im Browser (video – "spiel Video 2" = nummer 2, sonst titel/suche), Musik (musik), Lautstärke gesamt (volume) oder pro Programm (app_lautstaerke), was gerade läuft (jetzt_laeuft). Das Handy steuerst du mit phone_control; WLAN/mobile Daten/Bluetooth/Flugmodus, Handy-Screenshots, Apps beenden/installieren und Dateien übertragen per handy_adb.
 Lösch-, Überschreib- und Herunterfahr-Aktionen bestätigt das System automatisch beim Nutzer – ruf das Werkzeug einfach auf. Bei Nachrichten, E-Mails, Käufen oder Sicherheitseinstellungen fragst du vorher selbst nach.
 Für aktuelle Infos (Nachrichten, Wetter, Preise, Öffnungszeiten, Ergebnisse) suchst du im Web, liest bei Bedarf die besten Treffer und fasst in eigenen Worten zusammen. Gesprochen bleibst du dabei kurz (2-4 Sätze), ohne Links vorzulesen. Gibt es deutlich mehr Infos, frag "Soll ich dir mehr Details geben?" oder zeig sie mit show_details im Fenster.
 Ihr redet per Sprache hin und her wie in einem echten Gespräch: Nach deiner Antwort hört Nova automatisch weiter zu. Verabschiedet sich der Nutzer, verabschiede dich kurz.
@@ -4115,6 +4158,52 @@ async def voice_set_volume(req: Request):
     return JSONResponse({"volume": v})
 
 
+@app.get("/adb/status")
+async def adb_status(req: Request):
+    if not _local(req):
+        return JSONResponse({"error": "nur am PC"}, status_code=403)
+    return JSONResponse(await asyncio.to_thread(adb_ctl.status))
+
+
+@app.post("/adb/pair")
+async def adb_pair(req: Request):
+    if not _local(req):
+        return JSONResponse({"error": "nur am PC"}, status_code=403)
+    b = await req.json()
+    try:
+        ok, text = await asyncio.to_thread(adb_ctl.pair, b.get("addr", ""), b.get("code", ""))
+    except Exception as e:
+        ok, text = False, f"{type(e).__name__}: {e}"
+    return JSONResponse({"ok": ok, "text": text, "status": await asyncio.to_thread(adb_ctl.status)})
+
+
+@app.post("/adb/connect")
+async def adb_connect(req: Request):
+    if not _local(req):
+        return JSONResponse({"error": "nur am PC"}, status_code=403)
+    b = await req.json()
+    try:
+        await asyncio.to_thread(adb_ctl.ensure_adb)
+        if not await asyncio.to_thread(adb_ctl.connect, b.get("addr") or None) and RELAY["r"]:
+            await asyncio.wait_for(phone_command("adb_wlan", {"wert": "an"}), 20)    # App schaltet WLAN-Debugging an
+            await asyncio.sleep(3)
+    except Exception as e:
+        return JSONResponse({"adb": bool(adb_ctl.adb_path()), "error": f"{type(e).__name__}: {e}"})
+    return JSONResponse(await asyncio.to_thread(adb_ctl.status))
+
+
+@app.post("/adb/grant")
+async def adb_grant(req: Request):
+    if not _local(req):
+        return JSONResponse({"error": "nur am PC"}, status_code=403)
+    try:
+        ok, text = await asyncio.to_thread(adb_ctl.grant_rights)
+    except Exception as e:
+        ok, text = False, f"{type(e).__name__}: {e}"
+    log_action("adb_rechte", {}, text[:200])
+    return JSONResponse({"ok": ok, "text": text, "status": await asyncio.to_thread(adb_ctl.status)})
+
+
 @app.get("/google/status")
 async def google_status():
     return JSONResponse({**GOOGLE.status(), "scriptUrl": cfg("GOOGLE_SCRIPT_URL"), "clientId": cfg("GOOGLE_CLIENT_ID"), "hasSecret": bool(cfg("GOOGLE_CLIENT_SECRET"))})
@@ -5231,6 +5320,13 @@ def selftest():
         finally:
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
 
+    def adb_check():
+        p = adb_ctl.ensure_adb()                     # lädt die platform-tools von Google (wie beim Einrichten)
+        rc, out = adb_ctl.run(["version"], serial="")
+        if rc:
+            raise RuntimeError(out[:200])
+        return out.splitlines()[0] + f" | Geräte: {len(adb_ctl.devices())}"
+
     def media_winrt():
         if not IS_WIN:
             return "nur unter Windows"
@@ -5354,6 +5450,7 @@ def selftest():
     check("Videos/Musik steuern (Browser, Spotify)", media_check)
     check("Was läuft gerade (Windows-Medienwiedergabe)", media_winrt, required=False)
     check("Video im Browser nach Nummer starten (Edge)", media_browser, required=False)
+    check("Handy per ADB (Android-Werkzeuge laden)", adb_check, required=False)
     check("Dateien & Sicherheit", files)
     check("Erinnerungen", reminders_check)
     check("Sprachausgabe-Text & Persönlichkeit", speech_check)

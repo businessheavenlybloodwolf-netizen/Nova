@@ -51,6 +51,8 @@ if "NovaCallService" not in x:
         "USE_FULL_SCREEN_INTENT", "RECEIVE_BOOT_COMPLETED", "WAKE_LOCK", "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", "VIBRATE",
         "READ_CONTACTS", "CALL_PHONE", "ACCESS_NOTIFICATION_POLICY"))
     perms += '\n    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />'
+    # nur per ADB vergebbar (pm grant): Bedienhilfe/Benachrichtigungszugriff selbst halten, WLAN-Debugging nach Neustart
+    perms += '\n    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />'
     # Welche Apps sich öffnen lassen (Android 11+ zeigt sonst nur wenige)
     perms += """
     <queries>
@@ -75,6 +77,10 @@ if "NovaCallService" not in x:
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/nova_access" />
+        </service>
+        <service android:name=".NovaNotifyService" android:exported="true" android:label="Nova"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>
         </service>
         <service android:name=".NovaWearService" android:exported="true">
             <intent-filter>
@@ -108,6 +114,8 @@ if "NovaCallService" not in x:
         </activity>
     </application>"""
     x = x.replace("    </application>", assist, 1)
+    if "xmlns:tools" not in x:
+        x = x.replace("<manifest ", '<manifest xmlns:tools="http://schemas.android.com/tools" ', 1)
     assert "NovaCallService" in x and "POST_NOTIFICATIONS" in x, "Manifest unerwartet"
     man.write_text(x)
 print("Android angepasst:", version, code)

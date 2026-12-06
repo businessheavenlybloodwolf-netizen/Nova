@@ -349,6 +349,30 @@
       <button class="small" id="gDisconnect" style="display:none">Trennen</button>
     </div>
   </div>
+  <span class="field">Handy per ADB – volle Rechte (WLAN, mobile Daten, Bluetooth, Flugmodus, Handy-Screenshot, Apps, Dateien)</span>
+  <div id="adbBox" class="usage" style="margin-top:0;font-size:13px;line-height:1.55">
+    <div id="adbInfo">…</div>
+    <details id="adbHelp" style="margin:6px 0"><summary style="cursor:pointer"><b>Einmalig einrichten (ca. 3 Minuten)</b></summary>
+      <ol style="margin:6px 0 0 18px;padding:0">
+        <li>Am Handy: Einstellungen → Über das Telefon → <b>7× auf „Build-Nummer“</b> tippen (Entwickleroptionen sind dann an).</li>
+        <li>Einstellungen → System → <b>Entwickleroptionen</b> → <b>„Debugging über WLAN“</b> einschalten (Handy und PC im selben WLAN).</li>
+        <li>Darin auf <b>„Gerät mit Kopplungscode koppeln“</b> tippen → IP-Adresse:Port und den 6-stelligen Code unten eintragen → „Koppeln“.</li>
+        <li>Dann <b>„Rechte aufs Handy übertragen“</b>: Die Nova-App bekommt alle Rechte auf einmal (Bedienhilfe, Benachrichtigungen,
+          Kontakte, Akku …) und schaltet nach jedem Handy-Neustart das WLAN-Debugging selbst wieder ein.</li>
+      </ol>
+      <div style="opacity:.7;margin-top:4px">Mit USB-Kabel geht es auch: „USB-Debugging“ einschalten, anstecken, am Handy „Zulassen“ → „Verbinden“.
+        Nova lädt dafür einmalig die offiziellen Android-Werkzeuge (platform-tools) von Google herunter (ca. 7 MB).
+        Gekoppelt ist nur dieser PC – andere Geräte im WLAN kommen ohne Kopplung nicht aufs Handy.</div></details>
+    <div class="row" style="gap:8px;flex-wrap:wrap">
+      <input id="adbAddr" placeholder="IP:Port, z. B. 192.168.178.23:37099" style="flex:2;min-width:200px">
+      <input id="adbCode" placeholder="Code (6 Ziffern)" inputmode="numeric" maxlength="6" style="flex:1;min-width:110px">
+      <button class="small" id="adbPair">Koppeln</button>
+    </div>
+    <div class="row" style="gap:8px;flex-wrap:wrap">
+      <button class="small" id="adbConnect">Verbinden</button>
+      <button class="small" id="adbGrant">Rechte aufs Handy übertragen</button>
+    </div>
+  </div>
   <span class="field">Anrufe – Nova ruft Sie an (Erinnerungen, Aufträge, Wichtiges)</span>
   <div id="callBox" class="usage" style="margin-top:0;font-size:13px;line-height:1.55">
     <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="callOn"> Nova darf mich anrufen</label>
@@ -1107,6 +1131,38 @@ $('gScriptSave').onclick = async () => {
 $('gTest').onclick = googleTest;
 $('gDisconnect').onclick = async () => { if (confirm('Verbindung zu Google trennen?')) showGoogle(await fetch('/google/disconnect', { method: 'POST' }).then(r => r.json())); };
 
+/* ---- Handy per ADB ---- */
+function showAdb(a) {
+  if (!a) return;
+  const d = a.device || {};
+  const parts = [];
+  if (a.error) parts.push('⚠ ' + a.error);
+  else if (!a.adb) parts.push('○ Noch nicht eingerichtet – Anleitung unten aufklappen.');
+  else if (!a.connected) parts.push('○ Kein Handy verbunden (WLAN-Debugging am Handy an? Selbes WLAN?) – „Verbinden“ drücken.');
+  else {
+    parts.push(`✓ Verbunden: ${d.model || d.serial}${a.android ? ' (Android ' + a.android + ')' : ''}`);
+    parts.push(a.app === false ? '✗ Nova-App fehlt auf dem Handy' : a.rights ? '✓ Nova-App hat alle ADB-Rechte' : '○ Rechte noch nicht übertragen');
+  }
+  $('adbInfo').textContent = parts.join(' · ');
+  if (a.connected) $('adbHelp').open = false;
+}
+function loadAdb() { if (IS_REMOTE) { $('adbBox').style.display = 'none'; return; } fetch('/adb/status').then(r => r.json()).then(showAdb).catch(() => {}); }
+const adbPost = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }).then(r => r.json());
+$('adbPair').onclick = async () => {
+  $('adbInfo').textContent = 'Kopple … (beim ersten Mal lädt Nova die Android-Werkzeuge, kann eine Minute dauern)';
+  const r = await adbPost('/adb/pair', { addr: $('adbAddr').value.trim(), code: $('adbCode').value.trim() }).catch(e => ({ text: String(e) }));
+  showAdb(r.status); $('adbInfo').textContent = (r.ok ? '✓ ' : '⚠ ') + r.text + ' · ' + $('adbInfo').textContent;
+};
+$('adbConnect').onclick = async () => {
+  $('adbInfo').textContent = 'Suche das Handy …';
+  showAdb(await adbPost('/adb/connect', { addr: '' }).catch(e => ({ error: String(e) })));
+};
+$('adbGrant').onclick = async () => {
+  $('adbInfo').textContent = 'Übertrage Rechte …';
+  const r = await adbPost('/adb/grant').catch(e => ({ text: String(e) }));
+  showAdb(r.status); $('adbInfo').innerText = (r.ok ? '' : '⚠ ') + r.text;
+};
+
 /* ---- Anrufe (Einstellungen) ---- */
 function showCalls(c) {
   $('callOn').checked = !!c.enabled; $('twSid').value = c.sid || ''; $('twFrom').value = c.from || ''; $('callNumber').value = c.number || '';
@@ -1398,7 +1454,7 @@ function loadSync() {
 }
 $('editPersona').onclick = () => fetch('/personality/open', { method: 'POST' }).then(r => r.json())
   .then(r => { if (!r.ok) alert('Konnte die Datei nicht öffnen: ' + r.error); });
-$('setBtn').onclick = () => { openSettings(); refreshUpdateInfo(false); fillDevices(); loadRemote(); loadPhone(); loadCalls(); loadSync(); loadGoogle(); };
+$('setBtn').onclick = () => { openSettings(); refreshUpdateInfo(false); fillDevices(); loadRemote(); loadPhone(); loadCalls(); loadSync(); loadGoogle(); loadAdb(); };
 
 /* ================= Geräteauswahl ================= */
 async function fillDevices() {

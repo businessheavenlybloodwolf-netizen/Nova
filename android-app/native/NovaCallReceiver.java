@@ -17,6 +17,9 @@ public class NovaCallReceiver extends BroadcastReceiver {
         SharedPreferences p = NovaCallService.prefs(ctx);
         if (Intent.ACTION_BOOT_COMPLETED.equals(a) || "android.intent.action.MY_PACKAGE_REPLACED".equals(a)
                 || "de.nova.assistent.START".equals(a)) {
+            Rights.heal(ctx);                                  // mit ADB-Rechten: Bedienhilfe & Benachrichtigungen wieder an
+            if (Intent.ACTION_BOOT_COMPLETED.equals(a) && Rights.adb(ctx) && p.getBoolean("adbBoot", true))
+                Rights.adbWifi(ctx, true);                     // PC kann sich nach dem Neustart wieder per ADB verbinden
             if (p.getBoolean("enabled", false)) {
                 try { ContextCompat.startForegroundService(ctx, new Intent(ctx, NovaCallService.class)); } catch (Exception ignored) {}
             }

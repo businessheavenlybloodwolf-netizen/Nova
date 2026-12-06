@@ -69,7 +69,25 @@ final class PhoneActions {
                 case "musik": return media(c, a.optString("wert"));
                 case "medien": return mediaSearch(c, a.optString("ziel"), a.optString("wert"), background);
                 case "akku": return battery(c);
-                case "einstellungen": return settings(c, a.optString("ziel", a.optString("wert")), background);
+                case "einstellungen": {
+                    if (norm(a.optString("ziel")).contains("standort") && !a.optString("wert").isEmpty()) {
+                        JSONObject r = Rights.location(c, a.optString("wert"));      // mit ADB-Rechten direkt schalten
+                        if (r != null) return r;
+                    }
+                    return settings(c, a.optString("ziel", a.optString("wert")), background);
+                }
+                case "benachrichtigungen": return NovaNotifyService.list(c, a.optString("ziel"), a.optString("wert"));
+                case "antworten": return NovaNotifyService.reply(c, a.optString("ziel"), a.optString("text"), a.optBoolean("bestaetigt", false));
+                case "adb_wlan": return Rights.adbWifi(c, !norm(a.optString("wert")).matches("aus|off|0"));
+                case "rechte": {
+                    StringBuilder b = new StringBuilder("Rechte der Nova-App:");
+                    org.json.JSONArray l = Rights.list(c);
+                    for (int i = 0; i < l.length(); i++) {
+                        JSONObject o = l.optJSONObject(i);
+                        b.append("\n").append(o.optBoolean("ok") ? "✓ " : "✗ ").append(o.optString("label")).append(" – ").append(o.optString("hint"));
+                    }
+                    return result(true, b.toString());
+                }
                 case "bildschirm": case "tippen": case "lange_tippen": case "eingeben": case "scrollen": case "taste": {
                     NovaAccessService s = NovaAccessService.inst;
                     if (s == null) return result(false, "Dafür muss in der Nova-App unter ⚙ → Handy-Steuerung die Bedienhilfe "

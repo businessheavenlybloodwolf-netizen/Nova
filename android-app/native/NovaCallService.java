@@ -79,6 +79,7 @@ public class NovaCallService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        Rights.heal(this);
         createChannels(this);
         Intent open = new Intent(this, MainActivity.class);
         PendingIntent pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE);

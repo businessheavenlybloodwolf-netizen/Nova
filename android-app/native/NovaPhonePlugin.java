@@ -52,6 +52,39 @@ public class NovaPhonePlugin extends Plugin {
         call.resolve(r);
     }
 
+    /** Checkliste aller Rechte (heilt vorher, falls ADB-Rechte da sind). */
+    @PluginMethod
+    public void rights(PluginCall call) {
+        Rights.heal(getContext());
+        JSObject r = new JSObject();
+        r.put("list", Rights.list(getContext()));
+        r.put("adbBoot", NovaCallService.prefs(getContext()).getBoolean("adbBoot", true));
+        r.put("sdk", Build.VERSION.SDK_INT);
+        call.resolve(r);
+    }
+
+    /** Passende Android-Einstellung zu einem Punkt der Checkliste öffnen. */
+    @PluginMethod
+    public void openRight(PluginCall call) {
+        String id = call.getString("id", "");
+        if (id.equals("contacts") || id.equals("phone")) { requestPermissions(call); return; }
+        Intent i = Rights.intent(getContext(), id);
+        if (i == null) { call.reject("unbekannt"); return; }
+        try {
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+            call.resolve();
+        } catch (Exception e) {
+            open(call, new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + getContext().getPackageName())));
+        }
+    }
+
+    @PluginMethod
+    public void setAdbBoot(PluginCall call) {
+        NovaCallService.prefs(getContext()).edit().putBoolean("adbBoot", Boolean.TRUE.equals(call.getBoolean("on", true))).apply();
+        call.resolve();
+    }
+
     @PluginMethod
     public void requestPermissions(PluginCall call) {
         requestPermissionForAliases(new String[]{"contacts", "phone"}, call, "permsCallback");

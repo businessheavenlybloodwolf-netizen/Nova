@@ -534,6 +534,8 @@ jobs:
             adb exec-out screencap -p > overlay.png
             python3 -c "import base64;print('OVERLAYB64:'+base64.b64encode(open('overlay.png','rb').read()).decode())"
             adb shell dumpsys activity activities | grep -E "topResumedActivity|AssistActivity" | head -5 || true
+            echo "=== ADB-Rechte, Benachrichtigungen, ADB-Werkzeug ==="
+            python3 src/android-app/ci/adb_e2e.py || true
             adb logcat -d | grep -E "NovaCall|NovaAccess|AndroidRuntime|FATAL|Background activity start" | grep -v "Capacitor" | tail -30 || true
       - uses: actions/upload-artifact@v4
         if: always()

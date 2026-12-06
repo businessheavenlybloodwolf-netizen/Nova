@@ -634,9 +634,11 @@ const HANDY_DESC = 'Steuert dieses Handy: aktion = app_oeffnen (ziel=App-Name), 
   + 'lange_tippen (ziel), eingeben (text, optional ziel=Feld), scrollen (wert=runter/hoch/links/rechts), '
   + 'taste (wert=zurück, home, letzte apps, benachrichtigungen, schnelleinstellungen, sperren, screenshot). '
   + 'Vorgehen: App öffnen → bildschirm → tippen/eingeben → Ergebnis prüfen (die Antwort zeigt den neuen Bildschirm), Schritt für Schritt bis erledigt. '
+  + 'Nachrichten: benachrichtigungen (wert=neu [Standard] oder alle, optional ziel=App/Person) liest neue Benachrichtigungen (WhatsApp, SMS, Mails …); '
+  + 'antworten (ziel=Person/App, text) antwortet direkt aus der Benachrichtigung (der Nutzer bestätigt am Handy). rechte = welche Rechte Nova hat. '
   + 'Senden/Kaufen/Löschen u. ä. bestätigt der Nutzer am Handy selbst.';
 const HANDY_PROPS = { aktion: { type: 'string', enum: ['app_oeffnen', 'anrufen', 'sms', 'whatsapp', 'wecker', 'timer', 'navigation', 'webseite', 'lautstaerke', 'klingelmodus', 'taschenlampe', 'musik', 'medien', 'akku',
-    'einstellungen', 'bildschirm', 'tippen', 'lange_tippen', 'eingeben', 'scrollen', 'taste'] },
+    'einstellungen', 'bildschirm', 'tippen', 'lange_tippen', 'eingeben', 'scrollen', 'taste', 'benachrichtigungen', 'antworten', 'rechte'] },
   ziel: { type: 'string' }, text: { type: 'string' }, zeit: { type: 'string' }, sekunden: { type: 'number' }, wert: { type: 'string' } };
 const canPhone = () => !!(NATIVE && NovaPhone);
 async function runHandy(input) {
@@ -1246,7 +1248,7 @@ function renderPc() {
 $('setBtn').onclick = () => {
   $('sKey').value = cfg.key; $('sGemKey').value = cfg.gemKey; $('sBrain').value = cfg.brain || 'auto'; $('sName').value = cfg.name; $('sAnrede').value = anrede(); $('sCity').value = cfg.city; $('sLimit').value = cfg.limit;
   $('sConvo').checked = !!cfg.convo; $('sUsePc').checked = !!cfg.usePc; $('sPers').value = cfg.personality;
-  $('sVoice').value = cfg.voice || ''; $('sPcVoice').checked = cfg.pcVoice !== false; $('sCalls').checked = cfg.calls !== false; renderCalls(); renderPhoneCtl();
+  $('sVoice').value = cfg.voice || ''; $('sPcVoice').checked = cfg.pcVoice !== false; $('sCalls').checked = cfg.calls !== false; renderCalls(); renderPhoneCtl(); renderRights();
   const u = usage();
   $('usage').textContent = 'Diesen Monat unterwegs: Claude $' + u.usd.toFixed(3) + (u.gemini ? ' · Gemini ' + u.gemini + ' Anfragen' : '')
     + ' (' + u.calls + ' Anfragen gesamt). Kosten im Heimnetz zählt Nova am PC.';
@@ -1309,6 +1311,56 @@ async function renderPhoneCtl() {
   if (!st.assistant) mk('Nova als Standard-Assistent wählen', () => NovaPhone.openAssistantSettings());
   if (!st.contacts || !st.phone) mk('Kontakte & Anrufen erlauben', () => NovaPhone.requestPermissions());
   if (!st.dnd) mk('Lautlos-Zugriff erlauben', () => NovaPhone.openDndSettings());
+}
+/* Checkliste aller Rechte (ganz unten in den Einstellungen) */
+async function renderRights() {
+  const box = $('rightsList'); if (!box) return;
+  box.innerHTML = '';
+  if (!canPhone() || !NovaPhone.rights) { box.textContent = 'Nur in der installierten Nova-App (APK).'; return; }
+  let r = {}; try { r = await NovaPhone.rights(); } catch {}
+  const list = r.list || [];
+  const okN = list.filter(x => x.ok).length;
+  const head = document.createElement('p'); head.className = 'note';
+  head.textContent = okN === list.length ? `✓ Alles erlaubt (${okN}/${list.length}) – Nova kann alles, was Android zulässt.`
+    : `${okN} von ${list.length} erlaubt – tippen Sie auf „Einschalten“ bei den roten Punkten.`;
+  box.append(head);
+  for (const it of list) {
+    const row = document.createElement('div'); row.className = 'right-row';
+    const t = document.createElement('div'); t.className = 'right-t';
+    t.innerHTML = `<b style="color:${it.ok ? '#6ee7a1' : '#ff8a8a'}">${it.ok ? '✓' : '✗'}</b> `;
+    t.append(document.createTextNode(it.label));
+    const h = document.createElement('div'); h.className = 'right-h'; h.textContent = it.hint; t.append(h);
+    row.append(t);
+    if (!it.ok) {
+      if (it.id === 'adb') {
+        const n = document.createElement('div'); n.className = 'right-h';
+        n.textContent = 'Am PC: Nova ⚙ → „Handy per ADB“ → koppeln → „Rechte aufs Handy übertragen“.';
+        t.append(n);
+      } else {
+        const b = document.createElement('button'); b.className = 'btn sec right-b'; b.textContent = 'Einschalten';
+        b.onclick = async () => { try { await NovaPhone.openRight({ id: it.id }); } catch (e) { addMsg('err', e.message); } setTimeout(renderRights, 1200); };
+        row.append(b);
+      }
+    }
+    box.append(row);
+    if (it.id === 'access' && !it.ok) {
+      const n = document.createElement('p'); n.className = 'note';
+      n.textContent = 'Bedienhilfe ausgegraut (Android 13+)? Erst App-Info öffnen → oben rechts ⋮ → „Eingeschränkte Einstellungen zulassen“. '
+        + 'Mit ADB-Rechten vom PC geht das automatisch.';
+      const b = document.createElement('button'); b.className = 'btn sec'; b.textContent = 'App-Info öffnen';
+      b.onclick = () => NovaPhone.openRight({ id: 'restricted' });
+      n.append(document.createElement('br'), b);
+      box.append(n);
+    }
+  }
+  const adbOk = list.find(x => x.id === 'adb' && x.ok);
+  if (adbOk) {
+    const l = document.createElement('label'); l.className = 'check';
+    l.innerHTML = '<input type="checkbox"> Nach dem Neustart WLAN-Debugging einschalten (damit der PC das Handy per ADB erreicht)';
+    const cb = l.querySelector('input'); cb.checked = r.adbBoot !== false;
+    cb.onchange = () => NovaPhone.setAdbBoot({ on: cb.checked });
+    box.append(l);
+  }
 }
 async function renderCalls() {
   const box = $('callStatus'), btns = $('callButtons'); if (!box) return;
@@ -1444,6 +1496,9 @@ setInterval(() => { if (!document.hidden && !pcBusy) checkPc(); }, 20000);
 setInterval(() => { if (!document.hidden && !pcBusy) syncNow().catch(() => {}); }, 120000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(() => syncNow().catch(() => {}), 1500); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkPc(); else stopListening(); });
+document.addEventListener('visibilitychange', () => {        // aus den Android-Einstellungen zurück: Checkliste auffrischen
+  if (!document.hidden && $('settings') && $('settings').style.display === 'block') { renderRights(); renderPhoneCtl(); renderCalls(); }
+});
 if (!NATIVE && 'serviceWorker' in navigator && window.isSecureContext && !SERVED_BY_PC) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 /* ================= QR-Code scannen / Link einfügen ================= */

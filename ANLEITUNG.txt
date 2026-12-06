@@ -79,6 +79,12 @@ Musik:        "Spiel Linkin Park" (Spotify-App, sonst YouTube Music), "Spiel Lof
               "Pause", "Weiter", "Nächstes Lied", "Was läuft gerade?", "Pausier nur Spotify".
               Am Handy startet die Musik direkt in Spotify, YouTube Music, Deezer & Co.
 Pro Programm: "Mach Spotify leiser", "Browser stumm", "Discord auf 30 Prozent", "Welche Programme machen Ton?"
+Handy (ADB):  "Mach am Handy WLAN aus", "Mobile Daten an", "Bluetooth am Handy an", "Flugmodus an",
+              "Was ist auf meinem Handy zu sehen?" (Handy-Screenshot), "Beende WhatsApp auf dem Handy",
+              "Schick die Datei aufs Handy", "Hol die Fotos vom Handy", "Installier die APK aufs Handy".
+              Einrichten: ⚙ → „Handy per ADB“ (einmalig koppeln, dann „Rechte aufs Handy übertragen“).
+Nachrichten:  "Was gibt es Neues auf dem Handy?", "Lies meine WhatsApp-Nachrichten vor",
+              "Antworte Mama: Ich komme um sieben" (wird vorher bestätigt).
 Dateien:      "Such die Rechnung vom Dezember", "Zeig sie im Explorer", "Benenne sie um in ...",
               "Lies mir die Einkaufsliste vor", "Leg auf dem Desktop eine Datei todo.txt an"
 Erinnerungen: "Erinnere mich in 20 Minuten an die Pizza", "Weck mich um 7:30", "Welche Timer laufen?"
@@ -267,6 +273,17 @@ Novas Art zu reden steht in %APPDATA%\Nova\personality.txt (⚙ -> "Persönlichk
 Änderungen gelten ab der nächsten Frage. Datei löschen = zurück zum Standard.
 Die frühere, lockere Kumpel-Persönlichkeit liegt als Backup in %APPDATA%\Nova\personality_backup_kumpel.txt
 (und im Projekt als personality_kumpel.txt) – zum Zurückwechseln einfach den Inhalt übernehmen.
+
+ALLE RECHTE AM HANDY
+--------------------
+In der Nova-App ganz unten unter ⚙ → „Alle Rechte für Nova“ steht, was Nova darf (grün) und was noch fehlt (rot).
+„Einschalten“ öffnet direkt die richtige Android-Einstellung. Am schnellsten geht es per ADB vom PC:
+  1. Handy: Einstellungen → Über das Telefon → 7× auf „Build-Nummer“ tippen.
+  2. Entwickleroptionen → „Debugging über WLAN“ an → „Gerät mit Kopplungscode koppeln“.
+  3. PC: Nova ⚙ → „Handy per ADB“ → IP:Port und Code eintragen → Koppeln → „Rechte aufs Handy übertragen“.
+Danach hält die App Bedienhilfe und Benachrichtigungszugriff selbst an und schaltet nach einem Neustart das
+WLAN-Debugging wieder ein, damit der PC das Handy erreicht. Nicht möglich (verbietet Android): Displaysperre
+entsperren, geschützte Bildschirme (Banking, Passwörter) sehen.
 
 SICHERHEIT
 ----------

@@ -29,6 +29,12 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onResume() {
+        super.onResume();
+        Rights.heal(this);                 // mit ADB-Rechten: Bedienhilfe & Benachrichtigungszugriff wieder an
+    }
+
+    @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         handleCall(intent);
