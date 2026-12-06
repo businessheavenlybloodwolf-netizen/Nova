@@ -5193,13 +5193,43 @@ def selftest():
         assert mc.best_match(v, "katzen")["nr"] == 1
         info = "Erkennung ok"
         if IS_WIN:
-            import uiautomation  # noqa: F401
+            _auto, ia = mc._uia()
+            assert ia is not None
             info += ", Bedienungshilfe ok"
             try:
                 info += " | " + mc.jetzt_laeuft()[:60].replace("\n", " ")
             except Exception as e:
                 info += f" | Wiedergabe-Info: {e}"
         return info
+
+    def media_browser():
+        """Echter Test: Edge mit einer Seite voller (Test-)Video-Links öffnen, auflisten und Nummer 2 starten."""
+        if not IS_WIN:
+            return "nur unter Windows"
+        import subprocess
+        import tempfile
+        import media_ctl as mc
+        edge = next((p for p in (Path(os.environ.get("ProgramFiles(x86)", "")) / "Microsoft/Edge/Application/msedge.exe",
+                                 Path(os.environ.get("ProgramFiles", "")) / "Microsoft/Edge/Application/msedge.exe")
+                     if p.exists()), None)
+        if not edge:
+            return "Edge nicht gefunden"
+        d = Path(tempfile.mkdtemp(prefix="nova_video_"))
+        links = "".join(f'<p><a href="https://www.youtube.com/watch?v=dQw4w9WgXc{i}">Testvideo Nummer {n}</a></p>'
+                        for i, n in enumerate(("Eins", "Zwei", "Drei")))
+        (d / "v.html").write_text(f"<title>Nova Videotest</title><body>{links}</body>", encoding="utf-8")
+        proc = subprocess.Popen([str(edge), "--no-first-run", "--no-default-browser-check", f"--user-data-dir={d / 'p'}",
+                                 "--new-window", (d / "v.html").as_uri()])
+        try:
+            time.sleep(6)
+            liste = mc.video("liste")
+            if "Testvideo Nummer Zwei" not in liste:
+                raise RuntimeError(liste[:300])
+            res = mc.video("abspielen", nummer=2)
+            time.sleep(3)
+            return f"{liste.splitlines()[1][:40]} … | {res[:60]}"
+        finally:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
 
     def media_winrt():
         if not IS_WIN:
@@ -5323,6 +5353,7 @@ def selftest():
     check("Stimme direkt abspielen (Lautstärkemixer)", voice_direct)
     check("Videos/Musik steuern (Browser, Spotify)", media_check)
     check("Was läuft gerade (Windows-Medienwiedergabe)", media_winrt, required=False)
+    check("Video im Browser nach Nummer starten (Edge)", media_browser, required=False)
     check("Dateien & Sicherheit", files)
     check("Erinnerungen", reminders_check)
     check("Sprachausgabe-Text & Persönlichkeit", speech_check)

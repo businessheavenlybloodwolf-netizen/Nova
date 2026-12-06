@@ -227,7 +227,8 @@ def _uia():
     except Exception:
         pass
     import uiautomation as auto
-    return auto, auto._AutomationClient.instance().IUIAutomation
+    from uiautomation import uiautomation as core      # _AutomationClient wird vom Paket nicht exportiert
+    return auto, core._AutomationClient.instance().IUIAutomation
 
 
 def links(hwnd, control="link"):
@@ -240,7 +241,7 @@ def links(hwnd, control="link"):
     for p in (auto.PropertyId.NameProperty, auto.PropertyId.ValueValueProperty,
               auto.PropertyId.BoundingRectangleProperty, auto.PropertyId.IsOffscreenProperty):
         cr.AddProperty(p)
-    arr = root.FindAllBuildCache(auto.TreeScope.Descendants, cond, cr)
+    arr = root.FindAllBuildCache(4, cond, cr)          # 4 = TreeScope_Descendants
     out = []
     for i in range(arr.Length if arr else 0):
         e = arr.GetElement(i)
@@ -426,7 +427,11 @@ def video(aktion="abspielen", nummer=None, titel=None, suche=None, plattform=Non
         return "Fehler: Kein Browserfenster offen. Sag mir den Titel, dann suche ich das Video."
 
     # ---- Liste der sichtbaren Videos
-    vids = _scan(w["hwnd"])
+    try:
+        vids = _scan(w["hwnd"])
+    except Exception as e:
+        return (f"Fehler: Die Videos auf der Seite kann ich gerade nicht auslesen ({type(e).__name__}: {e}). "
+                "Nimm screenshot und mouse, um das Video anzuklicken.")
     if aktion == "liste":
         if not vids:
             return "Auf der Seite finde ich keine Videos. (Tipp: screenshot zeigt, was zu sehen ist.)"
