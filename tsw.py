@@ -408,6 +408,7 @@ class TSW:
     def _route_reset(self):
         self.odo_m, self.odo_t = 0.0, None
         self.passed, self.near, self.pend = [], {}, {}
+        self.slow_ends = set()
 
     @staticmethod
     def _clean_name(n):
@@ -442,9 +443,12 @@ class TSW:
                 if v is None or d is None or v > 1e6:
                     continue
                 kmh = round(v * 3.6)
-                if kmh != round(last):
-                    items.append({"type": "limit", "kmh": kmh, "dist": d / 100})
+                rt = str(l.get("restrictionType", "")).lower()
+                temp = any(w in rt for w in ("temp", "tsr", "slow", "caution", "possession"))
+                if kmh != round(last) or temp:
+                    items.append({"type": "limit", "kmh": kmh, "dist": d / 100, "prev": round(last), "temp": temp})
                     last = kmh
+            self._mark_slow([it for it in items if it["type"] == "limit"])
             for g in aid.get("nextSignals") or []:
                 d = _num(g.get("distanceToNextSignal"))
                 if d is not None:
@@ -461,8 +465,30 @@ class TSW:
             if it["type"] == "limit":
                 lim = max(it["kmh"], 30)
         self._track_passed(items, s, speed_ms)
-        return {"odo_km": round(self.odo_m / 1000, 2), "ahead": items[:14], "passed": self.passed[-4:],
+        return {"odo_km": round(self.odo_m / 1000, 2), "ahead": items[:30], "passed": self.passed[-10:],
                 "time": s.get("time", "")}
+
+    def _mark_slow(self, limits):
+        """Langsamfahrstellen erkennen: Das Tempo fällt und steigt nach höchstens 3 km wieder auf den alten Wert
+        (oder die Strecke meldet die Beschränkung selbst als vorübergehend). Das Ende wird über die Position
+        gemerkt, damit es auch noch angezeigt wird, wenn man schon in der Langsamfahrstelle ist."""
+        limits.sort(key=lambda x: x["dist"])
+        for i, a in enumerate(limits):
+            if not (a["temp"] or a["kmh"] < a["prev"]):
+                continue
+            end = next((b for b in limits[i + 1:] if b["kmh"] >= a["prev"] or (a["temp"] and b["kmh"] > a["kmh"])), None)
+            if end is None and not a["temp"]:
+                continue
+            if end is not None and end["dist"] - a["dist"] > 3000 and not a["temp"]:
+                continue
+            a["slow"] = True
+            if end is not None:
+                a["slow_len"] = round(end["dist"] - a["dist"])
+                self.slow_ends.add(round(self.odo_m + end["dist"]))
+        for b in limits:
+            if any(abs(self.odo_m + b["dist"] - p) < 40 for p in self.slow_ends):
+                b["slow_end"] = True
+        self.slow_ends = {p for p in self.slow_ends if p > self.odo_m - 50}
 
     def _track_passed(self, items, s, speed_ms):
         """Bahnsteige merken, an denen man vorbeigekommen ist – mit Ankunft/Abfahrt, wenn man gehalten hat."""
