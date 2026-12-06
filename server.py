@@ -1440,19 +1440,55 @@ async def tts_gemini(text):
         raise RuntimeError("kein Gemini-Key")
     model = await gemini_tts_model(key)
     voice = cfg("GEMINI_TTS_VOICE") or "Charon"
-    style = tts_style_clean(cfg("TTS_STYLE"))
-    # Aufbau nach Googles Empfehlung: Regieanweisung getrennt vom Text, vorgelesen wird nur das TRANSKRIPT
-    prompt = (f"# AUDIO-PROFIL\n{style}\n\n### REGIEANWEISUNG (nicht vorlesen)\nSprache: Deutsch. Lies ausschließlich das "
-              f"Transkript unten vor, Wort für Wort, ohne etwas hinzuzufügen.\n\n#### TRANSKRIPT\n{text}")
-    for attempt in range(2):
+    style = tts_style_clean(cfg("TTS_STYLE")).rstrip(". ")
+    # Einfache Form nach Googles Beispielen ("Stil. Sag: Text"). Liest das Modell doppelt oder die Anweisung mit,
+    # ist die Aufnahme viel länger als der Text -> ohne Stil-Zusatz neu sprechen, notfalls die kürzere nehmen.
+    prompts = [f"{style}. Sag auf Deutsch: {text}", f"Sag auf Deutsch: {text}"]
+    best = None
+    for prompt in prompts:
         pcm, rate = await _gemini_tts_call(key, model, voice, prompt)
+        pcm = speech_trim(pcm, rate)
         secs = len(pcm) / 2 / rate
-        # Hat das Modell die Anweisung mitgelesen? Dann ist die Aufnahme viel länger als der Text -> einfach nochmal, knapp
-        if secs <= len(text) / 8 + 4 or attempt:
+        if best is None or secs < best[2]:
+            best = (pcm, rate, secs)
+        if secs <= tts_max_secs(text):
             break
-        print(f"Gemini-Stimme: Aufnahme zu lang ({secs:.1f} s für {len(text)} Zeichen) – Anweisung wohl mitgelesen, wiederhole.")
-        prompt = f"Sag ruhig und würdevoll auf Deutsch: {text}"
+        print(f"Gemini-Stimme: {secs:.1f} s für {len(text)} Zeichen – vermutlich doppelt/Anweisung gelesen, neu.")
+    pcm, rate, _ = best
     return await asyncio.to_thread(pcm_to_mp3, pcm, rate)
+
+
+def tts_max_secs(text):
+    """Höchstens plausible Sprechdauer (ruhiger Butler ~12 Zeichen/s, mit Luft für Pausen)."""
+    return len(text) / 12 * 1.6 + 1.5
+
+
+def speech_trim(pcm, rate):
+    """Kurze Störgeräusche/Knackser nach dem letzten Wort abschneiden (Gemini hängt manchmal einen an)."""
+    import numpy as np
+    a = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2").astype(np.float32)
+    fr = max(1, int(rate * 0.01))                                   # 10-ms-Rahmen
+    n = a.size // fr
+    if n < 20:
+        return pcm
+    rms = np.sqrt((a[: n * fr].reshape(n, fr) ** 2).mean(axis=1))
+    loud = rms > max(rms.max() * 0.04, 60)
+    segs, i = [], 0                                                 # zusammenhängende laute Abschnitte
+    while i < n:
+        if loud[i]:
+            j = i
+            while j < n and loud[j]:
+                j += 1
+            segs.append([i, j]); i = j
+        else:
+            i += 1
+    if not segs:
+        return pcm
+    # hinten: kurze Abschnitte (< 60 ms) nach einer Pause (>= 120 ms) sind Knackser, keine Sprache
+    while len(segs) > 1 and segs[-1][1] - segs[-1][0] < 6 and segs[-1][0] - segs[-2][1] >= 12:
+        segs.pop()
+    end = min(n, segs[-1][1] + 15) * fr                             # 150 ms Ausklang behalten
+    return a[:end].astype("<i2").tobytes()
 
 
 def tts_style_clean(style):
