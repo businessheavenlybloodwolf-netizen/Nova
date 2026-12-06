@@ -459,7 +459,7 @@ jobs:
         with:
           path: src
       - name: Python für den Anruf-Test
-        run: python3 -m pip install --quiet cryptography httpx
+        run: python3 -m pip install --quiet cryptography httpx pillow
       - name: Emulator-Test
         uses: reactivecircus/android-emulator-runner@v2
         with:
