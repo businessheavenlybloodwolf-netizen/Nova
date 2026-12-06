@@ -634,11 +634,14 @@ const HANDY_DESC = 'Steuert dieses Handy: aktion = app_oeffnen (ziel=App-Name), 
   + 'lange_tippen (ziel), eingeben (text, optional ziel=Feld), scrollen (wert=runter/hoch/links/rechts), '
   + 'taste (wert=zurück, home, letzte apps, benachrichtigungen, schnelleinstellungen, sperren, screenshot). '
   + 'Vorgehen: App öffnen → bildschirm → tippen/eingeben → Ergebnis prüfen (die Antwort zeigt den neuen Bildschirm), Schritt für Schritt bis erledigt. '
+  + 'Freie Hand: tippen/lange_tippen auch an Koordinaten (ziel="x,y" Pixel oder "50%,80%"); bildschirm mit wert=positionen zeigt die Mitte jedes Elements (@x,y); '
+  + 'ziehen (ziel=was: Element oder x,y; wert=wohin: Element, x,y oder links/rechts/oben/unten – App-Symbole verschieben, Listen umsortieren, Dateien in Ordner); '
+  + 'wischen (wert=Richtung oder x,y, optional ziel=Start). Arbeite selbstständig Schritt für Schritt, bis die Aufgabe erledigt ist. '
   + 'Nachrichten: benachrichtigungen (wert=neu [Standard] oder alle, optional ziel=App/Person) liest neue Benachrichtigungen (WhatsApp, SMS, Mails …); '
   + 'antworten (ziel=Person/App, text) antwortet direkt aus der Benachrichtigung (der Nutzer bestätigt am Handy). rechte = welche Rechte Nova hat. '
   + 'Senden/Kaufen/Löschen u. ä. bestätigt der Nutzer am Handy selbst.';
 const HANDY_PROPS = { aktion: { type: 'string', enum: ['app_oeffnen', 'anrufen', 'sms', 'whatsapp', 'wecker', 'timer', 'navigation', 'webseite', 'lautstaerke', 'klingelmodus', 'taschenlampe', 'musik', 'medien', 'akku',
-    'einstellungen', 'bildschirm', 'tippen', 'lange_tippen', 'eingeben', 'scrollen', 'taste', 'benachrichtigungen', 'antworten', 'rechte'] },
+    'einstellungen', 'bildschirm', 'tippen', 'lange_tippen', 'eingeben', 'scrollen', 'taste', 'ziehen', 'wischen', 'benachrichtigungen', 'antworten', 'rechte'] },
   ziel: { type: 'string' }, text: { type: 'string' }, zeit: { type: 'string' }, sekunden: { type: 'number' }, wert: { type: 'string' } };
 const canPhone = () => !!(NATIVE && NovaPhone);
 async function runHandy(input) {

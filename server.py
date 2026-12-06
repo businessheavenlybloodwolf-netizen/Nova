@@ -411,7 +411,7 @@ GOOGLE_ACTIONS = google_api.ACTIONS
 PHONE_ACTIONS_LIST = ("app_oeffnen", "anrufen", "sms", "whatsapp", "wecker", "timer", "navigation", "webseite",
                       "lautstaerke", "klingelmodus", "taschenlampe", "musik", "medien", "akku", "einstellungen",
                       "bildschirm", "tippen", "lange_tippen", "eingeben", "scrollen", "taste",
-                      "benachrichtigungen", "antworten", "rechte", "adb_wlan")
+                      "ziehen", "wischen", "benachrichtigungen", "antworten", "rechte", "adb_wlan")
 _PATH = {"type": "string", "description": "Pfad, z. B. 'Downloads/rechnung.pdf' oder 'C:\\\\Users\\\\...'"}
 
 TOOLS = [
@@ -532,6 +532,11 @@ TOOLS = [
      "tippen / lange_tippen (ziel=sichtbarer Text oder Nummer), eingeben (text, optional ziel), scrollen (wert=runter/hoch/links/rechts), "
      "taste (wert=zurück/home/letzte apps/benachrichtigungen/schnelleinstellungen/sperren/screenshot). Schritt für Schritt: "
      "öffnen → bildschirm → tippen/eingeben → Ergebnis prüfen. "
+     "Freie Hand: tippen/lange_tippen auch an Koordinaten (ziel=\"x,y\" in Pixeln oder \"50%,80%\"); "
+     "bildschirm mit wert=positionen zeigt zu jedem Element die Mitte (@x,y) und die Bildschirmgröße; ziehen (ziel=was: "
+     "Element/x,y, wert=wohin: Element, x,y oder links/rechts/oben/unten – z. B. App-Symbol in einen Ordner oder auf "
+     "die nächste Seite, Listeneintrag umsortieren, Datei in einen Ordner); wischen (wert=Richtung oder x,y, optional "
+     "ziel=Startpunkt). Arbeite selbstständig Schritt für Schritt, bis die Aufgabe erledigt ist. "
      "Nachrichten: benachrichtigungen (wert=neu [Standard]/alle, optional ziel=App/Person) liest neue Benachrichtigungen "
      "(WhatsApp, SMS, Mails …) vor; antworten (ziel=Person/App, text) antwortet direkt darauf (wird bestätigt). "
      "rechte = welche Rechte die App hat; adb_wlan (wert=an/aus) schaltet WLAN-Debugging für handy_adb. Ohne Bedienhilfe öffnet Android Apps aus dem Hintergrund "
@@ -1398,6 +1403,8 @@ async def exec_tool(name, inp, ask):
         inp.pop("bestaetigt", None)                   # bestätigen darf nur der Nutzer
         if inp.get("aktion") in ("tippen", "lange_tippen") and re.search(PHONE_RISKY, str(inp.get("ziel", "")), re.I):
             q = (f"Soll ich auf dem Handy „{inp.get('ziel')}“ antippen?", "Handy-Steuerung")
+        if inp.get("aktion") == "ziehen" and re.search(PHONE_RISKY, str(inp.get("wert", "")), re.I):
+            q = (f"Soll ich auf dem Handy „{inp.get('ziel')}“ auf „{inp.get('wert')}“ ziehen?", "Handy-Steuerung")
         if inp.get("aktion") == "antworten":
             q = (f"Soll ich {inp.get('ziel') or 'der Person'} auf dem Handy antworten?", f"„{inp.get('text', '')}“")
     if name == "handy_adb" and inp.get("aktion") in adb_ctl.RISKY:

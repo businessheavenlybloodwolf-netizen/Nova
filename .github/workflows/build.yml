@@ -546,5 +546,6 @@ jobs:
             anruf.png
             bedien.png
             overlay.png
+            ziehen.png
             logcat.txt
           retention-days: 7

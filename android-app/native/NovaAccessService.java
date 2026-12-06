@@ -91,13 +91,17 @@ public class NovaAccessService extends AccessibilityService {
         } catch (Exception e) { return pkg; }
     }
 
-    String screen(int maxChars) {
+    String screen(int maxChars) { return screen(maxChars, false); }
+
+    /** pos = true: zu jedem Element die Mitte in Pixeln (für ziehen/tippen an Koordinaten). */
+    String screen(int maxChars, boolean pos) {
         AccessibilityNodeInfo r = root();
         if (r == null) return "Den Bildschirm kann ich gerade nicht lesen (gesperrt?).";
         List<AccessibilityNodeInfo> all = new ArrayList<>();
         collect(r, all, 0);
         synchronized (last) { last.clear(); last.addAll(all); }
-        StringBuilder sb = new StringBuilder("App: " + appName(r) + "\n");
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        StringBuilder sb = new StringBuilder("App: " + appName(r) + (pos ? " · Bildschirm " + dm.widthPixels + "x" + dm.heightPixels : "") + "\n");
         for (int i = 0; i < all.size(); i++) {
             AccessibilityNodeInfo n = all.get(i);
             String l = label(n);
@@ -105,7 +109,9 @@ public class NovaAccessService extends AccessibilityService {
             String kind = n.isEditable() ? " (Eingabefeld" + (n.isFocused() ? ", aktiv" : "") + ")"
                     : n.isCheckable() ? (n.isChecked() ? " (Schalter: an)" : " (Schalter: aus)")
                     : clickableUp(n) ? " (Knopf)" : "";
-            String line = "[" + (i + 1) + "] " + (l.isEmpty() ? "–" : l) + kind + "\n";
+            String at = "";
+            if (pos) { Rect b = new Rect(); n.getBoundsInScreen(b); at = " @" + b.centerX() + "," + b.centerY(); }
+            String line = "[" + (i + 1) + "] " + (l.isEmpty() ? "–" : l) + kind + at + "\n";
             if (sb.length() + line.length() > maxChars) { sb.append("… (weitere Einträge, ggf. scrollen)\n"); break; }
             sb.append(line);
         }
@@ -225,6 +231,11 @@ public class NovaAccessService extends AccessibilityService {
 
     // ---------------- Aktionen ----------------
     JSONObject tapAction(String ziel, boolean longPress, boolean confirmed) {
+        float[] xy = coords(ziel);
+        if (xy != null) {                                      // freie Stelle (x,y in Pixeln oder Prozent)
+            boolean ok = gesture(xy[0], xy[1], xy[0], xy[1], longPress ? 700 : 60);
+            return PhoneActions.result(ok, after((ok ? "Getippt bei " : "Tippen hat nicht geklappt bei ") + (int) xy[0] + "," + (int) xy[1] + "."));
+        }
         AccessibilityNodeInfo n = find(ziel, false);
         if (n == null) return PhoneActions.result(false, "\"" + ziel + "\" sehe ich auf dem Bildschirm nicht.\n\n" + screen(1800));
         String l = label(n);
@@ -278,6 +289,106 @@ public class NovaAccessService extends AccessibilityService {
                        : gesture(cx, back ? cy - dy : cy + dy, cx, back ? cy + dy : cy - dy, 350);
         }
         return PhoneActions.result(ok, after(ok ? "Gescrollt (" + (back ? "zurück/hoch" : "weiter/runter") + ")." : "Scrollen hat nicht geklappt."));
+    }
+
+    // ---------------- Freie Hand: ziehen, wischen ----------------
+    /** "540,1200" (Pixel) oder "50%,80%" (Prozent vom Bildschirm) -> Punkt, sonst null. */
+    float[] coords(String spec) {
+        if (spec == null) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^\\s*(\\d+(?:\\.\\d+)?)(%?)\\s*[,;x ]\\s*(\\d+(?:\\.\\d+)?)(%?)\\s*$").matcher(spec);
+        if (!m.find()) return null;
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        float x = Float.parseFloat(m.group(1)), y = Float.parseFloat(m.group(3));
+        if (!m.group(2).isEmpty()) x = dm.widthPixels * x / 100f;
+        if (!m.group(4).isEmpty()) y = dm.heightPixels * y / 100f;
+        return new float[]{Math.min(x, dm.widthPixels - 1), Math.min(y, dm.heightPixels - 1)};
+    }
+
+    private float[] point(String spec, String[] labelOut) {
+        float[] xy = coords(spec);
+        if (xy != null) return xy;
+        AccessibilityNodeInfo n = find(spec, false);
+        if (n == null) return null;
+        Rect b = new Rect();
+        n.getBoundsInScreen(b);
+        if (labelOut != null) labelOut[0] = label(n);
+        return new float[]{b.exactCenterX(), b.exactCenterY()};
+    }
+
+    /** Richtung (oben/unten/links/rechts) vom Startpunkt aus: bis kurz vor den Rand (z. B. Symbol auf die nächste Seite). */
+    private float[] direction(String w, float[] from) {
+        String d = PhoneActions.norm(w);
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        float m = 12 * dm.density;
+        if (d.matches(".*\\b(rechts|right)\\b.*")) return new float[]{dm.widthPixels - m, from[1]};
+        if (d.matches(".*\\b(links|left)\\b.*")) return new float[]{m, from[1]};
+        if (d.matches(".*\\b(oben|hoch|up)\\b.*")) return new float[]{from[0], dm.heightPixels * 0.12f};
+        if (d.matches(".*\\b(unten|runter|down)\\b.*")) return new float[]{from[0], dm.heightPixels * 0.88f};
+        return null;
+    }
+
+    private boolean dispatchWait(GestureDescription.StrokeDescription st, long ms) {
+        GestureDescription g = new GestureDescription.Builder().addStroke(st).build();
+        CountDownLatch l = new CountDownLatch(1);
+        AtomicBoolean ok = new AtomicBoolean(false);
+        main.post(() -> dispatchGesture(g, new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription d) { ok.set(true); l.countDown(); }
+            @Override public void onCancelled(GestureDescription d) { l.countDown(); }
+        }, null));
+        try { l.await(ms + 2000, TimeUnit.MILLISECONDS); } catch (InterruptedException ignored) {}
+        return ok.get();
+    }
+
+    /** Gedrückt halten, langsam ziehen, am Ziel kurz halten, loslassen (wie mit dem Finger). */
+    private boolean dragGesture(float x1, float y1, float x2, float y2, long hold, long endHold) {
+        Path p1 = new Path(); p1.moveTo(x1, y1);
+        GestureDescription.StrokeDescription s1 = new GestureDescription.StrokeDescription(p1, 0, hold, true);
+        if (!dispatchWait(s1, hold)) return false;
+        Path p2 = new Path(); p2.moveTo(x1, y1); p2.lineTo(x2, y2);
+        long move = Math.max(400, (long) (Math.hypot(x2 - x1, y2 - y1) / getResources().getDisplayMetrics().density * 1.5));
+        GestureDescription.StrokeDescription s2 = s1.continueStroke(p2, 0, move, true);
+        if (!dispatchWait(s2, move)) return false;
+        Path p3 = new Path(); p3.moveTo(x2, y2);
+        GestureDescription.StrokeDescription s3 = s2.continueStroke(p3, 0, endHold, false);
+        return dispatchWait(s3, endHold);
+    }
+
+    /** ziel = was (Element-Nummer/Text oder x,y), wert = wohin (Element, x,y oder Richtung). */
+    JSONObject drag(String ziel, String wert, boolean confirmed) {
+        String[] fromL = {ziel}, toL = {wert};
+        float[] a = point(ziel, fromL);
+        if (a == null) return PhoneActions.result(false, "\"" + ziel + "\" sehe ich nicht.\n\n" + screen(1800, true));
+        float[] b = direction(wert, a);
+        if (b == null) b = point(wert, toL);
+        if (b == null) return PhoneActions.result(false, "Wohin? \"" + wert + "\" sehe ich nicht (Element, x,y oder links/rechts/oben/unten).\n\n" + screen(1800, true));
+        if (!confirmed && PhoneActions.norm(toL[0] + " " + wert).matches(RISKY)) {
+            if (!confirm("„" + fromL[0] + "“ auf „" + toL[0] + "“ ziehen?"))
+                return PhoneActions.result(false, "Nicht verschoben – der Nutzer hat es nicht bestätigt.");
+        }
+        boolean edge = direction(wert, a) != null && PhoneActions.norm(wert).matches(".*\\b(rechts|links|right|left)\\b.*");
+        boolean ok = dragGesture(a[0], a[1], b[0], b[1], 900, edge ? 1500 : 450);   // am Rand halten = nächste Seite
+        return PhoneActions.result(ok, after(ok ? "Verschoben: „" + fromL[0] + "“ → „" + toL[0] + "“." : "Ziehen hat nicht geklappt."));
+    }
+
+    /** Schnelles Wischen (z. B. Benachrichtigung wegwischen, Seite blättern, Story weiter). */
+    JSONObject swipe(String ziel, String wert) {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        float[] a = ziel == null || ziel.isEmpty() ? new float[]{dm.widthPixels / 2f, dm.heightPixels / 2f} : point(ziel, null);
+        if (a == null) return PhoneActions.result(false, "\"" + ziel + "\" sehe ich nicht.\n\n" + screen(1800, true));
+        float[] b = coords(wert);
+        if (b == null) {
+            String d = PhoneActions.norm(wert);
+            float dx = dm.widthPixels * 0.4f, dy = dm.heightPixels * 0.3f;
+            if (d.matches(".*\\b(rechts|right)\\b.*")) b = new float[]{a[0] + dx, a[1]};
+            else if (d.matches(".*\\b(links|left)\\b.*")) b = new float[]{a[0] - dx, a[1]};
+            else if (d.matches(".*\\b(oben|hoch|up)\\b.*")) b = new float[]{a[0], a[1] - dy};
+            else if (d.matches(".*\\b(unten|runter|down)\\b.*")) b = new float[]{a[0], a[1] + dy};
+            else return PhoneActions.result(false, "Richtung: links, rechts, oben oder unten (oder Ziel x,y).");
+        }
+        b[0] = Math.max(1, Math.min(b[0], dm.widthPixels - 1));
+        b[1] = Math.max(1, Math.min(b[1], dm.heightPixels - 1));
+        boolean ok = gesture(a[0], a[1], b[0], b[1], 250);
+        return PhoneActions.result(ok, after(ok ? "Gewischt." : "Wischen hat nicht geklappt."));
     }
 
     JSONObject key(String v) {
