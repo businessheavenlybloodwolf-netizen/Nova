@@ -67,6 +67,7 @@ final class PhoneActions {
                 case "klingelmodus": return ringer(c, a.optString("wert"));
                 case "taschenlampe": return torch(c, a.optString("wert"));
                 case "musik": return media(c, a.optString("wert"));
+                case "medien": return mediaSearch(c, a.optString("ziel"), a.optString("wert"), background);
                 case "akku": return battery(c);
                 case "einstellungen": return settings(c, a.optString("ziel", a.optString("wert")), background);
                 case "bildschirm": case "tippen": case "lange_tippen": case "eingeben": case "scrollen": case "taste": {
@@ -93,6 +94,64 @@ final class PhoneActions {
     }
 
     /** Fenster/App öffnen – im Vordergrund direkt, im Hintergrund als Benachrichtigung zum Antippen. */
+    /** Name, Paket, Art (musik/video), Such-Webseite (%s = Suchbegriff) */
+    static final String[][] MEDIA_APPS = {
+        {"spotify", "com.spotify.music", "musik", "spotify:search:%s"},
+        {"youtube music", "com.google.android.apps.youtube.music", "musik", "https://music.youtube.com/search?q=%s"},
+        {"deezer", "deezer.android.app", "musik", "https://www.deezer.com/search/%s"},
+        {"soundcloud", "com.soundcloud.android", "musik", "https://soundcloud.com/search?q=%s"},
+        {"amazon music", "com.amazon.mp3", "musik", "https://music.amazon.de/search/%s"},
+        {"apple music", "com.apple.android.music", "musik", "https://music.apple.com/de/search?term=%s"},
+        {"tidal", "com.aspiro.tidal", "musik", "https://listen.tidal.com/search?q=%s"},
+        {"youtube", "com.google.android.youtube", "video", "https://www.youtube.com/results?search_query=%s"},
+        {"netflix", "com.netflix.mediaclient", "video", "https://www.netflix.com/search?q=%s"},
+        {"prime", "com.amazon.avod.thirdpartyclient", "video", "https://www.amazon.de/s?k=%s&i=instant-video"},
+        {"disney", "com.disney.disneyplus", "video", "https://www.disneyplus.com/search?q=%s"},
+        {"twitch", "tv.twitch.android.app", "video", "https://www.twitch.tv/search?term=%s"},
+        {"tiktok", "com.zhiliaoapp.musically", "video", "https://www.tiktok.com/search?q=%s"},
+    };
+
+    static boolean installed(Context c, String pkg) {
+        try { c.getPackageManager().getPackageInfo(pkg, 0); return true; } catch (Exception e) { return false; }
+    }
+
+    /** Musik suchen und gleich abspielen (wie "Spiele X auf Spotify" beim Google Assistant) bzw. Video-Suche öffnen. */
+    static JSONObject mediaSearch(Context c, String q, String platform, boolean background) {
+        if (q == null || q.trim().isEmpty()) return result(false, "Was soll ich suchen? (ziel = Titel, Künstler oder Video)");
+        String p = norm(platform);
+        String[] app = null;
+        for (String[] m : MEDIA_APPS) {
+            if (!p.isEmpty() && (p.contains(m[0]) || m[0].contains(p))) { app = m; break; }
+        }
+        if (app == null) {                       // nichts/"musik"/"video": erste installierte App dieser Art
+            String kind = p.contains("video") || p.contains("film") || p.contains("serie") ? "video" : "musik";
+            for (String[] m : MEDIA_APPS) if (m[2].equals(kind) && installed(c, m[1])) { app = m; break; }
+            if (app == null) app = MEDIA_APPS[7];  // YouTube (zur Not im Browser)
+        }
+        String web = String.format(app[3], Uri.encode(q));
+        Intent fallback = new Intent(Intent.ACTION_VIEW, Uri.parse(web));
+        if (app[2].equals("musik") && installed(c, app[1])) {
+            Intent i = new Intent("android.media.action.MEDIA_PLAY_FROM_SEARCH").setPackage(app[1])
+                    .putExtra(android.app.SearchManager.QUERY, q)
+                    .putExtra("android.intent.extra.focus", "vnd.android.cursor.item/*");
+            JSONObject r = launch(c, i, q + " auf " + app[0] + " abspielen", background, fallback);
+            return r;
+        }
+        Intent i;
+        if (app[1].equals("com.google.android.youtube") && installed(c, app[1])) {
+            i = new Intent(Intent.ACTION_SEARCH).setPackage(app[1]).putExtra("query", q);
+        } else {
+            i = fallback;
+            if (installed(c, app[1]) && !web.startsWith("spotify:")) i = new Intent(Intent.ACTION_VIEW, Uri.parse(web)).setPackage(app[1]);
+        }
+        JSONObject r = launch(c, i, "Suche nach " + q + " in " + app[0], background, fallback);
+        try {
+            if (r.optBoolean("ok") && app[2].equals("video"))
+                r.put("text", r.optString("text") + " Zum Abspielen: bildschirm (Treffer sind nummeriert), dann tippen auf das gewünschte Video.");
+        } catch (Exception ignored) {}
+        return r;
+    }
+
     static JSONObject launch(Context c, Intent i, String label, boolean background, Intent fallback) {
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         if (fallback != null && i.resolveActivity(c.getPackageManager()) == null) {

@@ -70,6 +70,15 @@ Websuche:     "Wie wird das Wetter morgen in Berlin?"  "Was gibt's Neues zu GTA 
 Programme:    "Öffne Discord", "Starte VRChat", "Mach Unity zu", "Hol Spotify nach vorne", "Was ist gerade offen?"
 System:       "Mach lauter / leiser / auf 30 Prozent", "Nächstes Lied", "Helligkeit auf 50" (Laptop),
               "Sperr den PC", "Wie voll ist meine Grafikkarte?", "Mach einen Screenshot"
+Videos:       "Spiel Video 2 ab" (zählt die sichtbaren Videos im Browser wie man liest: oben links = 1),
+              "Welche Videos sind auf der Seite?", "Spiel das Video mit der Katze", "Spiel auf Netflix Dark",
+              "Such auf Twitch nach Minecraft und spiel das erste", "Vollbild", "Pause", "10 Sekunden vor".
+              Geht auf YouTube, Twitch, Netflix, Prime Video, Disney+, Vimeo, TikTok, ARD/ZDF, Joyn, ARTE u. v. m.
+              (Chrome, Edge, Firefox, Brave, Opera …). Am Handy: Nova öffnet die Suche und tippt das Video an.
+Musik:        "Spiel Linkin Park" (Spotify-App, sonst YouTube Music), "Spiel Lofi auf Deezer / SoundCloud",
+              "Pause", "Weiter", "Nächstes Lied", "Was läuft gerade?", "Pausier nur Spotify".
+              Am Handy startet die Musik direkt in Spotify, YouTube Music, Deezer & Co.
+Pro Programm: "Mach Spotify leiser", "Browser stumm", "Discord auf 30 Prozent", "Welche Programme machen Ton?"
 Dateien:      "Such die Rechnung vom Dezember", "Zeig sie im Explorer", "Benenne sie um in ...",
               "Lies mir die Einkaufsliste vor", "Leg auf dem Desktop eine Datei todo.txt an"
 Erinnerungen: "Erinnere mich in 20 Minuten an die Pizza", "Weck mich um 7:30", "Welche Timer laufen?"

@@ -627,14 +627,15 @@ function friendly(e) {
 const HANDY_DESC = 'Steuert dieses Handy: aktion = app_oeffnen (ziel=App-Name), anrufen (ziel=Kontaktname oder Nummer), sms / whatsapp '
   + '(ziel=Kontakt, text=Nachricht – wird nur vorbereitet, der Nutzer tippt Senden), wecker (zeit=HH:MM, text=Bezeichnung), timer (sekunden, text), '
   + 'navigation (ziel=Adresse/Ort), webseite (ziel=URL oder Suchbegriff), lautstaerke (wert=0-100, lauter, leiser, stumm), '
-  + 'klingelmodus (wert=normal, vibrieren, lautlos), taschenlampe (wert=an/aus), musik (wert=play, pause, weiter, zurück), akku, '
+  + 'klingelmodus (wert=normal, vibrieren, lautlos), taschenlampe (wert=an/aus), musik (wert=play, pause, weiter, zurück), '
+  + 'medien (ziel=Lied/Künstler/Video, wert=spotify, youtube music, deezer, youtube, netflix, prime, disney, twitch, tiktok oder musik/video – Musik startet sofort; bei Videos öffnet sich die Suche, dann bildschirm + tippen auf das Video), akku, '
   + 'einstellungen (ziel=wlan, bluetooth, mobile daten, flugmodus, display, akku, standort, töne, apps …). '
   + 'Jede App bedienen (Bedienhilfe): bildschirm (liest den Bildschirm mit nummerierten Elementen), tippen (ziel=sichtbarer Text oder Nummer), '
   + 'lange_tippen (ziel), eingeben (text, optional ziel=Feld), scrollen (wert=runter/hoch/links/rechts), '
   + 'taste (wert=zurück, home, letzte apps, benachrichtigungen, schnelleinstellungen, sperren, screenshot). '
   + 'Vorgehen: App öffnen → bildschirm → tippen/eingeben → Ergebnis prüfen (die Antwort zeigt den neuen Bildschirm), Schritt für Schritt bis erledigt. '
   + 'Senden/Kaufen/Löschen u. ä. bestätigt der Nutzer am Handy selbst.';
-const HANDY_PROPS = { aktion: { type: 'string', enum: ['app_oeffnen', 'anrufen', 'sms', 'whatsapp', 'wecker', 'timer', 'navigation', 'webseite', 'lautstaerke', 'klingelmodus', 'taschenlampe', 'musik', 'akku',
+const HANDY_PROPS = { aktion: { type: 'string', enum: ['app_oeffnen', 'anrufen', 'sms', 'whatsapp', 'wecker', 'timer', 'navigation', 'webseite', 'lautstaerke', 'klingelmodus', 'taschenlampe', 'musik', 'medien', 'akku',
     'einstellungen', 'bildschirm', 'tippen', 'lange_tippen', 'eingeben', 'scrollen', 'taste'] },
   ziel: { type: 'string' }, text: { type: 'string' }, zeit: { type: 'string' }, sekunden: { type: 'number' }, wert: { type: 'string' } };
 const canPhone = () => !!(NATIVE && NovaPhone);

@@ -404,9 +404,10 @@ def _schema(props=None, required=()):
 
 _S = {"type": "string"}
 import google_api
+import media_ctl
 GOOGLE_ACTIONS = google_api.ACTIONS
 PHONE_ACTIONS_LIST = ("app_oeffnen", "anrufen", "sms", "whatsapp", "wecker", "timer", "navigation", "webseite",
-                      "lautstaerke", "klingelmodus", "taschenlampe", "musik", "akku", "einstellungen",
+                      "lautstaerke", "klingelmodus", "taschenlampe", "musik", "medien", "akku", "einstellungen",
                       "bildschirm", "tippen", "lange_tippen", "eingeben", "scrollen", "taste")
 _PATH = {"type": "string", "description": "Pfad, z. B. 'Downloads/rechnung.pdf' oder 'C:\\\\Users\\\\...'"}
 
@@ -425,8 +426,33 @@ TOOLS = [
     {"name": "volume", "description": "Lautstärke: set (level 0-100), up/down (step in Prozent, Standard 10), mute, unmute, get.",
      "input_schema": _schema({"action": {"type": "string", "enum": ["set", "up", "down", "mute", "unmute", "get"]},
                               "level": {"type": "integer"}, "step": {"type": "integer"}}, ["action"])},
-    {"name": "media", "description": "Musik/Video steuern: play_pause, next, previous, stop.",
+    {"name": "media", "description": "Medientasten (wirkt auf das, was gerade spielt): play_pause, next, previous, stop. Zum Starten bestimmter Videos/Musik 'video' bzw. 'musik' nehmen.",
      "input_schema": _schema({"action": {"type": "string", "enum": ["play_pause", "next", "previous", "stop"]}}, ["action"])},
+    {"name": "video", "description": "Videos im Browser (YouTube, Twitch, Netflix, Prime Video, Disney+, Vimeo, TikTok, "
+     "ARD/ZDF-Mediathek, Joyn, ARTE …). liste = sichtbare Videos der aktuellen Seite nummeriert (wie man liest: oben "
+     "links = 1). abspielen mit nummer ('spiel Video 2') oder titel (sucht auf der Seite, sonst auf der Plattform); "
+     "mit suche (+ optional plattform) wird gesucht und der beste Treffer gestartet. suchen = Suchergebnisse nummeriert "
+     "zeigen. pause, weiter, vollbild, vorspulen/zurueckspulen (sekunden), stumm, naechstes, vorheriges.",
+     "input_schema": _schema({"aktion": {"type": "string", "enum": list(media_ctl.VIDEO_ACTIONS)},
+                              "nummer": {"type": "integer"}, "titel": _S, "suche": _S,
+                              "plattform": {"type": "string", "description": "youtube (Standard), twitch, netflix, prime, "
+                                            "disney, vimeo, dailymotion, tiktok, ard, zdf, joyn, arte, crunchyroll …"},
+                              "sekunden": {"type": "integer"}}, ["aktion"])},
+    {"name": "musik", "description": "Musik: abspielen mit suche (Lied, Künstler, Album, Playlist) – Spotify-App, wenn "
+     "installiert, sonst YouTube Music; plattform wählbar (spotify, youtube_music, youtube, deezer, soundcloud, "
+     "amazon_music, apple_music). Ohne suche: Wiedergabe fortsetzen. pause, weiter, stopp, naechstes, vorheriges.",
+     "input_schema": _schema({"aktion": {"type": "string", "enum": list(media_ctl.MUSIC_ACTIONS)}, "suche": _S,
+                              "plattform": _S}, ["aktion"])},
+    {"name": "app_lautstaerke", "description": "Lautstärke EINES Programms im Windows-Mixer (z. B. Spotify leiser, "
+     "Browser/YouTube stumm, Discord auf 30 %). aktion: liste, setzen (wert 0-100), lauter, leiser (schritt, Standard "
+     "20), stumm, laut (Ton wieder an), abfragen. Für die Gesamtlautstärke 'volume' nehmen.",
+     "input_schema": _schema({"app": _S, "aktion": {"type": "string", "enum": ["liste", "setzen", "lauter", "leiser",
+                              "stumm", "laut", "abfragen"]}, "wert": {"type": "integer"}, "schritt": {"type": "integer"}},
+                             ["aktion"])},
+    {"name": "jetzt_laeuft", "description": "Was gerade spielt (Programm, Titel, Künstler, läuft/pausiert). Mit app + "
+     "aktion (pause, weiter, naechstes, vorheriges, stopp) gezielt ein Programm steuern, z. B. nur Spotify pausieren.",
+     "input_schema": _schema({"app": _S, "aktion": {"type": "string", "enum": ["info", "pause", "weiter", "naechstes",
+                              "vorheriges", "stopp"]}})},
     {"name": "brightness", "description": "Bildschirmhelligkeit (nur Laptop-Bildschirme): set (level 0-100), up, down, get.",
      "input_schema": _schema({"action": {"type": "string", "enum": ["set", "up", "down", "get"]},
                               "level": {"type": "integer"}}, ["action"])},
@@ -495,7 +521,9 @@ TOOLS = [
     {"name": "phone_control", "description": "Steuert das Handy des Nutzers über die Nova-App (auch unterwegs): "
      "aktion = app_oeffnen (ziel=App), anrufen (ziel=Kontakt/Nummer), sms/whatsapp (ziel, text – nur vorbereitet), "
      "wecker (zeit=HH:MM, text), timer (sekunden, text), navigation (ziel), webseite (ziel), lautstaerke (wert=0-100/lauter/leiser/stumm), "
-     "klingelmodus (wert=normal/vibrieren/lautlos), taschenlampe (wert=an/aus), musik (wert=play/pause/weiter/zurück), akku, "
+     "klingelmodus (wert=normal/vibrieren/lautlos), taschenlampe (wert=an/aus), musik (wert=play/pause/weiter/zurück), "
+     "medien (ziel=Lied/Künstler/Video, wert=spotify/youtube music/deezer/youtube/netflix/prime/disney/twitch/tiktok "
+     "oder musik/video – Musik startet sofort, bei Videos öffnet sich die Suche: danach bildschirm + tippen), akku, "
      "einstellungen (ziel=wlan/bluetooth/mobile daten/flugmodus/display/akku/standort/töne/apps). "
      "Jede App bedienen (braucht die Bedienhilfe in der App): bildschirm (liest den Handy-Bildschirm, nummerierte Elemente), "
      "tippen / lange_tippen (ziel=sichtbarer Text oder Nummer), eingeben (text, optional ziel), scrollen (wert=runter/hoch/links/rechts), "
@@ -523,7 +551,7 @@ CONSOLE_TOOL = {"name": "run_command", "description": "Führt einen PowerShell-B
                 "passt). erklaerung = in einfachen Worten, was der Befehl tut – das wird dem Nutzer vor der Bestätigung "
                 "vorgelesen. Timeout 60 s.",
                 "input_schema": _schema({"command": _S, "erklaerung": _S}, ["command", "erklaerung"])}
-OLLAMA_TOOL_NAMES = {"open", "close_app", "window", "list_apps", "volume", "media", "power", "system_info",
+OLLAMA_TOOL_NAMES = {"open", "close_app", "window", "list_apps", "volume", "media", "video", "musik", "app_lautstaerke", "power", "system_info",
                      "find_files", "read_file", "type_text", "press_keys", "web_search", "web_fetch", "set_reminder",
                      "remember", "forget", "create", "delete", "move", "screenshot", "mouse", "run_command"}
 
@@ -825,7 +853,7 @@ def sync_tomb(kind, item_id, mt):
     sync_save()
 
 
-SYNC_LOG_TOOLS = {"open", "close_app", "window", "volume", "media", "brightness", "power", "create", "rename", "move",
+SYNC_LOG_TOOLS = {"open", "close_app", "window", "volume", "media", "video", "musik", "app_lautstaerke", "brightness", "power", "create", "rename", "move",
                   "copy", "delete", "set_reminder", "cancel_reminder", "remember", "forget", "call_user", "phone_control",
                   "clipboard", "save_screenshot", "anruf"}
 
@@ -1243,7 +1271,8 @@ async def reminder_loop():
 IMPL = {"open": t_open, "run_command": t_run_command, "screenshot": t_screenshot, "mouse": t_mouse,
         "type_text": t_type_text, "press_keys": t_press_keys, "system_info": t_system_info,
         "close_app": pc.close_app, "window": pc.window, "list_apps": pc.list_apps, "volume": pc.volume,
-        "media": pc.media, "brightness": pc.brightness, "power": pc.power, "save_screenshot": pc.save_screenshot,
+        "media": pc.media, "video": media_ctl.video, "musik": media_ctl.musik,
+        "app_lautstaerke": media_ctl.app_lautstaerke, "jetzt_laeuft": media_ctl.jetzt_laeuft, "brightness": pc.brightness, "power": pc.power, "save_screenshot": pc.save_screenshot,
         "find_files": pc.find_files, "show_in_explorer": pc.show_in_explorer, "create": pc.create,
         "rename": pc.rename, "move": pc.move, "copy": pc.copy, "delete": pc.delete, "read_file": pc.read_file,
         "clipboard": pc.clipboard, "web_search": t_web_search, "web_fetch": t_web_fetch,
@@ -1295,6 +1324,10 @@ def describe(name, inp):
                           "shutdown": "herunterfahren", "logoff": "abmelden", "cancel": "Herunterfahren abbrechen"
                           }.get(inp.get("action"), inp.get("action")),
         "media": lambda: f"Medien: {inp.get('action')}",
+        "video": lambda: f"Video {inp.get('aktion')} {inp.get('nummer') or inp.get('titel') or inp.get('suche') or ''}".strip(),
+        "musik": lambda: f"Musik {inp.get('aktion')} {inp.get('suche') or ''}".strip(),
+        "app_lautstaerke": lambda: f"Lautstärke {inp.get('app') or ''} {inp.get('aktion')} {inp.get('wert') or ''}".strip(),
+        "jetzt_laeuft": lambda: "schaue, was gerade läuft",
         "brightness": lambda: f"Helligkeit {inp.get('action')} {inp.get('level') or ''}".strip(),
         "show_details": lambda: f"zeige Details: {inp.get('title') or ''}".strip(),
         "list_apps": lambda: "schaue, was offen ist",
@@ -1712,6 +1745,7 @@ def system_prompt_parts(provider):
                if cfg("ALLOW_CONSOLE") == "1" else "Konsolenbefehle sind ausgeschaltet.")
     rules = f"""Du läufst auf einem {os_name}-PC und kannst ihn mit Werkzeugen steuern. Die Eingaben kommen aus einer Spracherkennung und können Hörfehler enthalten – interpretiere sie sinnvoll.
 Wenn etwas am PC erledigt werden soll, mach es mit den Werkzeugen, statt zu erklären, wie es geht. {see} {console}
+Medien steuerst du mit den passenden Werkzeugen: Programme starten/beenden (open, close_app), Videos im Browser (video – "spiel Video 2" = nummer 2, sonst titel/suche), Musik (musik), Lautstärke gesamt (volume) oder pro Programm (app_lautstaerke), was gerade läuft (jetzt_laeuft).
 Lösch-, Überschreib- und Herunterfahr-Aktionen bestätigt das System automatisch beim Nutzer – ruf das Werkzeug einfach auf. Bei Nachrichten, E-Mails, Käufen oder Sicherheitseinstellungen fragst du vorher selbst nach.
 Für aktuelle Infos (Nachrichten, Wetter, Preise, Öffnungszeiten, Ergebnisse) suchst du im Web, liest bei Bedarf die besten Treffer und fasst in eigenen Worten zusammen. Gesprochen bleibst du dabei kurz (2-4 Sätze), ohne Links vorzulesen. Gibt es deutlich mehr Infos, frag "Soll ich dir mehr Details geben?" oder zeig sie mit show_details im Fenster.
 Ihr redet per Sprache hin und her wie in einem echten Gespräch: Nach deiner Antwort hört Nova automatisch weiter zu. Verabschiedet sich der Nutzer, verabschiede dich kurz.
@@ -5147,6 +5181,32 @@ def selftest():
         assert abs(a.size / vo.RATE - 1.15) < 0.1, a.size
         return f"Dekodieren ok ({a.size / vo.RATE:.2f} s), PortAudio {sounddevice.get_portaudio_version()[1]}"
 
+    def media_check():
+        import media_ctl as mc
+        items = [{"name": "", "url": "https://www.youtube.com/watch?v=abcdefghijk", "rect": (10, 100, 300, 260)},
+                 {"name": "Katzen Video von Kanal", "url": "https://www.youtube.com/watch?v=abcdefghijk&t=3",
+                  "rect": (10, 270, 300, 300)},
+                 {"name": "Zweites Video", "url": "https://www.youtube.com/watch?v=zzzzzzzzzzz", "rect": (320, 100, 600, 260)},
+                 {"name": "Startseite", "url": "https://www.youtube.com/", "rect": (0, 0, 50, 50)}]
+        v = mc.collect(items)
+        assert [x["name"] for x in v] == ["Katzen Video von Kanal", "Zweites Video"], v
+        assert mc.best_match(v, "katzen")["nr"] == 1
+        info = "Erkennung ok"
+        if IS_WIN:
+            import uiautomation  # noqa: F401
+            info += ", Bedienungshilfe ok"
+            try:
+                info += " | " + mc.jetzt_laeuft()[:60].replace("\n", " ")
+            except Exception as e:
+                info += f" | Wiedergabe-Info: {e}"
+        return info
+
+    def media_winrt():
+        if not IS_WIN:
+            return "nur unter Windows"
+        mc_mgr = media_ctl._gsmtc()
+        return f"{mc_mgr.__name__} ok"
+
     def bundled_libs():
         import send2trash  # noqa: F401
         if IS_WIN:
@@ -5261,6 +5321,8 @@ def selftest():
     check("Spracherkennung Whisper", whisper)
     check("Zusatzbibliotheken (Papierkorb, Lautstärke)", bundled_libs)
     check("Stimme direkt abspielen (Lautstärkemixer)", voice_direct)
+    check("Videos/Musik steuern (Browser, Spotify)", media_check)
+    check("Was läuft gerade (Windows-Medienwiedergabe)", media_winrt, required=False)
     check("Dateien & Sicherheit", files)
     check("Erinnerungen", reminders_check)
     check("Sprachausgabe-Text & Persönlichkeit", speech_check)

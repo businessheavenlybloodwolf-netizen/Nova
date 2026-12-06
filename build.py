@@ -59,6 +59,9 @@ PyInstaller.__main__.run([
     "--hidden-import", "relay",
     "--hidden-import", "google_api",
     "--hidden-import", "voice_out",
+    "--hidden-import", "media_ctl",
+    "--collect-all", "uiautomation",                  # Videos/Musik im Browser per Bedienungshilfe anklicken
+    "--collect-all", "winrt",                         # "Was läuft gerade" (Windows-Medienwiedergabe)
     "--collect-all", "sounddevice",                   # Stimme direkt abspielen (bringt PortAudio mit)
     "--hidden-import", "tsw",
     "--hidden-import", "ets2",
