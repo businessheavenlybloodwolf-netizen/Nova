@@ -67,6 +67,7 @@ class Relay:
         self.log = log
         self.seen = {}
         self.status = "startet"
+        self.filter = None                 # optional: Texte vor dem Senden anpassen (z. B. Anrede)
         self.last_ok = 0.0
         self._stop = False
 
@@ -85,6 +86,8 @@ class Relay:
 
     async def send(self, obj):
         import httpx
+        if self.filter:
+            obj = self.filter(obj)
         obj = {**obj, "id": obj.get("id") or secrets.token_hex(8), "ts": int(time.time() * 1000), "from": "pc"}
         body = self.box.seal(obj, self.t_out)
         while len(body) > MAX_BYTES:                     # Dienst-Grenze: lange Texte kürzen statt verlieren
@@ -104,6 +107,8 @@ class Relay:
     async def send_file(self, obj, data: bytes):
         """Datei (z. B. Sprachausgabe) verschlüsselt als ntfy-Anhang schicken; die Nachricht dazu ist ebenfalls verschlüsselt."""
         import httpx
+        if self.filter:
+            obj = self.filter(obj)
         obj = {**obj, "id": obj.get("id") or secrets.token_hex(8), "ts": int(time.time() * 1000), "from": "pc"}
         nonce = os.urandom(12)
         blob = nonce + self.box.aead.encrypt(nonce, data, self.t_out.encode())

@@ -224,8 +224,9 @@ public class WatchActivity extends Activity {
         });
     }
 
-    private void showAnswer(int my, NovaBrain.Answer a) {
-        if (my != gen || a.cancelled) return;
+    private void showAnswer(int my, NovaBrain.Answer a0) {
+        if (my != gen || a0.cancelled) return;
+        NovaBrain.Answer a = new NovaBrain.Answer(cfg.addr(a0.text), a0.via, a0.error, a0.cancelled);
         busy = false;
         answer.setTextColor(a.error ? Color.rgb(255, 150, 160) : Color.WHITE);
         answer.setText(a.text);

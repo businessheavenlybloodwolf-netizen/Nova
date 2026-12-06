@@ -58,6 +58,17 @@ final class WatchConfig {
 
     String memory() { return phone().optString("memory", "").trim(); }
 
+    /** Anrede vom Handy (Sir / Miss / Madam); feste Sätze werden passend umgeschrieben. */
+    String anrede() {
+        String a = phone().optString("anrede", "Sir");
+        return "Miss".equals(a) || "Madam".equals(a) ? a : "Sir";
+    }
+
+    String addr(String t) {
+        String a = anrede();
+        return t == null || "Sir".equals(a) ? t : t.replaceAll("(?<![\\w/+=])Sir(?![\\w/+=])", a);
+    }
+
     String personality() {
         String s = phone().optString("personality", "").trim();
         return (s.isEmpty() ? DEFAULT_PERSONALITY : s).replace("{name}", name());

@@ -233,6 +233,12 @@ Wichtig: Handy-App und Uhr-App müssen aus demselben Repo stammen (gleiche Signa
          können sie nicht miteinander reden. Xiaomi-Uhren mit HyperOS/Vela (Watch S, Redmi Watch,
          Smart Band) können keine Android-Apps installieren – dort geht Nova leider nicht.
 
+ANREDE (Sir / Miss / Madam)
+---------------------------
+⚙ -> "Anrede": wie Nova Sie anspricht. Gilt überall – in Antworten, Begrüßungen, Erinnerungen, Anrufen, in der
+Handy-App und auf der Uhr (die App übernimmt die Einstellung beim Abgleich mit dem PC, lässt sich dort aber auch
+selbst umstellen).
+
 STIMME
 ------
 ⚙ -> Stimme:

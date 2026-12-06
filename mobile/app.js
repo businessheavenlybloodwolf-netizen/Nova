@@ -23,13 +23,16 @@ const store = {
   set(k, v) { try { localStorage.setItem('nova.' + k, JSON.stringify(v)); } catch {} },
 };
 const DEFAULTS = {
-  key: '', gemKey: '', brain: 'auto', pcProvider: '', gemModel: 'auto', name: 'Nova', city: '', limit: '', voice: '', convo: true, usePc: true, personality: '', pcPersonality: '',
+  key: '', gemKey: '', brain: 'auto', pcProvider: '', gemModel: 'auto', name: 'Nova', anrede: 'Sir', city: '', limit: '', voice: '', convo: true, usePc: true, personality: '', pcPersonality: '',
   memory: '', fast: 'claude-haiku-5-5', strong: 'claude-sonnet-5-5',
   price_fast: '0.10/0.50/0.01/0.125', price_strong: '2.00/10.00/0.10/2.50',
 };
 let cfg = { ...DEFAULTS, ...store.get('settings', {}) };
 let pc = store.get('pc', null);                  // { u: 'http://192.168.x.x:8770', t: token, n: name }
 const saveCfg = () => { store.set('settings', cfg); wearSyncSoon(); };
+// Anrede (Sir / Miss / Madam): feste Sätze passend ausgeben
+const anrede = () => (['Sir', 'Miss', 'Madam'].includes(cfg.anrede) ? cfg.anrede : 'Sir');
+const addr = t => (typeof t === 'string' && anrede() !== 'Sir' ? t.replace(/(?<![\w/+=])Sir(?![\w/+=])/g, anrede()) : t);
 
 /* ================= Kopplung per QR-Link (#pair=…) ================= */
 function readPairing(text) {
@@ -66,7 +69,7 @@ function setState(s, label) {
 }
 function addMsg(kind, text, sources) {
   const d = document.createElement('div');
-  d.className = 'msg ' + kind; d.textContent = text;
+  d.className = 'msg ' + kind; d.textContent = addr(text);
   if (sources && sources.length) {
     const s = document.createElement('span'); s.className = 'src'; s.append('Quellen: ');
     for (const q of sources.slice(0, 5)) {
@@ -168,7 +171,7 @@ function cleanForSpeech(t) {
 // Warteschlange: Sätze (Handy-Stimme) oder MP3-Teile (Stimme vom PC) nacheinander abspielen
 const speakQ = [];
 let speaking = false, speechGen = 0, currentAudio = null, onSpeechDone = null;
-function enqueueSpeech(item) { speakQ.push({ ...item, gen: speechGen }); if (!speaking) nextSpeech(); }
+function enqueueSpeech(item) { if (item.text) item = { ...item, text: addr(item.text) }; speakQ.push({ ...item, gen: speechGen }); if (!speaking) nextSpeech(); }
 function sayText(t) { const c = cleanForSpeech(t); if (/\w/.test(c)) enqueueSpeech({ text: c }); }
 function nextSpeech() {
   const it = speakQ.shift();
@@ -480,7 +483,10 @@ let abortCtl = null;
 
 function personalityText() {
   const raw = cfg.personality || cfg.pcPersonality || DEFAULT_PERSONALITY;
-  return raw.split('\n').filter(l => !l.trim().startsWith('#')).join('\n').replaceAll('{name}', cfg.name || 'Nova').trim();
+  let t = raw.split('\n').filter(l => !l.trim().startsWith('#')).join('\n').replaceAll('{name}', cfg.name || 'Nova').trim();
+  if (anrede() !== 'Sir') t = addr(t).replaceAll('siezt ihn', 'siezt sie').replaceAll('nennst ihn', 'nennst sie').replaceAll('den Nutzer', 'die Nutzerin')
+    + `\nSprich die Nutzerin immer mit „${anrede()}“ an (nie mit „Sir“) und siez sie.`;
+  return t;
 }
 let DEFAULT_PERSONALITY = 'Du bist {name}, ein persönlicher Assistent im Stil eines höflichen britischen Butlers. Du siezt den Nutzer und nennst ihn "Sir". Antworte knapp, präzise und mit trockenem Humor, ohne Markdown, Aufzählungen oder Emojis – alles wird laut vorgelesen.';
 fetch('personality.txt').then(r => r.ok ? r.text() : '').then(t => { if (t && t.includes('{name}')) DEFAULT_PERSONALITY = t; }).catch(() => {});
@@ -953,6 +959,7 @@ async function syncFromPc(announce) {
     if ('google' in s) cfg.google = !!s.google;
     gemModels = null;
     if (s.name) cfg.name = s.name;
+    if (s.anrede) cfg.anrede = s.anrede;
     if (s.personality) cfg.pcPersonality = s.personality;
     cfg.memory = s.memory || '';
     for (const k of ['city', 'fast', 'strong', 'price_fast', 'price_strong']) if (s[k]) cfg[k] = s[k];
@@ -1236,7 +1243,7 @@ function renderPc() {
   mk('Kopplung entfernen', () => { if (confirm('Kopplung mit dem PC entfernen?')) { pc = null; store.set('pc', null); pcOnline = false; showMode(); renderPc(); setupCalls(false, true); } });
 }
 $('setBtn').onclick = () => {
-  $('sKey').value = cfg.key; $('sGemKey').value = cfg.gemKey; $('sBrain').value = cfg.brain || 'auto'; $('sName').value = cfg.name; $('sCity').value = cfg.city; $('sLimit').value = cfg.limit;
+  $('sKey').value = cfg.key; $('sGemKey').value = cfg.gemKey; $('sBrain').value = cfg.brain || 'auto'; $('sName').value = cfg.name; $('sAnrede').value = anrede(); $('sCity').value = cfg.city; $('sLimit').value = cfg.limit;
   $('sConvo').checked = !!cfg.convo; $('sUsePc').checked = !!cfg.usePc; $('sPers').value = cfg.personality;
   $('sVoice').value = cfg.voice || ''; $('sPcVoice').checked = cfg.pcVoice !== false; $('sCalls').checked = cfg.calls !== false; renderCalls(); renderPhoneCtl();
   const u = usage();
@@ -1248,7 +1255,7 @@ $('setBtn').onclick = () => {
 };
 $('sClose').onclick = () => { $('settings').style.display = 'none'; };
 $('sSave').onclick = () => {
-  cfg.key = $('sKey').value.trim(); cfg.gemKey = $('sGemKey').value.trim(); cfg.brain = $('sBrain').value; gemModels = null; cfg.name = $('sName').value.trim() || 'Nova'; cfg.city = $('sCity').value.trim();
+  cfg.key = $('sKey').value.trim(); cfg.gemKey = $('sGemKey').value.trim(); cfg.brain = $('sBrain').value; gemModels = null; cfg.name = $('sName').value.trim() || 'Nova'; cfg.anrede = $('sAnrede').value; cfg.city = $('sCity').value.trim();
   cfg.limit = $('sLimit').value.trim(); cfg.convo = $('sConvo').checked; cfg.usePc = $('sUsePc').checked;
   cfg.personality = $('sPers').value.trim(); cfg.voice = $('sVoice').value; cfg.pcVoice = $('sPcVoice').checked;
   cfg.calls = $('sCalls').checked;
@@ -1534,7 +1541,7 @@ checkAppUpdate();
 function wearSyncSoon() { if (!NovaWear) return; clearTimeout(wearTimer); wearTimer = setTimeout(wearSync, 1500); }
 function wearSync() {
   if (!NovaWear) return;
-  const c = { key: cfg.key || '', name: cfg.name || 'Nova', city: cfg.city || '', fast: cfg.fast || '', strong: cfg.strong || '',
+  const c = { key: cfg.key || '', name: cfg.name || 'Nova', anrede: anrede(), city: cfg.city || '', fast: cfg.fast || '', strong: cfg.strong || '',
     personality: personalityText(), memory: syncPromptText(), ts: Date.now() };
   NovaWear.syncConfig({ json: JSON.stringify(c) }).catch(() => {});
 }
@@ -1548,7 +1555,7 @@ async function answerWatch(e) {
   const live = cap.filter(d => d.isConnected);
   const text = live.map(d => (d.firstChild && d.firstChild.nodeType === 3 ? d.firstChild.textContent : d.textContent) || '').join('\n').trim();
   error = error || (!!live.length && live.every(d => d.classList && d.classList.contains('err')));
-  NovaWear.reply({ node: e.node, id: e.id, text: text || 'Dazu habe ich gerade keine Antwort, Sir.', error }).catch(() => {});
+  NovaWear.reply({ node: e.node, id: e.id, text: addr(text || 'Dazu habe ich gerade keine Antwort, Sir.'), error }).catch(() => {});
 }
 if (NovaWear) {
   NovaWear.addListener('ask', e => {

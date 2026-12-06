@@ -82,6 +82,7 @@ PROVIDERS = {
 }
 DEFAULTS = {
     "ASSISTANT_NAME": "Nova",
+    "ANREDE": "Sir",                           # wie Nova Sie anspricht: Sir, Miss oder Madam
     "PROVIDER": "",
     "OLLAMA_MODEL": "qwen3:8b",
     "OLLAMA_VISION": "0",
@@ -1076,9 +1077,9 @@ async def twilio_call(text):
     say = escape(speech.clean_for_speech(text))[:900]
     name = escape(cfg("ASSISTANT_NAME") or "Nova")
     v = quoteattr(voice)
-    twiml = (f'<Response><Pause length="1"/><Say language="de-DE" voice={v}>Guten Tag, Sir, hier ist {name}. {say}</Say>'
-             f'<Pause length="2"/><Say language="de-DE" voice={v}>Ich wiederhole: {say}</Say>'
-             f'<Say language="de-DE" voice={v}>Auf Wiederhören, Sir.</Say></Response>')
+    twiml = addr(f'<Response><Pause length="1"/><Say language="de-DE" voice={v}>Guten Tag, Sir, hier ist {name}. {say}</Say>'
+                 f'<Pause length="2"/><Say language="de-DE" voice={v}>Ich wiederhole: {say}</Say>'
+                 f'<Say language="de-DE" voice={v}>Auf Wiederhören, Sir.</Say></Response>')
     sid = cfg("TWILIO_SID")
     async with httpx.AsyncClient(timeout=25) as c:
         r = await c.post(f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Calls.json", auth=(sid, cfg("TWILIO_TOKEN")),
@@ -1362,6 +1363,7 @@ TTS_STATE = {"pause_until": {}, "gemini_model": None, "last_error": ""}
 
 async def tts_bytes(text):
     """Sprachausgabe als MP3. Natürlichere Dienste (Gemini/ElevenLabs) mit automatischem Rückfall auf Microsoft."""
+    text = addr(text)
     eng = cfg("TTS_ENGINE")
     if eng in ("gemini", "elevenlabs") and time.time() > TTS_STATE["pause_until"].get(eng, 0):
         try:
@@ -1584,6 +1586,35 @@ async def speak(text, send):
 # --------------------------------------------------------------------------
 # Gehirn: gemeinsame Hilfen
 # --------------------------------------------------------------------------
+ANREDEN = ("Sir", "Miss", "Madam")
+
+
+def anrede():
+    a = (cfg("ANREDE") or "Sir").strip()
+    return a if a in ANREDEN else "Sir"
+
+
+def addr(text):
+    """Feste Sätze ("Sehr wohl, Sir.") mit der gewählten Anrede ausgeben."""
+    a = anrede()
+    if a == "Sir" or not isinstance(text, str) or "Sir" not in text:
+        return text
+    return re.sub(r"(?<![\w/+=])Sir(?![\w/+=])", a, text)
+
+
+def addr_obj(obj):
+    """Anrede in allen Texten einer Nachricht an Oberfläche/Handy (Audio- und Bilddaten bleiben unberührt)."""
+    if anrede() == "Sir":
+        return obj
+    if isinstance(obj, str):
+        return addr(obj)
+    if isinstance(obj, list):
+        return [addr_obj(x) for x in obj]
+    if isinstance(obj, dict):
+        return {k: (v if k in ("audio", "data", "image", "b64", "png", "key", "token") else addr_obj(v)) for k, v in obj.items()}
+    return obj
+
+
 def personality_path():
     custom = cfg("PERSONALITY_FILE")
     return Path(os.path.expandvars(custom)) if custom else DATA_DIR / "personality.txt"
@@ -1621,7 +1652,10 @@ def load_personality():
     except Exception:
         raw = (BASE / "personality_default.txt").read_text(encoding="utf-8")
     text = "\n".join(ln for ln in raw.splitlines() if not ln.lstrip().startswith("#")).strip()
-    return text.replace("{name}", cfg("ASSISTANT_NAME"))
+    text = text.replace("{name}", cfg("ASSISTANT_NAME"))
+    if anrede() != "Sir":
+        text = addr(text).replace("siezt ihn", "siezt sie")
+    return text
 
 
 def system_prompt(provider):
@@ -1645,6 +1679,8 @@ Für aktuelle Infos (Nachrichten, Wetter, Preise, Öffnungszeiten, Ergebnisse) s
 Ihr redet per Sprache hin und her wie in einem echten Gespräch: Nach deiner Antwort hört Nova automatisch weiter zu. Verabschiedet sich der Nutzer, verabschiede dich kurz.
 Benutzerordner: {Path.home()}"""
     p = load_personality() + "\n\n" + rules
+    if anrede() != "Sir":
+        p += (f"\nSprich die Nutzerin immer mit „{anrede()}“ an (nie mit „Sir“) und siez sie.")
     if provider == "claude":
         p += ("\nDu kannst den Nutzer auf dem Handy anrufen (call_user, oder set_reminder mit call=true) – wenn er darum "
               "bittet oder etwas wirklich Wichtiges passiert.")
@@ -2982,7 +3018,7 @@ async def phone_sync():
     """Einstellungen für die Handy-App, damit sie unterwegs genauso klingt und denkt."""
     share = cfg("PHONE_SHARE_KEY") == "1"
     return JSONResponse({
-        "name": cfg("ASSISTANT_NAME"), "personality": load_personality(), "city": cfg("SEARCH_CITY"),
+        "name": cfg("ASSISTANT_NAME"), "anrede": anrede(), "personality": load_personality(), "city": cfg("SEARCH_CITY"),
         "memory": memory_prompt() or "", "fast": cfg("CLAUDE_MODEL_FAST"), "strong": cfg("CLAUDE_MODEL_STRONG"),
         "limit": cfg("CLAUDE_LIMIT_USD"), "price_fast": cfg("CLAUDE_PRICE_FAST"), "price_strong": cfg("CLAUDE_PRICE_STRONG"),
         "key": cfg("ANTHROPIC_API_KEY") if share else "",
@@ -3018,7 +3054,7 @@ async def phone_events(after: int = 0, wait: float = 20):
             except asyncio.TimeoutError:
                 pass
         evs = pick()
-    return JSONResponse({"events": evs, "last": st["seq"]})
+    return JSONResponse({"events": addr_obj(evs), "last": st["seq"]})
 
 
 @app.post("/phone/sync2")
@@ -3385,7 +3421,7 @@ async def tablet_events(after: int = 0, wait: float = 20):
             except asyncio.TimeoutError:
                 pass
         evs = pick()
-    return JSONResponse({"events": evs, "last": st["seq"]})
+    return JSONResponse({"events": addr_obj(evs), "last": st["seq"]})
 
 
 @app.post("/phone/tablet/stop")
@@ -3879,6 +3915,7 @@ def relay_start():
         return False
     try:
         r = relay_mod.Relay(cfg("RELAY_URL"), cfg("RELAY_ID"), cfg("RELAY_KEY"), relay_message)
+        r.filter = addr_obj                            # gewählte Anrede auch in Nachrichten ans Handy
     except Exception as e:
         print("Fernverbindung nicht möglich:", repr(e))
         return False
@@ -4123,7 +4160,7 @@ def public_config():
         **{k: cfg(k) for k in CLAUDE_SETTING_KEYS}, "GREETING": greeting_setting(),
         "TTS_VOICE": cfg("TTS_VOICE"), "CONFIRM_COMMANDS": cfg("CONFIRM_COMMANDS") == "1",
         "TTS_ENGINE": cfg("TTS_ENGINE"), "GEMINI_TTS_VOICE": cfg("GEMINI_TTS_VOICE"), "ELEVEN_VOICE": cfg("ELEVEN_VOICE"),
-        "TTS_STYLE": tts_style_clean(cfg("TTS_STYLE")), "hasElevenKey": bool(cfg("ELEVEN_API_KEY")), "ttsError": TTS_STATE["last_error"],
+        "ANREDE": anrede(), "TTS_STYLE": tts_style_clean(cfg("TTS_STYLE")), "hasElevenKey": bool(cfg("ELEVEN_API_KEY")), "ttsError": TTS_STATE["last_error"],
         "MIC_DEVICE": cfg("MIC_DEVICE"), "CAM_DEVICE": cfg("CAM_DEVICE"),
         "STT_ENGINE": cfg("STT_ENGINE"), "STT_MODEL": cfg("STT_MODEL"), "WINDOW_MODE": cfg("WINDOW_MODE"),
         "appWindow": bool(WINDOW["win"]), "hasSearchKey": bool(os.getenv("SEARCH_API_KEY")),
@@ -4204,7 +4241,7 @@ async def config():
 @app.post("/settings")
 async def settings(req: Request):
     data = await req.json()
-    allowed = {"PROVIDER", "OLLAMA_MODEL", "GEMINI_MODEL", "CLAUDE_MODEL", "TTS_VOICE", "ASSISTANT_NAME",
+    allowed = {"PROVIDER", "OLLAMA_MODEL", "GEMINI_MODEL", "CLAUDE_MODEL", "TTS_VOICE", "ASSISTANT_NAME", "ANREDE",
                "TTS_ENGINE", "GEMINI_TTS_VOICE", "ELEVEN_VOICE", "ELEVEN_API_KEY", "TTS_STYLE",
                "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "STT_ENGINE", "STT_MODEL", "WINDOW_MODE"} | set(CLAUDE_SETTING_KEYS)
     values = {k: str(v).strip() for k, v in data.items() if k in allowed and str(v).strip()}
@@ -4473,7 +4510,7 @@ async def greet(text, t0):
     except Exception:
         pass
     if OVERLAY["ov"]:
-        OVERLAY["ov"].update(caption=text)
+        OVERLAY["ov"].update(caption=addr(text))
 
 
 def start_overlay():
@@ -4548,7 +4585,7 @@ async def ws_endpoint(ws: WebSocket):
 
     async def send(obj):
         async with lock:
-            await ws.send_json(obj)
+            await ws.send_json(addr_obj(obj))
     CLIENT_SENDS[id(ws)] = send
     current = {"job": None, "speaker": None}
 

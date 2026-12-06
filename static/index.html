@@ -166,6 +166,8 @@
       <div class="usage" id="usageInfo"></div>
     </div></label>
   <span class="field">Name / Codewort</span><input type="text" id="sName">
+  <span class="field">Anrede – wie Nova Sie anspricht</span>
+  <select id="sAnrede"><option value="Sir">Sir</option><option value="Miss">Miss</option><option value="Madam">Madam</option></select>
   <span class="field">Stimme</span>
   <select id="sTtsEngine">
     <option value="edge">Microsoft (kostenlos)</option>
@@ -1294,7 +1296,7 @@ function openSettings() {
   $('sClaudeKey').placeholder = cfg.hasClaudeKey ? 'gespeichert ✓ (leer lassen = behalten)' : 'sk-ant-…';
   $('sStt').value = (cfg.STT_ENGINE || 'whisper') === 'browser' ? 'browser' : 'whisper:' + (cfg.STT_MODEL || 'small');
   $('sWin').value = cfg.WINDOW_MODE || 'app';
-  $('sName').value = NAME; $('sVoice').value = cfg.TTS_VOICE;
+  $('sName').value = NAME; $('sAnrede').value = cfg.ANREDE || 'Sir'; $('sVoice').value = cfg.TTS_VOICE;
   $('sTtsEngine').value = cfg.TTS_ENGINE || 'edge'; $('sGemVoice').value = cfg.GEMINI_TTS_VOICE || 'Charon';
   $('sTtsStyle').value = cfg.TTS_STYLE || ''; $('sElevenVoice').value = cfg.ELEVEN_VOICE || '';
   $('sElevenKey').value = ''; $('sElevenKey').placeholder = cfg.hasElevenKey ? 'ElevenLabs API-Key (gespeichert)' : 'ElevenLabs API-Key';
@@ -1453,7 +1455,7 @@ $('sSave').onclick = async () => {
     CLAUDE_HISTORY: $('sClaudeHistory').value, CLAUDE_LIMIT_USD: $('sClaudeLimit').value,
     CLAUDE_SUMMARY: $('sClaudeSummary').checked ? '1' : '0',
     GEMINI_API_KEY: $('sGeminiKey').value, ANTHROPIC_API_KEY: $('sClaudeKey').value,
-    ASSISTANT_NAME: $('sName').value, TTS_VOICE: $('sVoice').value,
+    ASSISTANT_NAME: $('sName').value, ANREDE: $('sAnrede').value, TTS_VOICE: $('sVoice').value,
     TTS_ENGINE: $('sTtsEngine').value, GEMINI_TTS_VOICE: $('sGemVoice').value, TTS_STYLE: $('sTtsStyle').value,
     ELEVEN_VOICE: $('sElevenVoice').value, ELEVEN_API_KEY: $('sElevenKey').value, ALLOW_CONSOLE: $('sConsole').checked,
     SEARCH_PROVIDER: $('sSearchProv').value, SEARCH_API_KEY: $('sSearchKey').value, CLAUDE_SEARCH: $('sClaudeSearch').value,
