@@ -317,7 +317,16 @@
     return '<div class="pr ' + cls + '"><div class="pc pkm">' + kmv + '</div><div class="pc pv">' + v + '</div><div class="pc pn">' +
       name + '</div><div class="pc pd">' + d + '</div><div class="pc pt">' + t + '</div></div>';
   }
-  function gleis(it) { return it.track ? '<span class="gl">Gl. ' + esc(it.track) + '</span>' : ''; }
+  function gleis(it) {
+    return it.track ? '<span class="gl">Gl. ' + esc(it.track) + (it.len ? ' · ' + fmt(it.len) + ' m' : '') + '</span>' : '';
+  }
+  function delay(sec) {                    // +2 (später als geschätzt) rot, −1 grün, unter 1 min nichts
+    if (sec === null || sec === undefined || Math.abs(sec) < 60) return '';
+    var m = Math.round(sec / 60);
+    return '<span class="dl ' + (m > 0 ? 'late' : 'early') + '">' + (m > 0 ? '+' : '−') + Math.abs(m) + '</span>';
+  }
+  function mmss(sec) { sec = Math.round(sec); return Math.floor(sec / 60) + ':' + (sec % 60 < 10 ? '0' : '') + sec % 60; }
+  function dcell(it) { return dist(it.dist) + (it.brake ? '<span class="bdot"></span>' : ''); }
   function inSlow(ahead) {                 // Ende kommt, aber kein Anfang davor = wir sind mittendrin
     for (var i = 0; i < ahead.length; i++) {
       if (ahead[i].slow) return false;
@@ -330,38 +339,44 @@
     var ahead = r.ahead || [], passed = r.passed || [];
     var m = /T(\d\d:\d\d:\d\d)/.exec(String(r.time || s.time || ''));
     $('pClock').textContent = m ? m[1] : '--:--:--';
-    $('pSpeed').textContent = fmt(s.speed) + ' km/h' + (s.limit ? '  ·  erlaubt ' + fmt(s.limit) : '');
+    $('pSpeed').textContent = fmt(s.speed) + ' km/h' + (s.limit ? '  ·  erlaubt ' + fmt(s.limit) : '') +
+      (r.vmax ? '  ·  Vmax Zug ' + fmt(r.vmax) : '');
     $('pOdo').textContent = km(r.odo_km) + ' km gefahren';
     for (i = ahead.length - 1; i >= 0; i--) {             // weiteste oben, nächste unten (wie im Führerstand)
       it = ahead[i];
       eta = now === null || it.eta_s === undefined ? '' : hhmm(now + it.eta_s);
       if (it.type === 'stop') {
-        out.push(prow('stop', km(it.km), '', esc(it.name) + gleis(it), dist(it.dist), eta));
+        out.push(prow('stop', km(it.km), '', esc(it.name) + gleis(it), dist(it.dist), eta + delay(it.delay_s)));
+      } else if (it.type === 'grade') {
+        out.push(prow('grade', km(it.km), '', it.permille === 0 ? '<span class="gr">→</span>eben' :
+          '<span class="gr">' + (it.permille > 0 ? '↗' : '↘') + '</span>' + (it.permille > 0 ? 'Steigung ' : 'Gefälle ') +
+          Math.abs(it.permille) + ' ‰' + (it.len ? ' auf ' + dist(it.len) : ''), dist(it.dist), ''));
       } else if (it.type === 'tunnel') {
         out.push(prow('tunnel', km(it.km), '', '<span class="tun"></span>' + esc(it.name) + (it.len ? ' (' + fmt(it.len) + ' m)' : ''),
           dist(it.dist), ''));
       } else if (it.type === 'limit') {
         if (it.slow) {
           out.push(prow('limit slow', km(it.km), '<span class="vs la">' + fmt(it.kmh) + '</span>',
-            '<span class="lab">La</span>Langsamfahrstelle' + (it.slow_len ? ' · ' + dist(it.slow_len) : ''), dist(it.dist), ''));
+            '<span class="lab">La</span>Langsamfahrstelle' + (it.slow_len ? ' · ' + dist(it.slow_len) : ''), dcell(it), ''));
         } else if (it.slow_end) {
           out.push(prow('limit slowend', km(it.km), '<span class="vs">' + fmt(it.kmh) + '</span>',
-            'Ende Langsamfahrstelle', dist(it.dist), ''));
+            'Ende Langsamfahrstelle', dcell(it), ''));
         } else {
-          out.push(prow('limit', km(it.km), '<span class="vs">' + fmt(it.kmh) + '</span>', 'Geschwindigkeitswechsel', dist(it.dist), ''));
+          out.push(prow('limit', km(it.km), '<span class="vs">' + fmt(it.kmh) + '</span>', 'Geschwindigkeitswechsel', dcell(it), ''));
         }
       } else if (it.type === 'signal') {
         a = aspect(it.aspect);
-        out.push(prow('signal', km(it.km), '', '<span class="dot" style="background:' + a[1] + '"></span>Signal: ' + esc(a[0]),
-          dist(it.dist), ''));
+        out.push(prow('signal', km(it.km), '', '<span class="dot" style="background:' + a[1] + '"></span>Signal: ' + esc(a[0]) +
+          (it.permissive ? ' <span class="perm">permissiv</span>' : ''), dcell(it), ''));
       }
     }
     out.push(prow('now', km(r.odo_km), s.limit ? '<span class="vs">' + fmt(s.limit) + '</span>' : '', '▶ Standort' + (inSlow(ahead) ? '<span class="lab">La</span>in Langsamfahrstelle' : ''),
       fmt(s.speed) + ' km/h', m ? m[1].substr(0, 5) : ''));
     for (i = passed.length - 1; i >= 0; i--) {             // zuletzt passierte direkt unter dem Standort
       it = passed[i];
-      out.push(prow('passed', km(it.km), '', esc(it.name) + gleis(it), it.halt ? 'Halt' : 'durch',
-        it.halt ? esc(it.arr) + (it.dep && it.dep !== it.arr ? '–' + esc(it.dep) : '') : esc(it.dep)));
+      out.push(prow('passed', km(it.km), '', esc(it.name) + gleis(it),
+        it.halt ? 'Halt' + (it.halt_s ? ' ' + mmss(it.halt_s) : '') : 'durch',
+        (it.halt ? esc(it.arr) + (it.dep && it.dep !== it.arr ? '–' + esc(it.dep) : '') : esc(it.dep)) + delay(it.delay_s)));
     }
     var box = $('pRows'), fromBottom = box.scrollHeight - box.scrollTop;
     $('pIn').innerHTML = out.join('');
