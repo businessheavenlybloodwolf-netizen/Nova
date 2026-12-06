@@ -136,7 +136,7 @@ input[type=range].brk::-webkit-slider-thumb{background:#ff8a3a}
 /* ---- LKW ---- */
 #truck{padding:14px}
 #truckMsg{text-align:center;color:#6f86b0;font-size:18px;margin-top:30%;padding:0 24px;line-height:1.5}
-#trow1{height:46%;display:-webkit-box;display:flex;-webkit-box-align:center;align-items:center}
+#trow1{height:40%;display:-webkit-box;display:flex;-webkit-box-align:center;align-items:center}
 #tSpeedBox{-webkit-box-flex:2;flex:2;text-align:center}
 #tSpeed{font-size:140px;font-weight:300;line-height:1;color:#fff}
 #tSpeed.over{color:#ff4d6a}
@@ -145,7 +145,14 @@ input[type=range].brk::-webkit-slider-thumb{background:#ff8a3a}
 .blink{width:70px;font-size:54px;color:#16213d;text-align:center}
 .blink.on{color:#3affc8}
 .badge{display:inline-block;margin-top:10px;padding:4px 14px;border-radius:10px;background:#0f4d3a;color:#3affc8;font-size:15px;letter-spacing:.1em}
-#trow2{display:-webkit-box;display:flex}
+#trow2,#trow3{display:-webkit-box;display:flex}
+.cell.sm{padding:8px 10px}.cell.sm .val{font-size:30px}
+.val.good{color:#3df5c2}.val.bad{color:#ff4d6a}.val.warn{color:#f2b705}
+#toast{position:fixed;left:50%;top:96px;-webkit-transform:translateX(-50%);transform:translateX(-50%);z-index:50;
+  max-width:86%;padding:14px 26px;border-radius:14px;background:#11203a;border:2px solid #3aa8ff;color:#fff;font-size:22px;
+  box-shadow:0 8px 30px rgba(0,0,0,.6);display:none;text-align:center}
+#toast.fine,#toast.cancelled{border-color:#ff4d6a;background:#3a0f1a}
+#toast.delivered{border-color:#3df5c2;background:#0d3a2c}
 .val.big{font-size:44px}
 #twarn{text-align:center;margin-top:10px;min-height:34px}
 #twarn span{display:inline-block;margin:0 6px;padding:5px 14px;border-radius:10px;background:#3a0f1a;color:#ffb3c0;font-size:16px}
@@ -249,7 +256,13 @@ input[type=range].brk::-webkit-slider-thumb{background:#ff8a3a}
       <div class="cell"><div class="lbl">GANG</div><div class="val big" id="tGear">N</div></div>
       <div class="cell"><div class="lbl">DREHZAHL</div><div class="val" id="tRpm">–</div><div class="meter" id="tRpmM"><i></i></div></div>
       <div class="cell"><div class="lbl">TANK</div><div class="val" id="tFuel">–</div><div class="meter" id="tFuelM"><i></i></div><div class="lbl" id="tRange">&nbsp;</div></div>
-      <div class="cell"><div class="lbl">SCHADEN</div><div class="val" id="tDmg">–</div><div class="lbl" id="tLights">&nbsp;</div></div>
+      <div class="cell"><div class="lbl">SCHADEN</div><div class="val" id="tDmg">–</div><div class="lbl" id="tWear">&nbsp;</div><div class="lbl" id="tLights">&nbsp;</div></div>
+    </div>
+    <div id="trow3">
+      <div class="cell sm"><div class="lbl">LENKZEIT</div><div class="val" id="tRest">–</div><div class="lbl" id="tRestL">&nbsp;</div></div>
+      <div class="cell sm"><div class="lbl">LIEFERTERMIN</div><div class="val" id="tDue">–</div><div class="lbl" id="tDueL">&nbsp;</div></div>
+      <div class="cell sm"><div class="lbl">VERBRAUCH</div><div class="val" id="tCons">–</div><div class="lbl" id="tAdb">&nbsp;</div></div>
+      <div class="cell sm"><div class="lbl">RETARDER</div><div class="val" id="tRet">–</div><div class="lbl" id="tDiff">&nbsp;</div></div>
     </div>
     <div id="twarn"></div>
     <div id="tjob">&nbsp;</div>
@@ -265,6 +278,7 @@ input[type=range].brk::-webkit-slider-thumb{background:#ff8a3a}
 </div>
 
 <button id="fab" style="display:none">🎤</button>
+<div id="toast"></div>
 
 <div id="unpaired"><h1>NOVA</h1>Dieses Tablet ist noch nicht mit Nova gekoppelt.<br>
 Tablet per USB-Kabel an den PC, dann am PC:<br><b>python tablet/nova_tablet.py einrichten</b></div>

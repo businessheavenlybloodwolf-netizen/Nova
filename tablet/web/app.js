@@ -435,11 +435,13 @@
     $('tRange').textContent = 'REICHWEITE ' + fmt(spd(s, s.fuel_range)) + (mph(s) ? ' MI' : ' KM');
     $('tDmg').textContent = fmt(s.damage) + ' %';
     $('tLights').textContent = s.light_high ? 'FERNLICHT' : s.light_low ? 'LICHT AN' : ' ';
+    truckExtra(s);
     var w = [];
     if (s.park_brake) w.push('HANDBREMSE');
     if (s.fuel_warn) w.push('TANK');
     if (s.air_warn) w.push('LUFTDRUCK');
     if (!s.engine) w.push('MOTOR AUS');
+    (s.warnings || []).forEach(function (x) { w.push(x); });
     $('twarn').innerHTML = w.length ? '<span>' + w.join('</span><span>') + '</span>' : '';
     $('tjob').textContent = s.job && s.dst ? (s.cargo || 'Fracht') + ': ' + (s.src || '?') + ' → ' + s.dst +
       (s.income ? ' · ' + s.income + (mph(s) ? ' $' : ' €') : '') : (s.truck || ' ');
@@ -457,6 +459,42 @@
       if (trail.length > 1500) trail.shift();
     }
     if (view === 'navi') drawMap();
+  }
+  function hm(min) {                       // 200 -> "3:20"
+    min = Math.round(Math.abs(min)); return Math.floor(min / 60) + ':' + (min % 60 < 10 ? '0' : '') + min % 60;
+  }
+  function setVal(id, text, cls) { $(id).textContent = text; $(id).className = 'val' + (cls ? ' ' + cls : ''); }
+  function truckExtra(s) {
+    var wr = s.wear || {}, k, parts = [], late = s.late_min, NB = '\u00a0';
+    for (k in wr) if (wr[k] >= 1) parts.push(k.charAt(0).toUpperCase() + k.slice(1) + ' ' + wr[k]);
+    if (s.trailer_wear !== null && s.trailer_wear !== undefined) parts.push('Anhänger ' + s.trailer_wear);
+    $('tWear').textContent = parts.length ? parts.join(' · ') + ' %' : NB;
+    if (s.rest_min === null || s.rest_min === undefined) { setVal('tRest', '–'); $('tRestL').textContent = NB; }
+    else if (s.rest_min <= 0) { setVal('tRest', 'PAUSE!', 'bad'); $('tRestL').textContent = 'SOFORT SCHLAFEN'; }
+    else { setVal('tRest', hm(s.rest_min), s.rest_min < 60 ? 'warn' : ''); $('tRestL').textContent = 'BIS ZUR PAUSE'; }
+    if (s.deadline_min === null || s.deadline_min === undefined) { setVal('tDue', '–'); $('tDueL').textContent = s.job ? 'OHNE TERMIN' : 'KEIN AUFTRAG'; }
+    else if (s.deadline_min < 0) { setVal('tDue', 'VERPASST', 'bad'); $('tDueL').textContent = hm(s.deadline_min) + ' DRÜBER'; }
+    else {
+      setVal('tDue', hm(s.deadline_min), late === null || late === undefined ? '' : late > 0 ? 'bad' : late > -30 ? 'warn' : 'good');
+      $('tDueL').textContent = late === null || late === undefined ? 'RESTZEIT' : late > 0 ? late + ' MIN ZU SPÄT' :
+        'PÜNKTLICH · ' + hm(-late) + ' PUFFER';
+    }
+    if (s.consumption) setVal('tCons', mph(s) ? fmt(235.215 / s.consumption, 1) + ' mpg' : fmt(s.consumption, 1) + ' l');
+    else setVal('tCons', '–');
+    $('tAdb').textContent = (mph(s) ? '' : 'PRO 100 KM') +
+      (s.adblue !== null && s.adblue !== undefined ? (mph(s) ? '' : ' · ') + 'ADBLUE ' + s.adblue + ' %' : '') || NB;
+    setVal('tRet', s.retarder_max ? (s.retarder ? s.retarder + ' / ' + s.retarder_max : 'AUS') : '–', s.retarder ? 'good' : '');
+    $('tDiff').textContent = s.diff_lock ? 'DIFF-SPERRE AN' : NB;
+    toasts(s.events || []);
+  }
+  var lastEvent = null, toastTimer = null;
+  function toasts(ev) {
+    var e = ev.length ? ev[ev.length - 1] : null;
+    if (lastEvent === null) { lastEvent = e ? e.id : 0; return; }   // nach dem Öffnen keine alten Meldungen
+    if (!e || e.id <= lastEvent) return;
+    lastEvent = e.id;
+    var el = $('toast'); el.textContent = e.text; el.className = e.kind; el.style.display = 'block';
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { el.style.display = 'none'; }, 10000);
   }
   function truckLoop() {
     req('GET', '/phone/tablet/truck', null, 3000, function (err, j) {
