@@ -175,6 +175,7 @@ class TSW:
                 print("tsw_paths.json fehlerhaft:", e)
         self.state = {"connected": False, "driving": False, "error": "noch nicht gestartet", "ts": 0}
         self.raw = {}
+        self.cands, self.ranges = {}, {}
 
     # ---- Verbindung ----
     def _load_key(self):
@@ -429,24 +430,94 @@ class TSW:
         return out
 
     async def discover(self):
-        """Bedienelemente des aktuellen Zugs suchen -> {"power": "Throttle(Lever)", …}."""
+        """Bedienelemente des aktuellen Zugs suchen -> {"power": "Throttle(Lever)", …}.
+
+        Pro Art werden alle passenden Knoten gemerkt (self.cands): nimmt das Spiel den ersten nicht an
+        (falscher Hebel, z.B. eine Anzeige oder ein zweiter Führerstand), probiert set_control den nächsten."""
         self.client = self.client or self._new_client()
         if not self.key and not self._load_key():
             raise RuntimeError(self._no_key_msg())
         names = self._names(await self.list("CurrentDrivableActor"))
         if not names:
             raise RuntimeError("Kein Zug gefunden – sitzt du im Führerstand?")
-        found = {}
+        found, cands = {}, {}
         for kind, (want, deny) in self.CONTROL_WORDS.items():
+            hits = []
             for w in want:
-                hit = next((n for n in names if w.lower() in n.lower().replace("_", "")
-                            and not any(d in n.lower() for d in deny)), None)
-                if hit:
-                    found[kind] = hit
-                    break
-        self.controls = found
+                for n in names:
+                    if (w.lower() in n.lower().replace("_", "") and not any(d in n.lower() for d in deny)
+                            and n not in hits):
+                        hits.append(n)
+            if hits:
+                found[kind], cands[kind] = hits[0], hits
+        self.controls, self.cands, self.ranges = found, cands, {}
         self.controls_for = self.state.get("game", "")
+        if found:
+            print("TSW: Hebel gefunden:", ", ".join(f"{k}={v}" for k, v in found.items()))
         return found
+
+    async def _value(self, path):
+        """Erste Zahl aus einer /get-Antwort (oder None)."""
+        try:
+            v = await self.get(path)
+        except PermissionError:
+            raise
+        except Exception:
+            return None
+        if isinstance(v, dict):
+            for x in _flat(v).values():
+                n = _num(x)
+                if n is not None:
+                    return n
+            return None
+        return _num(v)
+
+    async def _range(self, node):
+        """Wertebereich eines Hebels (min, max). Viele Züge haben nicht 0..1 – z.B. kombinierte
+        Fahr-/Bremshebel mit -1 (Bremse) .. 0 (Mitte) .. 1 (Fahren)."""
+        if node in self.ranges:
+            return self.ranges[node]
+        base = f"CurrentDrivableActor/{node}.Function."
+        lo = await self._value(base + "GetMinimumInputValue")
+        hi = await self._value(base + "GetMaximumInputValue")
+        r = (lo, hi) if lo is not None and hi is not None and hi > lo else (0.0, 1.0)
+        self.ranges[node] = r
+        print(f"TSW: Bereich {node}: {r[0]:g} .. {r[1]:g}")
+        return r
+
+    @staticmethod
+    def _target(kind, value, lo, hi):
+        """Tablet-Wert (Fahren/Bremse 0..1, Richtung -1/0/1) in den Bereich des Hebels umrechnen."""
+        value = float(value)
+        if kind == "reverser":
+            return max(lo, min(hi, value)) if lo < 0 else lo + (value + 1) / 2 * (hi - lo)
+        value = max(0.0, min(1.0, value))
+        if lo < -0.01 and hi > 0.01:                    # Mittelstellung 0: Fahren nach oben, Bremsen nach unten
+            return value * hi if kind == "power" else value * lo
+        return lo + value * (hi - lo)
+
+    async def _set_node(self, kind, node, value):
+        """Einen Knoten setzen; True, wenn das Spiel ihn angenommen hat und der Hebel sich bewegt hat."""
+        lo, hi = await self._range(node)
+        target = self._target(kind, value, lo, hi)
+        path = f"CurrentDrivableActor/{node}.InputValue"
+        before = await self._value(path)
+        r = await self._request("PATCH", f"{URL}/set/{path}", params={"Value": f"{target:.3f}"},
+                                headers={"DTGCommKey": self.key}, timeout=3)
+        try:
+            ok = str(r.json().get("Result", "")).lower() in ("success", "ok")
+        except ValueError:
+            ok = r.status_code < 300
+        if not ok:
+            return False
+        if before is None:                             # nicht lesbar: Antwort des Spiels muss reichen
+            return True
+        await asyncio.sleep(0.15)
+        after = await self._value(path)
+        if after is None:
+            return True
+        tol = 0.15 * (hi - lo)                          # Raststufen: Hebel springt auf die nächste Stufe
+        return abs(after - target) <= tol or abs(after - before) > 0.01 or abs(before - target) <= tol
 
     async def set_control(self, kind, value, _retry=True):
         """Hebel setzen: kind = power/brake/reverser, value meist 0..1 (Richtung -1/0/1)."""
@@ -456,19 +527,17 @@ class TSW:
         if not node:
             raise RuntimeError({"power": "Fahrschalter", "brake": "Bremshebel", "reverser": "Richtungswender"}[kind]
                                + " in diesem Zug nicht gefunden")
-        path = f"CurrentDrivableActor/{node}.InputValue"
-        r = await self._request("PATCH", f"{URL}/set/{path}", params={"Value": f"{float(value):.3f}"},
-                                headers={"DTGCommKey": self.key}, timeout=3)
-        try:
-            ok = str(r.json().get("Result", "")).lower() in ("success", "ok")
-        except ValueError:
-            ok = r.status_code < 300
-        if not ok:
-            self.controls = {}                         # Zug gewechselt? Neu suchen und einmal nochmal probieren
-            if _retry:
-                return await self.set_control(kind, value, _retry=False)
-            raise RuntimeError(f"Spiel hat '{node}' nicht angenommen")
-        return node
+        order = [node] + [n for n in self.cands.get(kind, []) if n != node]
+        for n in order[:4]:
+            if await self._set_node(kind, n, value):
+                if n != node:
+                    print(f"TSW: {kind}: '{node}' reagiert nicht, nehme '{n}'")
+                    self.controls[kind] = n
+                return n
+        if _retry:                                     # Zug gewechselt? Neu suchen und einmal nochmal probieren
+            self.controls = {}
+            return await self.set_control(kind, value, _retry=False)
+        raise RuntimeError(f"Spiel hat '{node}' nicht angenommen")
 
     # ---- für Nova (Sprache) ----
     def summary(self):
