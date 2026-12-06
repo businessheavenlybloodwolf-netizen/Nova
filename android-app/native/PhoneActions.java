@@ -89,7 +89,7 @@ final class PhoneActions {
                     return result(true, b.toString());
                 }
                 case "bildschirm": case "tippen": case "lange_tippen": case "eingeben": case "scrollen": case "taste":
-                case "ziehen": case "wischen": {
+                case "ziehen": case "wischen": case "aktion": {
                     NovaAccessService s = NovaAccessService.inst;
                     if (s == null) return result(false, "Dafür muss in der Nova-App unter ⚙ → Handy-Steuerung die Bedienhilfe "
                             + "\"Nova\" eingeschaltet sein (einmalig).");
@@ -98,6 +98,7 @@ final class PhoneActions {
                         case "bildschirm": return result(true, s.screen(3500, norm(a.optString("wert")).startsWith("pos")));
                         case "ziehen": return s.drag(a.optString("ziel"), a.optString("wert"), ok2);
                         case "wischen": return s.swipe(a.optString("ziel"), a.optString("wert"));
+                        case "aktion": return s.elementAction(a.optString("ziel"), a.optString("wert"), ok2);
                         case "tippen": return s.tapAction(a.optString("ziel"), false, ok2);
                         case "lange_tippen": return s.tapAction(a.optString("ziel"), true, ok2);
                         case "eingeben": return s.type(a.optString("text"), a.optString("ziel"));

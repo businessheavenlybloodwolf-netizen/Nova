@@ -411,7 +411,7 @@ GOOGLE_ACTIONS = google_api.ACTIONS
 PHONE_ACTIONS_LIST = ("app_oeffnen", "anrufen", "sms", "whatsapp", "wecker", "timer", "navigation", "webseite",
                       "lautstaerke", "klingelmodus", "taschenlampe", "musik", "medien", "akku", "einstellungen",
                       "bildschirm", "tippen", "lange_tippen", "eingeben", "scrollen", "taste",
-                      "ziehen", "wischen", "benachrichtigungen", "antworten", "rechte", "adb_wlan")
+                      "ziehen", "wischen", "aktion", "benachrichtigungen", "antworten", "rechte", "adb_wlan")
 _PATH = {"type": "string", "description": "Pfad, z. B. 'Downloads/rechnung.pdf' oder 'C:\\\\Users\\\\...'"}
 
 TOOLS = [
@@ -536,7 +536,9 @@ TOOLS = [
      "bildschirm mit wert=positionen zeigt zu jedem Element die Mitte (@x,y) und die Bildschirmgröße; ziehen (ziel=was: "
      "Element/x,y, wert=wohin: Element, x,y oder links/rechts/oben/unten – z. B. App-Symbol in einen Ordner oder auf "
      "die nächste Seite, Listeneintrag umsortieren, Datei in einen Ordner); wischen (wert=Richtung oder x,y, optional "
-     "ziel=Startpunkt). Arbeite selbstständig Schritt für Schritt, bis die Aufgabe erledigt ist. "
+     "ziel=Startpunkt). aktion (ziel=Element, wert leer = Liste der Bedienhilfe-Aktionen, sonst ausführen, z. B. "
+     "\"Verschieben\", \"Entfernen\", \"App-Info\", \"Nach oben\") – zuverlässiger als ziehen, wenn die App es anbietet. "
+     "Arbeite selbstständig Schritt für Schritt, bis die Aufgabe erledigt ist. "
      "Nachrichten: benachrichtigungen (wert=neu [Standard]/alle, optional ziel=App/Person) liest neue Benachrichtigungen "
      "(WhatsApp, SMS, Mails …) vor; antworten (ziel=Person/App, text) antwortet direkt darauf (wird bestätigt). "
      "rechte = welche Rechte die App hat; adb_wlan (wert=an/aus) schaltet WLAN-Debugging für handy_adb. Ohne Bedienhilfe öffnet Android Apps aus dem Hintergrund "
@@ -1403,6 +1405,8 @@ async def exec_tool(name, inp, ask):
         inp.pop("bestaetigt", None)                   # bestätigen darf nur der Nutzer
         if inp.get("aktion") in ("tippen", "lange_tippen") and re.search(PHONE_RISKY, str(inp.get("ziel", "")), re.I):
             q = (f"Soll ich auf dem Handy „{inp.get('ziel')}“ antippen?", "Handy-Steuerung")
+        if inp.get("aktion") == "aktion" and re.search(PHONE_RISKY, str(inp.get("wert", "")), re.I):
+            q = (f"Soll ich auf dem Handy bei „{inp.get('ziel')}“ „{inp.get('wert')}“ ausführen?", "Handy-Steuerung")
         if inp.get("aktion") == "ziehen" and re.search(PHONE_RISKY, str(inp.get("wert", "")), re.I):
             q = (f"Soll ich auf dem Handy „{inp.get('ziel')}“ auf „{inp.get('wert')}“ ziehen?", "Handy-Steuerung")
         if inp.get("aktion") == "antworten":

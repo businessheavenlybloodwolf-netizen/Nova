@@ -347,12 +347,17 @@ public class NovaAccessService extends AccessibilityService {
         GestureDescription.StrokeDescription st = new GestureDescription.StrokeDescription(p1, 0, hold, true);
         if (!dispatchWait(st, hold)) { android.util.Log.w("NovaAccess", "Ziehen: Halten abgebrochen"); return false; }
         float sx = x1 + 1, sy = y1 + 1;
-        int steps = Math.max(6, (int) (Math.hypot(x2 - sx, y2 - sy) / (24 * d)));
+        int steps = 3;                                                        // wenige, längere Abschnitte
+        long seg = Math.max(250, (long) (Math.hypot(x2 - sx, y2 - sy) / d * 1.2 / steps));
         for (int i = 1; i <= steps; i++) {
-            float nx = sx + (x2 - sx) * i / steps, ny = sy + (y2 - sy) * i / steps;
+            float nx = sx + (x2 - sx) / (steps - i + 1), ny = sy + (y2 - sy) / (steps - i + 1);
             Path p = new Path(); p.moveTo(sx, sy); p.lineTo(nx, ny);
-            st = st.continueStroke(p, 0, 40, true);
-            if (!dispatchWait(st, 40)) { android.util.Log.w("NovaAccess", "Ziehen: Schritt " + i + " abgebrochen"); return false; }
+            st = st.continueStroke(p, 0, seg, true);
+            if (!dispatchWait(st, seg)) {
+                android.util.Log.w("NovaAccess", "Ziehen: Abschnitt " + i + " abgebrochen");
+                gesture(nx, ny, nx, ny, 50);                                  // hängenden Finger lösen
+                return false;
+            }
             sx = nx; sy = ny;
         }
         Path p3 = new Path(); p3.moveTo(sx, sy); p3.lineTo(sx + 1, sy);
@@ -398,6 +403,63 @@ public class NovaAccessService extends AccessibilityService {
         b[1] = Math.max(1, Math.min(b[1], dm.heightPixels - 1));
         boolean ok = gesture(a[0], a[1], b[0], b[1], 250);
         return PhoneActions.result(ok, after(ok ? "Gewischt." : "Wischen hat nicht geklappt."));
+    }
+
+    // ---------------- Bedienhilfe-Aktionen eines Elements (Verschieben, Entfernen, App-Info, Nach oben …) ----------------
+    private static String actionName(AccessibilityNodeInfo.AccessibilityAction a) {
+        if (a.getLabel() != null && a.getLabel().length() > 0) return a.getLabel().toString();
+        int id = a.getId();
+        if (id == AccessibilityNodeInfo.ACTION_CLICK) return "antippen";
+        if (id == AccessibilityNodeInfo.ACTION_LONG_CLICK) return "lange drücken";
+        if (id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) return "weiter scrollen";
+        if (id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) return "zurück scrollen";
+        if (id == AccessibilityNodeInfo.ACTION_EXPAND) return "ausklappen";
+        if (id == AccessibilityNodeInfo.ACTION_COLLAPSE) return "einklappen";
+        if (id == AccessibilityNodeInfo.ACTION_DISMISS) return "schließen";
+        if (id == AccessibilityNodeInfo.ACTION_COPY) return "kopieren";
+        if (id == AccessibilityNodeInfo.ACTION_CUT) return "ausschneiden";
+        if (id == AccessibilityNodeInfo.ACTION_PASTE) return "einfügen";
+        if (Build.VERSION.SDK_INT >= 34) {
+            if (id == android.R.id.accessibilityActionDragStart) return "ziehen starten";
+            if (id == android.R.id.accessibilityActionDragDrop) return "hier ablegen";
+            if (id == android.R.id.accessibilityActionDragCancel) return "ziehen abbrechen";
+        }
+        return null;                                                          // Fokus, Auswahl usw. nicht anzeigen
+    }
+
+    private static List<AccessibilityNodeInfo.AccessibilityAction> actionsUp(AccessibilityNodeInfo n) {
+        List<AccessibilityNodeInfo.AccessibilityAction> out = new ArrayList<>();
+        int depth = 0;
+        for (AccessibilityNodeInfo p = n; p != null && depth < 3; p = p.getParent(), depth++)
+            for (AccessibilityNodeInfo.AccessibilityAction a : p.getActionList()) if (actionName(a) != null) out.add(a);
+        return out;
+    }
+
+    /** wert leer: Aktionen auflisten; sonst die passende ausführen (z. B. "Verschieben", "Entfernen", "Nach oben"). */
+    JSONObject elementAction(String ziel, String wert, boolean confirmed) {
+        AccessibilityNodeInfo n = find(ziel, false);
+        if (n == null) return PhoneActions.result(false, "\"" + ziel + "\" sehe ich nicht.\n\n" + screen(1800));
+        String l = label(n).isEmpty() ? ziel : label(n);
+        if (wert == null || wert.trim().isEmpty()) {
+            StringBuilder b = new StringBuilder("Aktionen für „" + l + "“:");
+            for (AccessibilityNodeInfo.AccessibilityAction a : actionsUp(n)) b.append("\n- ").append(actionName(a));
+            return PhoneActions.result(true, b.toString());
+        }
+        String want = PhoneActions.norm(wert);
+        int depth = 0;
+        for (AccessibilityNodeInfo p = n; p != null && depth < 3; p = p.getParent(), depth++) {
+            for (AccessibilityNodeInfo.AccessibilityAction a : p.getActionList()) {
+                String nm = actionName(a);
+                if (nm == null || !PhoneActions.norm(nm).contains(want)) continue;
+                if (!confirmed && PhoneActions.norm(nm).matches(RISKY) && !confirm("„" + l + "“: " + nm + "?"))
+                    return PhoneActions.result(false, "Nicht ausgeführt – der Nutzer hat es nicht bestätigt.");
+                boolean ok = p.performAction(a.getId());
+                return PhoneActions.result(ok, after((ok ? "Ausgeführt: " : "Hat nicht geklappt: ") + nm + " (" + l + ")."));
+            }
+        }
+        StringBuilder b = new StringBuilder("Die Aktion „" + wert + "“ gibt es für „" + l + "“ nicht. Möglich:");
+        for (AccessibilityNodeInfo.AccessibilityAction a : actionsUp(n)) b.append("\n- ").append(actionName(a));
+        return PhoneActions.result(false, b.toString());
     }
 
     JSONObject key(String v) {
