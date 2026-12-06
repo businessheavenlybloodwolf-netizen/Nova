@@ -15,6 +15,7 @@ dann Entwickleroptionen -> "USB-Debugging" an, Tablet per USB anstecken, Abfrage
                                        koppeln und starten (--wlan: zusätzlich per WLAN, --nur-usb: nur Kabel)
   python nova_tablet.py tsw-scan       im Führerstand von Train Sim World: alle Datenpunkte des Spiels in eine
                                        Textdatei schreiben (für den Fahrplan-Bildschirm)
+  python nova_tablet.py tsw-scan --strecke   nur Streckendaten, 90 s lang alle 5 s (beim Zufahren auf einen Halt)
 
 Abschalten heißt "pm disable-user": nichts wird gelöscht, alles lässt sich mit "zurueck" oder einem
 Zurücksetzen auf Werkseinstellungen wiederherstellen. Root oder Bootloader werden nicht angefasst.
@@ -478,17 +479,49 @@ def tsw_schluessel():
     return [(n, k) for n, k, _ in out if k]
 
 
-def tsw_anfrage(pfad, key, timeout=4.0):
+def tsw_anfrage(pfad, key, timeout=4.0, versuche=2):
+    """Eine Anfrage an die Schnittstelle des Spiels. TSW bricht Verbindungen unter Last gern ab
+    (WinError 10053) – deshalb kurz verschnaufen und einmal neu versuchen."""
     r = urllib.request.Request(TSW_URL + "/" + urllib.parse.quote(pfad, safe="/.()_-:"),
                                headers={"DTGCommKey": key})
-    try:
-        with urllib.request.urlopen(r, timeout=timeout) as resp:
-            return resp.status, json.loads(resp.read().decode("utf-8", "replace") or "null")
-    except urllib.error.HTTPError as e:
+    for i in range(versuche):
+        time.sleep(0.02)                         # nicht hämmern: das Spiel bedient Anfragen nacheinander
         try:
-            return e.code, json.loads(e.read().decode("utf-8", "replace") or "null")
-        except ValueError:
-            return e.code, None
+            with urllib.request.urlopen(r, timeout=timeout) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8", "replace") or "null")
+        except urllib.error.HTTPError as e:
+            try:
+                return e.code, json.loads(e.read().decode("utf-8", "replace") or "null")
+            except ValueError:
+                return e.code, None
+        except (OSError, ValueError):
+            if i == versuche - 1:
+                raise
+            time.sleep(0.5)
+
+
+def tsw_wert(pfad, key):
+    try:
+        st, j = tsw_anfrage("get/" + pfad, key)
+        return j.get("Values", j) if isinstance(j, dict) and st == 200 else f"(Fehler {st})"
+    except OSError as e:
+        return f"(Fehler: {e})"
+
+
+def tsw_verbinden():
+    keys = tsw_schluessel()
+    if not keys:
+        sys.exit("Kein Train Sim World mit Datenschlüssel gefunden. Spiel einmal mit der Startoption -HTTPAPI "
+                 "starten (Steam/Epic → Eigenschaften → Startoptionen), dann nochmal.")
+    for name, k in keys:
+        try:
+            st, j = tsw_anfrage("info", k, 3)
+        except OSError:
+            sys.exit("Train Sim World antwortet nicht auf " + TSW_URL + ". Läuft das Spiel mit -HTTPAPI und "
+                     "sitzt du im Führerstand?")
+        if st == 200:
+            return k, name
+    sys.exit("Train Sim World lehnt alle gefundenen Schlüssel ab. Spiel einmal ganz beenden und neu starten.")
 
 
 def _tsw_unterknoten(j):
@@ -526,27 +559,55 @@ def _tsw_kurz(v, n=600):
     return t if len(t) <= n else t[:n] + f" … (+{len(t) - n} Zeichen)"
 
 
+# zuerst lesen (Zeitlimit trifft dann nur Unwichtiges); Hebel-Knoten an diesen Wörtern erkennen
+SCAN_ZUERST = ("DriverAid", "TimeOfDay", "DriverInput", "CurrentDrivableActor")
+SCAN_HEBEL = ("throttle", "brake", "reverser", "master", "power", "controller", "handle", "lever", "regler")
+SCAN_STRECKE = ("DriverAid.Data", "DriverAid.TrackData", "DriverAid.PlayerInfo", "TimeOfDay.Data",
+                "CurrentDrivableActor.Function.HUD_GetSpeed")
+
+
+def _tsw_rang(p):
+    """Reihenfolge beim Werte-Lesen: Strecke, dann Hebel, dann der Rest."""
+    if p.startswith(("DriverAid", "TimeOfDay")):
+        return 0
+    name = p.split(".")[0].rsplit("/", 1)[-1].lower()
+    if p.startswith(("CurrentDrivableActor/", "DriverInput/")) and any(w in name for w in SCAN_HEBEL):
+        return 1
+    if p.startswith(("CurrentDrivableActor", "DriverInput")):
+        return 2
+    return 3
+
+
+def tsw_strecke(a, key, spiel):
+    """Nur die Streckendaten, vollständig und alle paar Sekunden – zeigt, was sich vor einem Halt ändert."""
+    print(f"Verbunden mit {spiel}. Lese {a.dauer} s lang alle {a.takt} s die Streckendaten – am besten jetzt "
+          "auf einen Bahnhof zufahren und dort halten …")
+    proben, t0 = [], time.time()
+    while time.time() - t0 < a.dauer:
+        t = time.time()
+        proben.append((time.strftime("%H:%M:%S"), {p: tsw_wert(p, key) for p in SCAN_STRECKE}))
+        print(f"  Probe {len(proben)} ({time.time() - t0:.0f} s)")
+        time.sleep(max(0.0, a.takt - (time.time() - t)))
+    ziel = Path(a.datei) if a.datei else HERE / time.strftime("tsw_strecke_%Y%m%d_%H%M.txt")
+    with open(ziel, "w", encoding="utf-8") as f:
+        f.write(f"Nova TSW-Streckendaten {time.strftime('%Y-%m-%d %H:%M')} · {spiel} · {len(proben)} Proben "
+                f"alle {a.takt} s\n(Der Datenschlüssel und dein Profilname stehen hier nicht drin.)\n")
+        for zeit, werte in proben:
+            f.write(f"\n===== {zeit} =====\n")
+            for p, v in werte.items():
+                f.write(f"{p} = {_tsw_kurz(v, 10 ** 6)}\n")
+    print(f"\nFertig: {ziel}\nDiese Datei bitte an Claude schicken.")
+
+
 def tsw_scan(a):
-    keys = tsw_schluessel()
-    if not keys:
-        sys.exit("Kein Train Sim World mit Datenschlüssel gefunden. Spiel einmal mit der Startoption -HTTPAPI "
-                 "starten (Steam/Epic → Eigenschaften → Startoptionen), dann nochmal.")
-    key = spiel = None
-    for name, k in keys:
-        try:
-            st, j = tsw_anfrage("info", k, 3)
-        except OSError:
-            sys.exit("Train Sim World antwortet nicht auf " + TSW_URL + ". Läuft das Spiel mit -HTTPAPI und "
-                     "sitzt du im Führerstand?")
-        if st == 200:
-            key, spiel = k, name
-            break
-    if not key:
-        sys.exit("Train Sim World lehnt alle gefundenen Schlüssel ab. Spiel einmal ganz beenden und neu starten.")
-    print(f"Verbunden mit {spiel}. Lese alle Datenpunkte (dauert 1–3 Minuten, bitte im Führerstand bleiben) …")
+    key, spiel = tsw_verbinden()
+    if a.strecke:
+        return tsw_strecke(a, key, spiel)
+    print(f"Verbunden mit {spiel}. Lese alle Datenpunkte (dauert 2–5 Minuten, bitte im Führerstand bleiben) …")
     t0, anfragen = time.time(), 0
     knoten, werte, fehler = [], {}, []
-    # Breitensuche über den Baum; bei sehr vielen gleichartigen Unterknoten (z.B. alle KI-Züge) nur ein paar
+    # Breitensuche über den Baum: Zug und Strecke zuerst; bei vielen gleichartigen Unterknoten
+    # (KI-Züge, Wagen des eigenen Zugs) nur ein paar
     offen = [("", 0)]
     while offen and anfragen < a.max and time.time() - t0 < a.zeit:
         pfad, tiefe = offen.pop(0)
@@ -562,8 +623,11 @@ def tsw_scan(a):
             if _tsw_lesbar(ep) and pfad:
                 werte[f"{pfad}.{ep}"] = None
         if tiefe < a.tiefe:
+            if tiefe == 0:
+                nodes.sort(key=lambda n: SCAN_ZUERST.index(n) if n in SCAN_ZUERST else len(SCAN_ZUERST))
             # Wurzel und alle Bedienelemente des Zugs komplett, sonst nur ein paar gleichartige
-            grenze = len(nodes) if tiefe == 0 or pfad == "CurrentDrivableActor" else a.breite
+            ganz = tiefe == 0 or pfad in ("CurrentDrivableActor", "DriverInput")
+            grenze = len(nodes) if ganz else (3 if pfad.startswith(("CurrentFormation", "Player")) else a.breite)
             for n in nodes[:grenze]:
                 offen.append((f"{pfad}/{n}" if pfad else n, tiefe + 1))
             if len(nodes) > grenze:
@@ -571,16 +635,14 @@ def tsw_scan(a):
         if anfragen % 50 == 0:
             print(f"  {anfragen} Knoten gelesen …")
     print(f"  {len(knoten)} Knoten, {len(werte)} Werte – lese Werte …")
-    for p in list(werte):
-        if anfragen >= a.max * 3 or time.time() - t0 > a.zeit * 2:
+    for i, p in enumerate(sorted(werte, key=_tsw_rang)):
+        if time.time() - t0 > a.zeit * 3:
             werte[p] = "(ausgelassen: Zeitlimit)"
             continue
-        try:
-            st, j = tsw_anfrage("get/" + p, key)
-            werte[p] = j.get("Values", j) if isinstance(j, dict) and st == 200 else f"(Fehler {st})"
-        except OSError as e:
-            werte[p] = f"(Fehler: {e})"
+        werte[p] = tsw_wert(p, key)
         anfragen += 1
+        if i % 200 == 199:
+            print(f"  {i + 1} von {len(werte)} Werten …")
     wichtig, je_knoten = [], {}
     for p in werte:
         if not (any(w in p.lower() for w in SCAN_WICHTIG) or p.startswith(("DriverAid", "TimeOfDay"))):
@@ -595,18 +657,16 @@ def tsw_scan(a):
         wichtig.append(p)
     print(f"Warte {a.pause} s und lese die Strecken-Werte nochmal (zeigt, was sich beim Fahren ändert) …")
     time.sleep(a.pause)
-    nachher = {}
-    for p in wichtig:
-        try:
-            st, j = tsw_anfrage("get/" + p, key)
-            nachher[p] = j.get("Values", j) if isinstance(j, dict) and st == 200 else f"(Fehler {st})"
-        except OSError as e:
-            nachher[p] = f"(Fehler: {e})"
+    nachher = {p: tsw_wert(p, key) for p in wichtig}
     ziel = Path(a.datei) if a.datei else HERE / time.strftime("tsw_scan_%Y%m%d_%H%M.txt")
     with open(ziel, "w", encoding="utf-8") as f:
         f.write(f"Nova TSW-Scan {time.strftime('%Y-%m-%d %H:%M')} · {spiel} · {anfragen} Anfragen in "
                 f"{time.time() - t0:.0f} s\n(Der Datenschlüssel und dein Profilname stehen hier nicht drin.)\n\n")
-        f.write("== Mögliche Fahrplan-/Streckendaten (vorher → nach %d s) ==\n" % a.pause)
+        f.write("== Streckendaten vollständig ==\n")
+        for p in SCAN_STRECKE:
+            if p in werte:
+                f.write(f"{p} = {_tsw_kurz(werte[p], 10 ** 6)}\n")
+        f.write("\n== Mögliche Fahrplan-/Streckendaten (vorher → nach %d s) ==\n" % a.pause)
         for p in wichtig:
             v1, v2 = _tsw_kurz(werte[p], 300), _tsw_kurz(nachher.get(p), 300)
             f.write(f"{p}\n   {v1}\n" + (f" → {v2}\n" if v2 != v1 else "   (unverändert)\n"))
@@ -657,6 +717,10 @@ def main():
     p.add_argument("--max", type=int, default=1500, help="höchstens so viele Knoten lesen")
     p.add_argument("--zeit", type=int, default=120, help="Zeitlimit in Sekunden für die Knotensuche")
     p.add_argument("--pause", type=int, default=15, help="Sekunden bis zum zweiten Lesen der Streckenwerte")
+    p.add_argument("--strecke", action="store_true",
+                   help="nur die Streckendaten vollständig, mehrmals hintereinander (beim Zufahren auf einen Halt)")
+    p.add_argument("--dauer", type=int, default=90, help="mit --strecke: so viele Sekunden lang aufzeichnen")
+    p.add_argument("--takt", type=int, default=5, help="mit --strecke: alle so viele Sekunden eine Probe")
     p.set_defaults(f=tsw_scan)
     a = ap.parse_args()
     a.f(a)
