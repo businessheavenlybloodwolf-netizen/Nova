@@ -318,6 +318,13 @@
       name + '</div><div class="pc pd">' + d + '</div><div class="pc pt">' + t + '</div></div>';
   }
   function gleis(it) { return it.track ? '<span class="gl">Gl. ' + esc(it.track) + '</span>' : ''; }
+  function inSlow(ahead) {                 // Ende kommt, aber kein Anfang davor = wir sind mittendrin
+    for (var i = 0; i < ahead.length; i++) {
+      if (ahead[i].slow) return false;
+      if (ahead[i].slow_end) return true;
+    }
+    return false;
+  }
   function renderPlan(s) {
     var r = s.route || {}, now = gameSec(r.time || s.time), out = [], i, it, a, eta;
     var ahead = r.ahead || [], passed = r.passed || [];
@@ -334,21 +341,39 @@
         out.push(prow('tunnel', km(it.km), '', '<span class="tun"></span>' + esc(it.name) + (it.len ? ' (' + fmt(it.len) + ' m)' : ''),
           dist(it.dist), ''));
       } else if (it.type === 'limit') {
-        out.push(prow('limit', km(it.km), '<span class="vs">' + fmt(it.kmh) + '</span>', 'Geschwindigkeitswechsel', dist(it.dist), ''));
+        if (it.slow) {
+          out.push(prow('limit slow', km(it.km), '<span class="vs la">' + fmt(it.kmh) + '</span>',
+            '<span class="lab">La</span>Langsamfahrstelle' + (it.slow_len ? ' · ' + dist(it.slow_len) : ''), dist(it.dist), ''));
+        } else if (it.slow_end) {
+          out.push(prow('limit slowend', km(it.km), '<span class="vs">' + fmt(it.kmh) + '</span>',
+            'Ende Langsamfahrstelle', dist(it.dist), ''));
+        } else {
+          out.push(prow('limit', km(it.km), '<span class="vs">' + fmt(it.kmh) + '</span>', 'Geschwindigkeitswechsel', dist(it.dist), ''));
+        }
       } else if (it.type === 'signal') {
         a = aspect(it.aspect);
         out.push(prow('signal', km(it.km), '', '<span class="dot" style="background:' + a[1] + '"></span>Signal: ' + esc(a[0]),
           dist(it.dist), ''));
       }
     }
-    out.push(prow('now', km(r.odo_km), s.limit ? '<span class="vs">' + fmt(s.limit) + '</span>' : '', '▶ Standort',
+    out.push(prow('now', km(r.odo_km), s.limit ? '<span class="vs">' + fmt(s.limit) + '</span>' : '', '▶ Standort' + (inSlow(ahead) ? '<span class="lab">La</span>in Langsamfahrstelle' : ''),
       fmt(s.speed) + ' km/h', m ? m[1].substr(0, 5) : ''));
     for (i = passed.length - 1; i >= 0; i--) {             // zuletzt passierte direkt unter dem Standort
       it = passed[i];
       out.push(prow('passed', km(it.km), '', esc(it.name) + gleis(it), it.halt ? 'Halt' : 'durch',
         it.halt ? esc(it.arr) + (it.dep && it.dep !== it.arr ? '–' + esc(it.dep) : '') : esc(it.dep)));
     }
-    $('pRows').innerHTML = out.join('');
+    var box = $('pRows'), fromBottom = box.scrollHeight - box.scrollTop;
+    $('pIn').innerHTML = out.join('');
+    // gewischt? Position halten; nach 8 s ohne Berühren wieder zum Standort (unten)
+    box.scrollTop = Date.now() - planTouch < 8000 ? box.scrollHeight - fromBottom : box.scrollHeight;
+  }
+  var planTouch = 0;
+  function planTouched() { planTouch = Date.now(); }
+  if ($('pRows')) {
+    ['touchstart', 'touchmove', 'wheel', 'mousedown'].forEach(function (ev) {
+      $('pRows').addEventListener(ev, planTouched, { passive: true });
+    });
   }
   function tswLoop() {
     req('GET', '/phone/tablet/tsw', null, 3000, function (err, j) {
