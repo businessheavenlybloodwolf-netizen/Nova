@@ -406,12 +406,18 @@ class TSW:
     # ---- Steuern (nur Tablet-Version): Hebel im Führerstand setzen ----
     # Die Bedienelemente heißen je nach Zug anders ("Throttle(Lever)", "MasterController", "TrainBrake" …).
     # Deshalb wird die Liste des aktuellen Zugs nach Stichwörtern durchsucht und das Ergebnis gemerkt.
+    # Ausschlusswörter verhindern, dass ein Schalter erwischt wird (Batterie, Licht, Taste …) – wichtig, weil
+    # set_control bei einem Hebel, der sich nicht bewegt, auch die weiteren Kandidaten probiert.
+    _NOT_A_LEVER = ("lamp", "light", "indicator", "key", "switch", "button", "battery", "isolation", "dimmer",
+                    "brightness", "cover", "guard", "afb", "cruise", "pzb", "lzb", "sifa", "horn", "door", "pantograph")
     CONTROL_WORDS = {
         "power":    (("throttle", "masterController", "mastercontroller", "combinedthrottle", "power", "regulator",
-                      "fahrschalter", "fahrbremshebel"), ("dynamicbrake", "lamp", "light", "indicator")),
+                      "fahrschalter", "fahrbremshebel"),
+                     ("dynamicbrake", "transmission", "engine", "generator") + _NOT_A_LEVER),
         "brake":    (("trainbrake", "automaticbrake", "brakehandle", "brake"),
-                     ("independent", "locobrake", "engine", "dynamic", "park", "hand", "lamp", "light", "indicator", "test")),
-        "reverser": (("reverser", "direction", "fahrtrichtung"), ("lamp", "light", "indicator")),
+                     ("independent", "locobrake", "engine", "dynamic", "park", "handbrake", "test", "overcharge",
+                      "magnetic", "emergency", "release", "apply", "bail", "throttle", "power") + _NOT_A_LEVER),
+        "reverser": (("reverser", "direction", "fahrtrichtung"), _NOT_A_LEVER),
     }
 
     @staticmethod
@@ -482,7 +488,10 @@ class TSW:
         hi = await self._value(base + "GetMaximumInputValue")
         r = (lo, hi) if lo is not None and hi is not None and hi > lo else (0.0, 1.0)
         self.ranges[node] = r
-        print(f"TSW: Bereich {node}: {r[0]:g} .. {r[1]:g}")
+        olo = await self._value(base + "GetMinimumOutputValue")
+        ohi = await self._value(base + "GetMaximumOutputValue")
+        notches = await self._value(base + "GetNotchCount")
+        print(f"TSW: Bereich {node}: Eingabe {r[0]:g} .. {r[1]:g}, Ausgabe {olo} .. {ohi}, Raststufen {notches}")
         return r
 
     @staticmethod

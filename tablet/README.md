@@ -82,7 +82,7 @@ Nova am PC und passt deshalb immer zur PC-Version. Notlösung ohne App: `einrich
 Train Sim World mit der Startoption `-HTTPAPI` starten (Steam/Epic → Eigenschaften → Startoptionen).
 
 Alle Datenpunkte des laufenden Spiels in eine Textdatei schreiben (nur lesen, ohne Schlüssel und Profilname):
-`python nova_tablet.py tsw-scan`, im Führerstand und während der Fahrt. Aus dieser Datei wird der
+`python nova_tablet.py tsw-scan`, im Führerstand und während der Fahrt. `--strecke` zeichnet nur die Streckendaten auf, 90 s lang alle 5 s, am besten beim Zufahren auf einen Halt. Aus dieser Datei wird der
 Fahrplan-Bildschirm gebaut.
 
 Liefert ein Zug andere Datenpfade: `/phone/tablet/tsw/scan` (am Tablet bzw. per adb, mit Schlüssel) zeigt,
