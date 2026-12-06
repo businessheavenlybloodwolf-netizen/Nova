@@ -83,6 +83,9 @@ Handy (ADB):  "Mach am Handy WLAN aus", "Mobile Daten an", "Bluetooth am Handy a
               "Was ist auf meinem Handy zu sehen?" (Handy-Screenshot), "Beende WhatsApp auf dem Handy",
               "Schick die Datei aufs Handy", "Hol die Fotos vom Handy", "Installier die APK aufs Handy".
               Einrichten: ⚙ → „Handy per ADB“ (einmalig koppeln, dann „Rechte aufs Handy übertragen“).
+Freie Hand:   "Schieb WhatsApp in den Ordner Soziales", "Verschieb Spotify auf die zweite Seite",
+              "Wisch die Benachrichtigung weg" – Nova zieht, wischt und tippt am Handy wie mit dem Finger
+              (braucht die Bedienhilfe „Nova“). Ziehen auf „Löschen/Deinstallieren“ wird vorher bestätigt.
 Nachrichten:  "Was gibt es Neues auf dem Handy?", "Lies meine WhatsApp-Nachrichten vor",
               "Antworte Mama: Ich komme um sieben" (wird vorher bestätigt).
 Dateien:      "Such die Rechnung vom Dezember", "Zeig sie im Explorer", "Benenne sie um in ...",
