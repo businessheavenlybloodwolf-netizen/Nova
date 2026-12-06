@@ -176,6 +176,7 @@ class TSW:
         self.state = {"connected": False, "driving": False, "error": "noch nicht gestartet", "ts": 0}
         self.raw = {}
         self.cands, self.ranges = {}, {}
+        self._route_reset()
 
     # ---- Verbindung ----
     def _load_key(self):
@@ -294,6 +295,7 @@ class TSW:
         self.last.clear()
         self.retry_at.clear()
         self.controls = {}
+        self._route_reset()
 
     def _fail(self, msg):
         if self.state.get("connected") or self.state.get("error") != msg:
@@ -384,18 +386,118 @@ class TSW:
             s["limit"] = _kmh(_num(aid[lim_key]), key=lim_key) if lim_key else None
             s["next_limit"] = _kmh(_num(aid[nxt_key]), key=nxt_key) if nxt_key else None
             d = _pick(aid, "dist", "speedlimit")
-            s["next_limit_dist"] = d / 100 if d and d > 20000 else d      # cm -> m, falls das Spiel cm liefert
+            s["next_limit_dist"] = d / 100 if d is not None else None    # die Streckenhilfe misst in cm
             s["gradient"] = _pick(aid, "gradient")
             sig = _pick(aid, "signal", "dist")
-            s["signal_dist"] = sig / 100 if sig and sig > 20000 else sig
+            s["signal_dist"] = sig / 100 if sig is not None else None
             s["signal"] = next((str(v) for k, v in aid.items() if "aspect" in k or ("signal" in k and "state" in k)), "")
-            s["time"] = next((str(v) for k, v in aid.items() if k.startswith("time.") and ("localtime" in k or "iso" in k)), "")
+            s["time"] = next((str(v) for k, v in aid.items() if k.startswith("time.") and "iso" in k), "") or \
+                next((str(v) for k, v in aid.items() if k.startswith("time.") and "localtime" in k), "")
         s["driving"] = s.get("speed") is not None
+        if s["driving"]:
+            s["route"] = self._route(raw, s, now)
         if not s["driving"]:
             s["error"] = f"{self.game} verbunden – warte, bis du einen Zug fährst …"
         if s["driving"] != self.state.get("driving") or not self.state.get("connected"):
             print("TSW:", f"{self.game}: Zug erkannt" if s["driving"] else s["error"])
         self.state = s
+
+    # ---- Fahrplan: kommende Bahnsteige, Tunnel, Tempowechsel und Signale (aus der Streckenhilfe) ----
+    # TSW liefert keine Kilometertafeln und keine Fahrplanzeiten. Deshalb: Kilometer ab Fahrtbeginn
+    # (mitgezählt) und geschätzte Ankunft, wenn man jeweils so schnell fährt, wie erlaubt ist.
+    def _route_reset(self):
+        self.odo_m, self.odo_t = 0.0, None
+        self.passed, self.near, self.pend = [], {}, {}
+
+    @staticmethod
+    def _clean_name(n):
+        n = re.sub(r"\s+Bstg\.?(\s*\d+[a-z]?)?$", "", str(n or "").strip())
+        return n
+
+    def _route(self, raw, s, now):
+        speed_ms = (s.get("speed") or 0) / 3.6
+        if self.odo_t is not None and now - self.odo_t < 5:
+            self.odo_m += speed_ms * (now - self.odo_t)
+        self.odo_t = now
+        track, aid = raw.get("signal"), raw.get("aid")
+        items, seen = [], set()
+        for m in (track.get("markers") or []) if isinstance(track, dict) else []:
+            kind = str(m.get("markerType", ""))
+            if kind not in ("Platform", "Tunnel"):
+                continue                           # "Destination" sind interne Streckenabschnitte
+            full = m.get("markerName") or m.get("stationName") or ""
+            dist = _num(m.get("distanceToStationCM"))
+            if not full or dist is None or full in seen:
+                continue
+            seen.add(full)
+            g = re.search(r"Bstg\.?\s*(\d+[a-z]?)$", full)
+            items.append({"type": "stop" if kind == "Platform" else "tunnel", "name": self._clean_name(full),
+                          "track": g.group(1) if g else "", "dist": dist / 100,
+                          "len": round((_num(m.get("platformLength")) or 0) / 100), "key": full})
+        if isinstance(aid, dict):
+            last = (s.get("limit") or 0)
+            for l in aid.get("nextSpeedLimits") or []:
+                v = _num((l.get("value") or {}).get("value") if isinstance(l.get("value"), dict) else l.get("value"))
+                d = _num(l.get("distanceToNextSpeedLimit"))
+                if v is None or d is None or v > 1e6:
+                    continue
+                kmh = round(v * 3.6)
+                if kmh != round(last):
+                    items.append({"type": "limit", "kmh": kmh, "dist": d / 100})
+                    last = kmh
+            for g in aid.get("nextSignals") or []:
+                d = _num(g.get("distanceToNextSignal"))
+                if d is not None:
+                    items.append({"type": "signal", "aspect": str(g.get("value", "")), "dist": d / 100})
+        items.sort(key=lambda x: x["dist"])
+        # geschätzte Fahrzeit bis zu jedem Punkt: Abschnitte mit dem jeweils erlaubten Tempo
+        lim = max(s.get("limit") or 0, 30)
+        pos, t = 0.0, 0.0
+        for it in items:
+            t += max(0.0, it["dist"] - pos) / (lim / 3.6)
+            pos = max(pos, it["dist"])
+            it["eta_s"] = round(t)
+            it["km"] = round((self.odo_m + it["dist"]) / 1000, 2)
+            if it["type"] == "limit":
+                lim = max(it["kmh"], 30)
+        self._track_passed(items, s, speed_ms)
+        return {"odo_km": round(self.odo_m / 1000, 2), "ahead": items[:14], "passed": self.passed[-4:],
+                "time": s.get("time", "")}
+
+    def _track_passed(self, items, s, speed_ms):
+        """Bahnsteige merken, an denen man vorbeigekommen ist – mit Ankunft/Abfahrt, wenn man gehalten hat."""
+        clock = str(s.get("time") or "")
+        clock = re.sub(r"^.*T", "", clock)[:5]
+        now_keys = {it["key"]: it for it in items if it["type"] == "stop"}
+        for key, it in now_keys.items():
+            n = self.near.setdefault(key, {"name": it["name"], "track": it["track"], "arr": "", "dep": "",
+                                           "stopped": False, "close": False})
+            if it["dist"] <= it["len"] + 50:       # Zug steht am oder im Bahnsteig
+                n["close"] = True
+                if speed_ms < 0.3 and not n["arr"]:
+                    n["arr"], n["stopped"] = clock, True
+                elif speed_ms >= 0.3 and n["arr"] and not n["dep"]:
+                    n["dep"] = clock
+        names_ahead = {it["name"] for it in now_keys.values()}
+        for key in [k for k in self.near if k not in now_keys]:
+            n = self.near.pop(key)
+            if n["close"]:                         # verschwunden, nachdem wir nah dran waren = vorbei
+                if not n["dep"]:
+                    n["dep"] = clock
+                m = self.pend.get(n["name"])       # mehrere Bahnsteig-Markierungen je Station zusammenfassen
+                if m:
+                    m["arr"] = m["arr"] or n["arr"]
+                    m["dep"] = n["dep"] or m["dep"]
+                    m["halt"] = m["halt"] or n["stopped"]
+                    m["track"] = m["track"] or n["track"]
+                else:
+                    self.pend[n["name"]] = {"name": n["name"], "track": n["track"], "arr": n["arr"],
+                                            "dep": n["dep"], "halt": n["stopped"]}
+        for name in [k for k in self.pend if k not in names_ahead]:   # erst wenn die ganze Station hinter uns liegt
+            e = self.pend.pop(name)
+            e["km"] = round(self.odo_m / 1000, 2)
+            self.passed.append(e)
+        del self.passed[:-10]
 
     async def info_or_raise(self):
         """Gar nichts kam zurück: läuft das Spiel überhaupt noch? (wirft ConnectError, wenn nicht)"""
