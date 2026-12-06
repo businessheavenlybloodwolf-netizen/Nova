@@ -562,7 +562,8 @@ def tsw_scan(a):
             if _tsw_lesbar(ep) and pfad:
                 werte[f"{pfad}.{ep}"] = None
         if tiefe < a.tiefe:
-            grenze = len(nodes) if tiefe == 0 else a.breite
+            # Wurzel und alle Bedienelemente des Zugs komplett, sonst nur ein paar gleichartige
+            grenze = len(nodes) if tiefe == 0 or pfad == "CurrentDrivableActor" else a.breite
             for n in nodes[:grenze]:
                 offen.append((f"{pfad}/{n}" if pfad else n, tiefe + 1))
             if len(nodes) > grenze:
