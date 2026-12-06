@@ -220,7 +220,7 @@ def find_package(name):
 
 ACTIONS = ("status", "verbinden", "wlan", "mobile_daten", "bluetooth", "flugmodus", "standort", "nfc", "hotspot",
            "helligkeit", "auto_helligkeit", "drehen", "energiesparen", "nicht_stoeren", "bildschirm_an", "sperren",
-           "screenshot", "app_starten", "app_beenden", "app_deinstallieren", "apk_installieren", "datei_senden",
+           "screenshot", "ziehen", "app_starten", "app_beenden", "app_deinstallieren", "apk_installieren", "datei_senden",
            "datei_holen", "tippen", "wischen", "text", "taste", "akku", "shell")
 RISKY = {"app_deinstallieren", "apk_installieren", "shell"}
 
@@ -308,6 +308,17 @@ def tool(aktion, wert=None, ziel=None, x=None, y=None, x2=None, y2=None, befehl=
                                              "data": base64.b64encode(buf.getvalue()).decode()}},
                 {"type": "text", "text": f"Handy-Screenshot {img.size[0]}x{img.size[1]} (Handy {w}x{h}). "
                                          "Zum Tippen: handy_adb tippen mit x/y aus diesem Bild."}]
+    if aktion == "ziehen":                               # gedrückt halten und ziehen (Android 11+: draganddrop)
+        k = DATA.get("shot_scale", 1.0)
+        try:
+            X, Y, X2, Y2 = (round(float(v) * k) for v in (x, y, x2, y2))
+        except (TypeError, ValueError):
+            return "Fehler: x, y (Start) und x2, y2 (Ziel) aus dem Handy-Screenshot angeben."
+        rc, out = shell(f"input draganddrop {X} {Y} {X2} {Y2} 1500")
+        if rc or re.search(r"Unknown|usage|Error", out, re.I):
+            shell(f"input swipe {X} {Y} {X} {Y} 1000")       # ältere Android-Versionen: lange drücken …
+            shell(f"input swipe {X} {Y} {X2} {Y2} 1200")     # … dann ziehen
+        return f"Gezogen von {X},{Y} nach {X2},{Y2}."
     if aktion in ("tippen", "wischen"):
         k = DATA.get("shot_scale", 1.0)
         try:

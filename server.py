@@ -546,7 +546,7 @@ TOOLS = [
     {"name": "handy_adb", "description": "Handy per ADB vom PC (nur wenn eingerichtet und im selben WLAN/USB): "
      "wlan, mobile_daten, bluetooth, flugmodus, standort, nfc, hotspot (ziel=Passwort), energiesparen, nicht_stoeren, "
      "auto_helligkeit, drehen (wert=an/aus); helligkeit (wert 0-100); bildschirm_an, sperren, akku; screenshot (zeigt den "
-     "Handy-Bildschirm) und dann tippen (x, y) / wischen (x, y, x2, y2) / text (wert) / taste (wert=zurück, home, apps, "
+     "Handy-Bildschirm) und dann tippen (x, y) / wischen (x, y, x2, y2) / ziehen (x, y -> x2, y2, z. B. Symbol verschieben) / text (wert) / taste (wert=zurück, home, apps, "
      "enter, lauter, leiser, play …); app_starten / app_beenden / app_deinstallieren (ziel=App); apk_installieren "
      "(ziel=Pfad am PC); datei_senden (ziel=Datei am PC, landet in Download); datei_holen (ziel=Pfad am Handy, z. B. "
      "DCIM/Camera); shell (befehl + erklaerung, wird bestätigt); status, verbinden. Für alles, was ohne ADB geht, "

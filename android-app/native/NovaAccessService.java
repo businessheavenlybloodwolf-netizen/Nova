@@ -339,18 +339,27 @@ public class NovaAccessService extends AccessibilityService {
         return ok.get();
     }
 
-    /** Gedrückt halten, langsam ziehen, am Ziel kurz halten, loslassen (wie mit dem Finger). */
+    /** Gedrückt halten, langsam ziehen, am Ziel kurz halten, loslassen (wie mit dem Finger).
+     *  Die Bewegung läuft in kleinen Stücken (Launcher erkennen sonst kein Ziehen). */
     private boolean dragGesture(float x1, float y1, float x2, float y2, long hold, long endHold) {
-        Path p1 = new Path(); p1.moveTo(x1, y1);
-        GestureDescription.StrokeDescription s1 = new GestureDescription.StrokeDescription(p1, 0, hold, true);
-        if (!dispatchWait(s1, hold)) return false;
-        Path p2 = new Path(); p2.moveTo(x1, y1); p2.lineTo(x2, y2);
-        long move = Math.max(400, (long) (Math.hypot(x2 - x1, y2 - y1) / getResources().getDisplayMetrics().density * 1.5));
-        GestureDescription.StrokeDescription s2 = s1.continueStroke(p2, 0, move, true);
-        if (!dispatchWait(s2, move)) return false;
-        Path p3 = new Path(); p3.moveTo(x2, y2);
-        GestureDescription.StrokeDescription s3 = s2.continueStroke(p3, 0, endHold, false);
-        return dispatchWait(s3, endHold);
+        float d = getResources().getDisplayMetrics().density;
+        Path p1 = new Path(); p1.moveTo(x1, y1); p1.lineTo(x1 + 1, y1 + 1);            // minimal bewegen, aber unter der Wischschwelle
+        GestureDescription.StrokeDescription st = new GestureDescription.StrokeDescription(p1, 0, hold, true);
+        if (!dispatchWait(st, hold)) { android.util.Log.w("NovaAccess", "Ziehen: Halten abgebrochen"); return false; }
+        float sx = x1 + 1, sy = y1 + 1;
+        int steps = Math.max(6, (int) (Math.hypot(x2 - sx, y2 - sy) / (24 * d)));
+        for (int i = 1; i <= steps; i++) {
+            float nx = sx + (x2 - sx) * i / steps, ny = sy + (y2 - sy) * i / steps;
+            Path p = new Path(); p.moveTo(sx, sy); p.lineTo(nx, ny);
+            st = st.continueStroke(p, 0, 40, true);
+            if (!dispatchWait(st, 40)) { android.util.Log.w("NovaAccess", "Ziehen: Schritt " + i + " abgebrochen"); return false; }
+            sx = nx; sy = ny;
+        }
+        Path p3 = new Path(); p3.moveTo(sx, sy); p3.lineTo(sx + 1, sy);
+        st = st.continueStroke(p3, 0, endHold, false);
+        boolean ok = dispatchWait(st, endHold);
+        android.util.Log.i("NovaAccess", "Ziehen " + (int) x1 + "," + (int) y1 + " -> " + (int) x2 + "," + (int) y2 + " ok=" + ok);
+        return ok;
     }
 
     /** ziel = was (Element-Nummer/Text oder x,y), wert = wohin (Element, x,y oder Richtung). */
