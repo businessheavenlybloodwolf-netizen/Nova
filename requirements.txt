@@ -17,3 +17,4 @@ send2trash>=1.8
 pycaw>=20230407; sys_platform == "win32"
 comtypes>=1.4; sys_platform == "win32"
 cryptography>=42
+sounddevice>=0.4.6

@@ -40,6 +40,8 @@
   #bar button{background:#ffffff0d;border:1px solid #ffffff1a;color:inherit;border-radius:999px;padding:9px 14px;font-size:14px;cursor:pointer;transition:.2s}
   #bar button:hover{background:#ffffff22}
   #bar button.on{background:var(--accent);color:#02030a;border-color:transparent}
+  #volBox{display:flex;align-items:center;gap:4px;padding:0 6px 0 8px;font-size:15px;opacity:.85}
+  #volBox input{width:84px;accent-color:var(--accent);cursor:pointer}
   #bar button.convo{box-shadow:0 0 0 2px var(--accent),0 0 18px var(--accent)}
   #text{background:transparent;border:none;outline:none;color:inherit;font-size:14px;width:260px;padding:0 10px}
   #cam{position:fixed;right:16px;bottom:16px;width:240px;height:180px;border-radius:14px;overflow:hidden;border:1px solid #ffffff1f;background:#000;display:none}
@@ -112,6 +114,7 @@
   <input id="text" placeholder="…oder hier schreiben + Enter">
   <button id="stopBtn" title="Stopp (Esc)" style="display:none">■ Stopp</button>
   <button id="resetBtn" title="Neues Gespräch">↺</button>
+  <span id="volBox" title="Lautstärke der Stimme"><span id="volIcon">🔊</span><input type="range" id="volSlider" min="0" max="100" step="1"></span>
   <button id="setBtn" title="Einstellungen">⚙</button>
 </div>
 <div id="details"><h4 id="dTitle"></h4><div id="dText"></div><div id="dLinks"></div>
@@ -195,6 +198,9 @@
     <option value="de-DE-KatjaNeural">Katja (weiblich)</option><option value="de-DE-AmalaNeural">Amala (weiblich)</option>
     <option value="de-DE-SeraphinaMultilingualNeural">Seraphina (weiblich, sehr natürlich)</option>
   </select></div>
+  <span class="field">Lautstärke der Stimme <span id="sVolVal" style="opacity:.7"></span></span>
+  <input type="range" id="sVol" min="0" max="100" step="1" style="width:100%;accent-color:var(--accent)">
+  <div style="font-size:11px;opacity:.6;margin-top:2px" id="sVolHint"></div>
   <div class="row" style="gap:8px;align-items:center"><button class="small" id="ttsTest">▶ Probehören</button><span id="ttsInfo" style="font-size:12px;opacity:.75"></span></div>
   <span class="field">Spracherkennung</span>
   <select id="sStt">
@@ -553,6 +559,7 @@ async function ensureMic() {
 }
 function readLevel() {
   const an = speaking ? outAnalyser : listening ? micAnalyser : null;
+  if (speaking && currentAudio?.native) return nativeLevel(currentAudio);
   if (speaking && !currentAudio) return 0.35 + 0.25 * Math.sin(t * 14);   // Browser-Stimme (kein Analyser)
   if (!an) return 0;
   an.getByteFrequencyData(fbuf);
@@ -585,11 +592,48 @@ function afterSpeech() {
   }
   resumeIfAlways();
 }
+/* ---- Stimme direkt aus Nova.exe (eigener Eintrag im Lautstärkemixer, kein Knacken) + Lautstärkeregler ---- */
+let nativeVoice = false, voiceVol = 100, volTimer = null;
+function applyVolume(v, save) {
+  voiceVol = Math.max(0, Math.min(100, Math.round(v)));
+  $('volSlider').value = voiceVol; $('sVol').value = voiceVol; $('sVolVal').textContent = voiceVol + ' %';
+  $('volIcon').textContent = voiceVol === 0 ? '🔇' : voiceVol < 45 ? '🔉' : '🔊';
+  if (currentAudio && !currentAudio.native) currentAudio.volume = voiceVol / 100;
+  if (save) { clearTimeout(volTimer); volTimer = setTimeout(() => fetch('/voice/volume', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ volume: voiceVol }) }).catch(() => {}), nativeVoice ? 40 : 400); }
+}
+$('volSlider').oninput = e => applyVolume(+e.target.value, true);
+$('sVol').oninput = e => applyVolume(+e.target.value, true);
+if (!IS_REMOTE) fetch('/voice/info').then(r => r.json()).then(j => {
+  nativeVoice = !!j.native; applyVolume(j.volume ?? 100, false);
+  $('sVolHint').textContent = nativeVoice ? 'Nova spielt die Stimme selbst ab und erscheint im Windows-Lautstärkemixer als „Nova“.' : '';
+}).catch(() => applyVolume(100, false)); else applyVolume(100, false);
+async function playNative(b64, onDone) {
+  const r = await fetch('/voice/play', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data: b64 }) }).then(r => r.json());
+  if (r.error) throw new Error(r.error);
+  const it = { native: true, t0: performance.now() + r.start * 1000, dur: r.dur, env: r.env, timer: 0,
+    pause() { clearTimeout(it.timer); fetch('/voice/stop', { method: 'POST' }).catch(() => {}); } };
+  it.timer = setTimeout(() => onDone && onDone(it), (r.start + r.dur) * 1000 + 40);
+  return it;
+}
+function nativeLevel(it) {
+  const i = Math.floor((performance.now() - it.t0) / 50);
+  return i < 0 || i >= it.env.length ? 0 : 0.15 + it.env[i] * 0.6;
+}
 function playAudioItem(b64) {
+  if (nativeVoice) {
+    const ph = { native: true, t0: 1e15, env: [], pause() {} };          // Platzhalter, bis Nova.exe antwortet
+    currentAudio = ph;
+    playNative(b64, it => { if (currentAudio !== it) return; currentAudio = null; playNext(); })
+      .then(it => { if (currentAudio === ph) currentAudio = it; else it.pause(); })   // inzwischen gestoppt -> verwerfen
+      .catch(e => { console.warn('Stimme direkt', e); if (currentAudio !== ph) return; nativeVoice = false; playAudioItem(b64); });
+    return;
+  }
   ensureAudio();
   const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
   const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }));
   const a = new Audio(url);
+  a.volume = voiceVol / 100;
   actx.createMediaElementSource(a).connect(outAnalyser);
   currentAudio = a;
   a.onended = () => { if (currentAudio !== a) return; currentAudio = null; URL.revokeObjectURL(url); playNext(); };
@@ -658,16 +702,17 @@ function onFrame(buf) {
   let sum = 0; for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
   const rms = Math.sqrt(sum / buf.length);
   const overVoice = cap.mode === 'monitor' && speaking;          // Novas eigene Stimme kann mitklingen
+  const nat = overVoice && currentAudio?.native;                 // direkt abgespielt: Browser-Echofilter kennt sie nicht
   // "Hintergrund ignorieren": höhere Schwelle -> nur eine nahe, laute Stimme zählt (nicht TV/Leute im Raum)
   const gate = { off: [0.012, 3], medium: [0.03, 4], strong: [0.06, 5.5] }[cfg.MIC_GATE || 'off'] || [0.012, 3];
-  const thr = overVoice ? Math.max(0.045, gate[0] * 1.5, cap.noise * 4) : Math.max(gate[0], cap.noise * gate[1]);
+  const thr = overVoice ? Math.max(nat ? 0.08 : 0.045, gate[0] * 1.5, cap.noise * 4) : Math.max(gate[0], cap.noise * gate[1]);
   cap.t += ms;
   if (!cap.speech) {
     cap.pre.push(buf); cap.preMs += ms;
     while (cap.preMs > 450 && cap.pre.length > 1) { cap.preMs -= cap.pre[0].length / sr * 1000; cap.pre.shift(); }
     if (rms <= thr) cap.noise = cap.noise * 0.95 + rms * 0.05;
     cap.loudMs = rms > thr ? cap.loudMs + ms : 0;
-    if (cap.loudMs >= (overVoice ? 350 : 120)) {
+    if (cap.loudMs >= (overVoice ? (nat ? 500 : 350) : 120)) {
       cap.speech = true; cap.chunks = cap.pre; cap.pre = [];
       if (overVoice && cfg.BARGE_IN !== '0') { bargeIn(cap); return; }
       if (cap.mode === 'listen') $('interim').textContent = '🎙 …';
@@ -1009,7 +1054,8 @@ $('ttsTest').onclick = async () => {
     const r = await fetch('/tts/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
       engine: $('sTtsEngine').value, voice: $('sVoice').value, gemini_voice: $('sGemVoice').value, eleven_voice: $('sElevenVoice').value }) }).then(r => r.json());
     $('ttsInfo').textContent = r.fallback ? '⚠ Nicht verfügbar (' + r.error + ') – das ist die Microsoft-Ersatzstimme. Key gespeichert?' : '';
-    new Audio('data:audio/mpeg;base64,' + r.audio).play();
+    if (nativeVoice) await playNative(r.audio).catch(() => { const a = new Audio('data:audio/mpeg;base64,' + r.audio); a.volume = voiceVol / 100; a.play(); });
+    else { const a = new Audio('data:audio/mpeg;base64,' + r.audio); a.volume = voiceVol / 100; a.play(); }
   } catch (e) { $('ttsInfo').textContent = String(e); }
 };
 

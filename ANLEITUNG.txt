@@ -241,6 +241,8 @@ selbst umstellen).
 
 STIMME
 ------
+Lautstärke: Regler 🔊 unten in der Leiste (oder ⚙ -> Stimme). Nova spielt die Stimme selbst ab und erscheint im
+Windows-Lautstärkemixer als eigener Eintrag "Nova" – dort lässt sie sich ebenfalls regeln.
 ⚙ -> Stimme:
  - Microsoft (kostenlos): "Florian" ist die natürlichste männliche Stimme.
  - Google Gemini: klingt deutlich menschlicher und spricht im Butler-Stil (ruhig, würdevoll, trockener Humor).

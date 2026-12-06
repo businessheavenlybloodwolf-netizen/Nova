@@ -20,6 +20,7 @@ PyInstaller.__main__.run([
     "--add-data", f"personality_default.txt{sep}.",
     "--add-data", f"personality_kumpel.txt{sep}.",
     "--add-data", f"google_apps_script.gs{sep}.",
+    "--add-data", f"nova.ico{sep}.",
     "--add-data", f"mobile{sep}mobile",                 # Handy-App (auch direkt vom PC abrufbar)
     "--add-data", f"tablet/web{sep}tablet/web",         # Tablet-Version (Nova-Terminal + Train-Sim-World-Fahrpult)
     "--collect-submodules", "uvicorn",
@@ -57,6 +58,8 @@ PyInstaller.__main__.run([
     "--hidden-import", "remote",
     "--hidden-import", "relay",
     "--hidden-import", "google_api",
+    "--hidden-import", "voice_out",
+    "--collect-all", "sounddevice",                   # Stimme direkt abspielen (bringt PortAudio mit)
     "--hidden-import", "tsw",
     "--hidden-import", "ets2",
     "--collect-submodules", "cryptography",

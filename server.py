@@ -82,7 +82,9 @@ PROVIDERS = {
 }
 DEFAULTS = {
     "ASSISTANT_NAME": "Nova",
-    "ANREDE": "Sir",                           # wie Nova Sie anspricht: Sir, Miss oder Madam
+    "ANREDE": "Sir",
+    "VOICE_VOLUME": "100",                     # Lautstärke der Stimme (0-100)
+    "VOICE_NATIVE": "1",                       # Stimme direkt aus Nova.exe abspielen (eigener Eintrag im Lautstärkemixer)                           # wie Nova Sie anspricht: Sir, Miss oder Madam
     "PROVIDER": "",
     "OLLAMA_MODEL": "qwen3:8b",
     "OLLAMA_VISION": "0",
@@ -4015,6 +4017,70 @@ async def tts_test(req: Request):
     return JSONResponse({"audio": base64.b64encode(data).decode(), "fallback": bool(err), "error": err})
 
 
+# ---------- Stimme direkt aus Nova.exe (Windows) ----------
+VOICE = {"out": None, "failed": False}
+
+
+def voice_out():
+    if VOICE["failed"] or cfg("VOICE_NATIVE") == "0" or not IS_WIN:
+        return None
+    if not VOICE["out"]:
+        import voice_out as vo
+        ico = BASE / "nova.ico"
+        VOICE["out"] = vo.VoiceOut(volume=voice_volume() / 100, icon=str(ico) if ico.exists() else None,
+                                   name=cfg("ASSISTANT_NAME") or "Nova")
+        if not VOICE["out"].start():
+            VOICE["failed"], VOICE["out"] = True, None
+    return VOICE["out"]
+
+
+def voice_volume():
+    try:
+        return max(0, min(100, int(float(cfg("VOICE_VOLUME") or 100))))
+    except ValueError:
+        return 100
+
+
+def _local(req):
+    return not remote.is_remote(req.headers.get("host"), req.headers, req.client.host if req.client else None)
+
+
+@app.get("/voice/info")
+async def voice_info(req: Request):
+    native = _local(req) and await asyncio.to_thread(voice_out) is not None
+    return JSONResponse({"native": native, "volume": voice_volume()})
+
+
+@app.post("/voice/play")
+async def voice_play(req: Request):
+    if not _local(req):
+        return JSONResponse({"error": "nur lokal"}, 403)
+    out = voice_out()
+    if not out:
+        return JSONResponse({"error": "nicht verfügbar"}, 503)
+    try:
+        data = base64.b64decode((await req.json()).get("data", ""))
+        return JSONResponse(await asyncio.to_thread(out.play, data))
+    except Exception as e:
+        return JSONResponse({"error": f"{type(e).__name__}: {e}"}, 500)
+
+
+@app.post("/voice/stop")
+async def voice_stop(req: Request):
+    if VOICE["out"] and _local(req):
+        VOICE["out"].stop()
+    return JSONResponse({"ok": True})
+
+
+@app.post("/voice/volume")
+async def voice_set_volume(req: Request):
+    v = max(0, min(100, int(float((await req.json()).get("volume", 100)))))
+    if VOICE["out"]:
+        VOICE["out"].set_volume(v / 100)
+    save_settings({"VOICE_VOLUME": str(v)})
+    return JSONResponse({"volume": v})
+
+
 @app.get("/google/status")
 async def google_status():
     return JSONResponse({**GOOGLE.status(), "scriptUrl": cfg("GOOGLE_SCRIPT_URL"), "clientId": cfg("GOOGLE_CLIENT_ID"), "hasSecret": bool(cfg("GOOGLE_CLIENT_SECRET"))})
@@ -5071,6 +5137,16 @@ def selftest():
         os.environ["NOISE_REDUCTION"] = "normal"
         return f"erkannt: {text!r} | mit Rauschen + Rauschentfernung: {noisy_text!r}"
 
+    def voice_direct():
+        import sounddevice  # noqa: F401
+        import voice_out as vo
+        import numpy as np
+        t = np.arange(24000) / 24000
+        mp3 = pcm_to_mp3((np.sin(2 * np.pi * 200 * t) * 9000).astype("<i2").tobytes(), 24000)
+        a = vo.VoiceOut().decode(mp3)
+        assert abs(a.size / vo.RATE - 1.15) < 0.1, a.size
+        return f"Dekodieren ok ({a.size / vo.RATE:.2f} s), PortAudio {sounddevice.get_portaudio_version()[1]}"
+
     def bundled_libs():
         import send2trash  # noqa: F401
         if IS_WIN:
@@ -5184,6 +5260,7 @@ def selftest():
     check("Programmfenster-Bibliotheken", window_libs)
     check("Spracherkennung Whisper", whisper)
     check("Zusatzbibliotheken (Papierkorb, Lautstärke)", bundled_libs)
+    check("Stimme direkt abspielen (Lautstärkemixer)", voice_direct)
     check("Dateien & Sicherheit", files)
     check("Erinnerungen", reminders_check)
     check("Sprachausgabe-Text & Persönlichkeit", speech_check)
