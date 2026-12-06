@@ -81,6 +81,10 @@ Startbildschirm wählen, dann startet sie nach jedem Einschalten von selbst. Die
 Nova am PC und passt deshalb immer zur PC-Version. Notlösung ohne App: `einrichten --browser`.
 Train Sim World mit der Startoption `-HTTPAPI` starten (Steam/Epic → Eigenschaften → Startoptionen).
 
+Alle Datenpunkte des laufenden Spiels in eine Textdatei schreiben (nur lesen, ohne Schlüssel und Profilname):
+`python nova_tablet.py tsw-scan`, im Führerstand und während der Fahrt. Aus dieser Datei wird der
+Fahrplan-Bildschirm gebaut.
+
 Liefert ein Zug andere Datenpfade: `/phone/tablet/tsw/scan` (am Tablet bzw. per adb, mit Schlüssel) zeigt,
 was das Spiel anbietet. Eigene Pfade gehen in `%APPDATA%\Nova\tsw_paths.json`, z. B.
 `{"speed": ["CurrentDrivableActor.Function.HUD_GetSpeed", "ms"]}`.

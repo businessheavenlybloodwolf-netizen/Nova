@@ -167,6 +167,14 @@ Fragen wie "Wie schnell darf ich hier?" beantwortet Nova mit den Live-Daten.
 Beifahrer (an/aus unter STEUERN): kündigt Tempowechsel an, warnt bei zu
 schnell, vergibt Punkte. "Neue Fahrt" setzt die Punkte zurück.
 
+Daten-Scan (für den geplanten Fahrplan-Bildschirm):
+  Im Spiel in den Führerstand setzen, losfahren, dann am PC:
+     python nova_tablet.py tsw-scan
+  Dauert 1-3 Minuten und schreibt alle Datenpunkte des Spiels in
+  tsw_scan_DATUM.txt (neben nova_tablet.py). Nur lesen, im Spiel wird
+  nichts verstellt. Datenschlüssel und Profilname stehen nicht drin.
+  Am besten auf einer Fahrt mit Fahrplan (Dienst/Timetable) machen.
+
 
 ---------------------------------------------------------------------
  5. EURO TRUCK SIMULATOR 2 / AMERICAN TRUCK SIMULATOR
