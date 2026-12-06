@@ -125,6 +125,12 @@ def _flat(obj, prefix=""):
     return out
 
 
+def _game_sec(t):
+    """Spielzeit "…T13:05:20…" in Sekunden seit Mitternacht."""
+    m = re.search(r"T(\d\d):(\d\d):(\d\d)", str(t or ""))
+    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3)) if m else None
+
+
 def _pick(flat, *words, unit=None):
     """Ersten Wert, dessen Schlüssel alle Wörter enthält (und keins der ausgeschlossenen mit '!')."""
     want = [w for w in words if not w.startswith("!")]
@@ -409,6 +415,7 @@ class TSW:
         self.odo_m, self.odo_t = 0.0, None
         self.passed, self.near, self.pend = [], {}, {}
         self.slow_ends = set()
+        self.plan = {}
 
     @staticmethod
     def _clean_name(n):
@@ -435,6 +442,7 @@ class TSW:
             items.append({"type": "stop" if kind == "Platform" else "tunnel", "name": self._clean_name(full),
                           "track": g.group(1) if g else "", "dist": dist / 100,
                           "len": round((_num(m.get("platformLength")) or 0) / 100), "key": full})
+        items += self._grades(track)
         if isinstance(aid, dict):
             last = (s.get("limit") or 0)
             for l in aid.get("nextSpeedLimits") or []:
@@ -449,24 +457,87 @@ class TSW:
                     items.append({"type": "limit", "kmh": kmh, "dist": d / 100, "prev": round(last), "temp": temp})
                     last = kmh
             self._mark_slow([it for it in items if it["type"] == "limit"])
+            first = True
             for g in aid.get("nextSignals") or []:
                 d = _num(g.get("distanceToNextSignal"))
                 if d is not None:
-                    items.append({"type": "signal", "aspect": str(g.get("value", "")), "dist": d / 100})
+                    items.append({"type": "signal", "aspect": str(g.get("value", "")), "dist": d / 100,
+                                  "permissive": bool(first and aid.get("bSignalIsPermissive"))})
+                    first = False
         items.sort(key=lambda x: x["dist"])
         # geschätzte Fahrzeit bis zu jedem Punkt: Abschnitte mit dem jeweils erlaubten Tempo
         lim = max(s.get("limit") or 0, 30)
         pos, t = 0.0, 0.0
         for it in items:
-            t += max(0.0, it["dist"] - pos) / (lim / 3.6)
+            t += max(0.0, it["dist"] - pos) / (lim * 0.85 / 3.6)   # selten genau Höchsttempo: 85 % angenommen
             pos = max(pos, it["dist"])
             it["eta_s"] = round(t)
             it["km"] = round((self.odo_m + it["dist"]) / 1000, 2)
             if it["type"] == "limit":
                 lim = max(it["kmh"], 30)
-        self._track_passed(items, s, speed_ms)
+        gnow = _game_sec(s.get("time"))
+        for it in items:
+            if it["type"] == "stop" and gnow is not None:
+                plan = self.plan.setdefault(it["key"], gnow + it["eta_s"])
+                it["delay_s"] = round(gnow + it["eta_s"] - plan)
+            if self._must_brake(it, speed_ms):
+                it["brake"] = True
+        self._track_passed(items, s, speed_ms, gnow)
+        vmax = None
+        if isinstance(aid, dict):
+            for k in ("formationMaxSpeed", "serviceMaxSpeed"):
+                v = aid.get(k)
+                v = _num(v.get("value") if isinstance(v, dict) else v)
+                if v and 1 < v < 1e4:
+                    vmax = round(v * 3.6) if vmax is None else min(vmax, round(v * 3.6))
         return {"odo_km": round(self.odo_m / 1000, 2), "ahead": items[:30], "passed": self.passed[-10:],
-                "time": s.get("time", "")}
+                "time": s.get("time", ""), "vmax": vmax}
+
+    @staticmethod
+    def _must_brake(it, speed_ms):
+        """Grob: Bremsweg bei 0,6 m/s² plus 4 s Reaktion – reicht die Entfernung gerade noch?"""
+        if it["type"] == "signal" and "stop" in it.get("aspect", "").lower():
+            target = 0.0
+        elif it["type"] == "limit":
+            target = it["kmh"] / 3.6
+        else:
+            return False
+        if speed_ms <= target + 0.5:
+            return False
+        need = (speed_ms ** 2 - target ** 2) / (2 * 0.6) + speed_ms * 4
+        return it["dist"] <= need
+
+    @staticmethod
+    def _grades(track):
+        """Neigungswechsel aus dem Höhenprofil (Höhe und Abstand in cm). Gleichmäßige Abschnitte werden
+        zusammengefasst; gemeldet wird erst eine Änderung ab 3 ‰ auf mindestens 300 m (kürzere sind meist Brücken)."""
+        th = track.get("trackHeights") if isinstance(track, dict) else None
+        pts = sorted(((_num(p.get("distanceToHeight")), _num(p.get("height"))) for p in th or [] if isinstance(p, dict)),
+                     key=lambda x: x[0] if x[0] is not None else 0)
+        pts = [(d / 100, h / 100) for d, h in pts if d is not None and h is not None]
+        runs = []                                  # [start_m, end_m, Höhe_start, Höhe_ende]
+        for (d0, h0), (d1, h1) in zip(pts, pts[1:]):
+            if d1 - d0 < 1:
+                continue
+            g = (h1 - h0) / (d1 - d0) * 1000
+            if runs:
+                r = runs[-1]
+                rg = (r[3] - r[2]) / max(1, r[1] - r[0]) * 1000
+                if abs(g - rg) < 3:
+                    r[1], r[3] = d1, h1
+                    continue
+            runs.append([d0, d1, h0, h1])
+        out, last = [], None
+        for a, b, ha, hb in runs:
+            g = round((hb - ha) / max(1, b - a) * 1000)
+            if abs(g) < 2:
+                g = 0
+            if b - a < 300 or (last is not None and abs(g - last) < 3):
+                continue
+            if last is not None or g != 0:
+                out.append({"type": "grade", "permille": g, "dist": a, "len": round(b - a)})
+            last = g
+        return out[:8]
 
     def _mark_slow(self, limits):
         """Langsamfahrstellen erkennen: Das Tempo fällt und steigt nach höchstens 3 km wieder auf den alten Wert
@@ -490,7 +561,7 @@ class TSW:
                 b["slow_end"] = True
         self.slow_ends = {p for p in self.slow_ends if p > self.odo_m - 50}
 
-    def _track_passed(self, items, s, speed_ms):
+    def _track_passed(self, items, s, speed_ms, gnow=None):
         """Bahnsteige merken, an denen man vorbeigekommen ist – mit Ankunft/Abfahrt, wenn man gehalten hat."""
         clock = str(s.get("time") or "")
         clock = re.sub(r"^.*T", "", clock)[:5]
@@ -501,24 +572,35 @@ class TSW:
             if it["dist"] <= it["len"] + 50:       # Zug steht am oder im Bahnsteig
                 n["close"] = True
                 if speed_ms < 0.3 and not n["arr"]:
-                    n["arr"], n["stopped"] = clock, True
+                    n["arr"], n["stopped"], n["arr_s"] = clock, True, gnow
+                    n["delay_s"] = None if gnow is None or key not in self.plan else round(gnow - self.plan[key])
                 elif speed_ms >= 0.3 and n["arr"] and not n["dep"]:
-                    n["dep"] = clock
+                    n["dep"], n["dep_s"] = clock, gnow
+                    self.plan = {}                 # neu planen ab hier: Schätzung gilt bis zum nächsten Halt
         names_ahead = {it["name"] for it in now_keys.values()}
         for key in [k for k in self.near if k not in now_keys]:
             n = self.near.pop(key)
             if n["close"]:                         # verschwunden, nachdem wir nah dran waren = vorbei
                 if not n["dep"]:
                     n["dep"] = clock
+                if n.get("delay_s") is None and key in self.plan and gnow is not None:
+                    n["delay_s"] = round(gnow - self.plan[key])     # durchgefahren: Zeitpunkt der Vorbeifahrt
+                self.plan.pop(key, None)
+                hs = n["dep_s"] - n["arr_s"] if n.get("dep_s") is not None and n.get("arr_s") is not None else None
+                if hs is not None and hs < 0:
+                    hs += 86400
                 m = self.pend.get(n["name"])       # mehrere Bahnsteig-Markierungen je Station zusammenfassen
                 if m:
                     m["arr"] = m["arr"] or n["arr"]
                     m["dep"] = n["dep"] or m["dep"]
                     m["halt"] = m["halt"] or n["stopped"]
                     m["track"] = m["track"] or n["track"]
+                    m["halt_s"] = m["halt_s"] if m["halt_s"] is not None else hs
+                    m["delay_s"] = m["delay_s"] if m["delay_s"] is not None else n.get("delay_s")
                 else:
                     self.pend[n["name"]] = {"name": n["name"], "track": n["track"], "arr": n["arr"],
-                                            "dep": n["dep"], "halt": n["stopped"]}
+                                            "dep": n["dep"], "halt": n["stopped"], "halt_s": hs,
+                                            "delay_s": n.get("delay_s")}
         for name in [k for k in self.pend if k not in names_ahead]:   # erst wenn die ganze Station hinter uns liegt
             e = self.pend.pop(name)
             e["km"] = round(self.odo_m / 1000, 2)

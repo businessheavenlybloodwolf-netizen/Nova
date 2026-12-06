@@ -109,7 +109,7 @@ input[type=range].brk::-webkit-slider-thumb{background:#ff8a3a}
 .pv{width:96px;text-align:center}
 .pn{-webkit-box-flex:1;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pd{width:130px;text-align:right;color:#333}
-.pt{width:150px;text-align:right;font-weight:bold;white-space:nowrap}
+.pt{width:190px;text-align:right;font-weight:bold;white-space:nowrap}
 .pr.passed .pt{font-size:16px;font-weight:normal}
 .pr.stop .pn{font-weight:bold;font-size:23px}
 .pr.tunnel .pn,.pr.signal .pn,.pr.limit .pn{color:#555;font-size:17px}
@@ -123,6 +123,13 @@ input[type=range].brk::-webkit-slider-thumb{background:#ff8a3a}
 .vs.la{border-color:#000;background:#ffd400;border-radius:4px}
 .lab{display:inline-block;margin:0 10px 0 0;padding:1px 7px;background:#ffd400;color:#000;border:2px solid #000;border-radius:4px;font-size:15px;font-weight:bold}
 .pr.now .lab{margin-left:16px}
+.pr.grade .pn{color:#555;font-size:17px}.gr{display:inline-block;width:26px;margin-right:8px;font-weight:bold;color:#1d2733;text-align:center}
+.dl{display:inline-block;margin-left:8px;padding:0 6px;border-radius:5px;font-size:15px;font-weight:bold;color:#fff;vertical-align:middle}
+.dl.late{background:#d0021b}.dl.early{background:#18a558}
+.perm{display:inline-block;margin-left:6px;padding:0 6px;border:1px solid #888;border-radius:5px;font-size:13px;color:#555}
+.bdot{display:inline-block;width:16px;height:16px;margin-left:10px;border-radius:50%;background:#e3001b;vertical-align:middle;
+  -webkit-animation:bblink 0.8s infinite;animation:bblink 0.8s infinite}
+@-webkit-keyframes bblink{50%{opacity:.2}}@keyframes bblink{50%{opacity:.2}}
 .dot{display:inline-block;width:16px;height:16px;border-radius:50%;margin-right:8px;vertical-align:middle}
 .tun{display:inline-block;width:26px;height:14px;border:3px solid #555;border-bottom:none;border-radius:13px 13px 0 0;margin-right:8px;vertical-align:middle}
 #planNote{position:absolute;left:0;right:0;bottom:0;height:24px;line-height:24px;padding:0 12px;text-align:right;font-size:12px;color:#8a96a3;background:#eef1f4}
@@ -203,7 +210,7 @@ input[type=range].brk::-webkit-slider-thumb{background:#ff8a3a}
     <div id="planCols"><div class="pc pkm">KM</div><div class="pc pv">V</div><div class="pc pn">BETRIEBSSTELLE</div>
       <div class="pc pd">ENTFERNUNG</div><div class="pc pt">AN (CA.)</div></div>
     <div id="pRows"><div id="pIn"></div></div>
-    <div id="planNote">km ab Fahrtbeginn · Zeiten geschätzt (mit erlaubtem Tempo)</div>
+    <div id="planNote">km ab Fahrtbeginn · Zeiten geschätzt (85 % des erlaubten Tempos) · +/− Minuten gegenüber der Schätzung ab letztem Halt</div>
   </div>
 </div>
 
