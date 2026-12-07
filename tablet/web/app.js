@@ -413,6 +413,7 @@
     }
     $('tdash').style.display = ok ? 'block' : 'none';
     $('truckMsg').style.display = ok ? 'none' : 'block';
+    if (!ok && detKey) closeDet();
     if (!ok) { $('truckMsg').textContent = (s && s.error) || 'Warte auf Euro Truck Simulator …'; return; }
     T = s;
     if (s.coach) coachUI(s.coach);
@@ -486,6 +487,138 @@
     setVal('tRet', s.retarder_max ? (s.retarder ? s.retarder + ' / ' + s.retarder_max : 'AUS') : '–', s.retarder ? 'good' : '');
     $('tDiff').textContent = s.diff_lock ? 'DIFF-SPERRE AN' : NB;
     toasts(s.events || []);
+    renderDet(s);
+  }
+  // ---------- Detail-Fenster: auf ein Kästchen tippen ----------
+  var detKey = null;
+  var DET_CELLS = { tSpeedBox: 'tempo', tGear: 'gang', tRpm: 'motor', tFuel: 'tank', tDmg: 'schaden',
+                    tRest: 'lenkzeit', tDue: 'termin', tCons: 'verbrauch', tRet: 'bremsen', tjob: 'auftrag' };
+  (function () {
+    for (var id in DET_CELLS) (function (id) {
+      var el = $(id); if (!el) return;
+      var box = el.className.indexOf && id !== 'tSpeedBox' && id !== 'tjob' ? el.parentNode : el;
+      box.className += ' tap';
+      box.onclick = function () { detKey = DET_CELLS[id]; $('tdet').style.display = 'block'; if (T) renderDet(T); };
+    })(id);
+    $('tdetX').onclick = closeDet;
+    $('tdet').onclick = function (e) { if (e.target === $('tdet')) closeDet(); };
+  })();
+  function closeDet() { detKey = null; $('tdet').style.display = 'none'; }
+  var DAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+  function clock(abs) {                    // Spielzeit in Minuten seit Montag 0:00 -> "Mi 14:05"
+    if (abs === null || abs === undefined) return '–';
+    var d = Math.floor(abs / 1440) % 7, m = abs % 1440;
+    return DAYS[d] + ' ' + (m < 600 ? '0' : '') + Math.floor(m / 60) + ':' + (m % 60 < 10 ? '0' : '') + m % 60;
+  }
+  function dr(label, value, cls) { return '<div class="dr"><span>' + label + '</span><b' + (cls ? ' class="' + cls + '"' : '') + '>' + value + '</b></div>'; }
+  function dbar(pct, color) {
+    pct = Math.max(0, Math.min(100, pct || 0));
+    return '<div class="dbar"><i style="width:' + pct + '%;background:' + (color || '#3aa8ff') + '"></i></div>';
+  }
+  function wearColor(p) { return p >= 25 ? '#ff4d6a' : p >= 10 ? '#f2b705' : '#3df5c2'; }
+  function yes(b) { return b ? 'AN' : 'AUS'; }
+  function renderDet(s) {
+    if (!detKey) return;
+    var A = mph(s), du = A ? ' mi' : ' km', vu = A ? ' mph' : ' km/h', h = '', title = '', k;
+    var distU = function (m) { return m > 0 ? fmt(A ? m / 1609.344 : m / 1000, m < 10000 ? 1 : 0) + du : '–'; };
+    var vol = function (l) { return fmt(A ? l / 3.785 : l) + (A ? ' gal' : ' l'); };
+    var routeMin = s.route_dist > 0 ? Math.round(s.route_time / 60) : null;
+    var euro = A ? ' $' : ' €';
+    if (detKey === 'tempo') {
+      title = 'FAHRT';
+      h += dr('Tempo', fmt(spd(s, s.speed)) + vu, s.limit && s.speed > s.limit + 3 ? 'bad' : '');
+      h += dr('Tempolimit', s.limit ? fmt(spd(s, s.limit)) + vu : 'keins');
+      h += dr('Tempomat', s.cruise ? fmt(spd(s, s.cruise)) + vu : 'aus');
+      h += dr('Gaspedal', fmt(100 * (s.throttle || 0)) + ' %') + dbar(100 * s.throttle, '#3df5c2');
+      h += dr('Bremspedal', fmt(100 * (s.brake || 0)) + ' %') + dbar(100 * s.brake, '#ff8a3a');
+      h += dr('Kilometerstand', fmt(A ? s.odometer / 1.609344 : s.odometer) + du);
+      h += dr('Lkw', esc(s.truck || '–')) + (s.plate ? dr('Kennzeichen', esc(s.plate)) : '');
+    } else if (detKey === 'gang') {
+      title = 'GETRIEBE';
+      h += dr('Gang', $('tGear').textContent) + dr('Drehzahl', fmt(s.rpm) + ' U/min');
+      h += dr('Retarder', s.retarder_max ? (s.retarder ? 'Stufe ' + s.retarder + ' von ' + s.retarder_max : 'aus') : 'nicht verbaut', s.retarder ? 'good' : '');
+      h += dr('Differentialsperre', yes(s.diff_lock), s.diff_lock ? 'warn' : '');
+      h += dr('Handbremse', s.park_brake ? 'ANGEZOGEN' : 'gelöst', s.park_brake ? 'warn' : '');
+      h += dr('Motor', s.engine ? 'läuft' : 'aus', s.engine ? '' : 'warn');
+    } else if (detKey === 'motor') {
+      title = 'MOTOR';
+      h += dr('Drehzahl', fmt(s.rpm) + (s.rpm_max ? ' / ' + fmt(s.rpm_max) : '') + ' U/min');
+      if (s.rpm_max) h += dbar(100 * s.rpm / s.rpm_max, s.rpm > 0.85 * s.rpm_max ? '#ff4d6a' : '#3aa8ff');
+      h += dr('Öldruck', fmt(s.oil_psi * 0.0689476, 1) + ' bar', (s.warnings || []).indexOf('ÖLDRUCK') >= 0 ? 'bad' : '');
+      h += dr('Öltemperatur', fmt(s.oil_c) + ' °C', s.oil_c > 120 ? 'bad' : '');
+      h += dr('Wassertemperatur', fmt(s.water_c) + ' °C', (s.warnings || []).indexOf('WASSERTEMPERATUR') >= 0 ? 'bad' : '');
+      h += dr('Batterie', fmt(s.battery_v, 1) + ' V', (s.warnings || []).indexOf('BATTERIE') >= 0 ? 'bad' : '');
+      h += dr('Motorverschleiß', ((s.wear || {}).motor || 0) + ' %') + dbar((s.wear || {}).motor, wearColor((s.wear || {}).motor));
+    } else if (detKey === 'tank' || detKey === 'verbrauch') {
+      title = detKey === 'tank' ? 'TANK' : 'VERBRAUCH';
+      var fp = s.fuel_cap ? 100 * s.fuel / s.fuel_cap : 0;
+      h += dr('Diesel', vol(s.fuel) + ' von ' + vol(s.fuel_cap) + ' (' + fmt(fp) + ' %)', s.fuel_warn ? 'bad' : '') + dbar(fp, fp < 15 ? '#ff4d6a' : '#3aa8ff');
+      h += dr('Reichweite', distU(1000 * s.fuel_range));
+      if (s.route_dist > 0) {
+        var ok = s.fuel_range * 1000 > s.route_dist;
+        h += dr('Bis zum Ziel', distU(s.route_dist)) + dr('Reicht der Tank?', ok ? 'JA' : 'NEIN – unterwegs tanken', ok ? 'good' : 'bad');
+      }
+      h += dr('Verbrauch', s.consumption ? (A ? fmt(235.215 / s.consumption, 1) + ' mpg' : fmt(s.consumption, 1) + ' l/100 km') : '–');
+      if (s.adblue !== null && s.adblue !== undefined) h += dr('AdBlue', s.adblue + ' %', s.adblue < 15 ? 'bad' : '') + dbar(s.adblue, '#7fd3ff');
+      h += dr('Kilometerstand', fmt(A ? s.odometer / 1.609344 : s.odometer) + du);
+    } else if (detKey === 'schaden') {
+      title = 'SCHADEN';
+      h += '<div class="dsec">LKW</div>';
+      for (k in s.wear || {}) h += dr(k.charAt(0).toUpperCase() + k.slice(1), s.wear[k] + ' %') + dbar(s.wear[k], wearColor(s.wear[k]));
+      if (s.trailer_parts) {
+        h += '<div class="dsec">ANHÄNGER</div>';
+        for (k in s.trailer_parts) h += dr(k.charAt(0).toUpperCase() + k.slice(1), s.trailer_parts[k] + ' %') + dbar(s.trailer_parts[k], wearColor(s.trailer_parts[k]));
+      }
+      if (s.job) h += '<div class="dsec">LADUNG</div>' + dr('Ladungsschaden', s.cargo_damage + ' %', s.cargo_damage >= 5 ? 'bad' : '') + dbar(s.cargo_damage, wearColor(s.cargo_damage));
+      h += '<div class="dsec">HINWEIS</div>' + dr('Ab etwa 10 % wird die Reparatur teurer, ab 25 % leidet die Leistung', '');
+    } else if (detKey === 'lenkzeit') {
+      title = 'LENKZEIT';
+      h += dr('Spielzeit jetzt', clock(s.game_time));
+      if (s.rest_min === null || s.rest_min === undefined) h += dr('Pause', 'keine Angabe (Müdigkeit aus?)');
+      else {
+        h += dr('Bis zur Pause', s.rest_min <= 0 ? 'ÜBERFÄLLIG' : hm(s.rest_min) + ' h', s.rest_min <= 0 ? 'bad' : s.rest_min < 60 ? 'warn' : '');
+        h += dr('Pause spätestens', clock(s.game_time + Math.max(0, s.rest_min)));
+        if (routeMin !== null) h += dr('Navi-Fahrzeit', hm(routeMin) + ' h') +
+          dr('Ziel vor der Pause?', routeMin <= s.rest_min ? 'JA' : 'NEIN – vorher schlafen', routeMin <= s.rest_min ? 'good' : 'bad');
+      }
+    } else if (detKey === 'termin' || detKey === 'auftrag') {
+      title = detKey === 'termin' ? 'LIEFERTERMIN' : 'AUFTRAG';
+      if (!s.job) h += dr('Auftrag', 'keiner');
+      else {
+        h += dr('Fracht', esc(s.cargo || '–') + (s.cargo_t ? ' · ' + fmt(s.cargo_t, 1) + ' t' : ''));
+        h += dr('Von', esc(s.src || '–')) + dr('Nach', esc(s.dst || '–'));
+        if (s.market) h += dr('Art', esc(s.market));
+        h += dr('Lohn', fmt(s.income) + euro + (s.planned_km ? ' · ' + fmt(s.income / s.planned_km, 1) + euro + '/km' : ''));
+        if (s.planned_km) h += dr('Geplante Strecke', fmt(A ? s.planned_km / 1.609344 : s.planned_km) + du);
+        h += dr('Liefertermin', s.due_abs ? clock(s.due_abs) : 'ohne Termin');
+        if (s.deadline_min !== null && s.deadline_min !== undefined) {
+          h += dr('Restzeit', s.deadline_min < 0 ? 'verpasst' : hm(s.deadline_min) + ' h', s.deadline_min < 0 ? 'bad' : '');
+          if (routeMin !== null) h += dr('Navi-Fahrzeit', hm(routeMin) + ' h') +
+            dr(s.late_min > 0 ? 'Verspätung' : 'Puffer', hm(Math.abs(s.late_min)) + ' h', s.late_min > 0 ? 'bad' : 'good');
+        }
+        if (s.route_dist > 0) h += dr('Restweg', distU(s.route_dist));
+        h += dr('Ladungsschaden', s.cargo_damage + ' %', s.cargo_damage >= 5 ? 'bad' : '');
+      }
+      if (detKey === 'auftrag') {
+        h += '<div class="dsec">MELDUNGEN</div>';
+        var hs = (s.history || []).slice().reverse();
+        h += hs.length ? hs.map(function (e) { return dr(esc(e.text), clock(e.game_time), e.kind === 'fine' || e.kind === 'cancelled' ? 'bad' : ''); }).join('')
+                       : dr('noch keine seit dem Start von Nova', '');
+      }
+    } else if (detKey === 'bremsen') {
+      title = 'BREMSEN';
+      h += dr('Retarder', s.retarder_max ? (s.retarder ? 'Stufe ' + s.retarder + ' von ' + s.retarder_max : 'aus') : 'nicht verbaut', s.retarder ? 'good' : '');
+      if (s.retarder_max) h += dbar(100 * (s.retarder || 0) / s.retarder_max, '#3df5c2');
+      h += dr('Luftdruck', fmt(s.air_bar, 1) + ' bar', s.air_emergency ? 'bad' : s.air_warn ? 'warn' : '');
+      if (s.air_emergency) h += dr('Notbremsung durch Luftdruck', 'AKTIV', 'bad');
+      h += dr('Bremstemperatur', fmt(s.brake_c) + ' °C', s.brake_c > 300 ? 'bad' : s.brake_c > 200 ? 'warn' : '');
+      h += dr('Handbremse', s.park_brake ? 'ANGEZOGEN' : 'gelöst', s.park_brake ? 'warn' : '');
+      h += dr('Differentialsperre', yes(s.diff_lock));
+    }
+    $('tdetTitle').textContent = title;
+    var body = $('tdetBody'), st = body.parentNode.scrollTop;
+    body.innerHTML = h;
+    body.parentNode.scrollTop = st;
   }
   var lastEvent = null, toastTimer = null;
   function toasts(ev) {
