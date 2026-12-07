@@ -24,7 +24,7 @@ Sprachausgabe oder WebView liefert, liest das Werkzeug vom Tablet und lässt es 
 `pruefen` sagt, ob das Tablet passt: ab Android 5 läuft die App „Nova Tablet“, Android 4.x braucht ein
 neueres System (Custom-ROM, abhängig vom Modell).
 
-## Tablet-Version von Nova (mit Train-Sim-World-Fahrpult)
+## Tablet-Version von Nova (mit Train-Sim-World-Zugdaten)
 
 Eine eigene Oberfläche nur fürs Tablet (`tablet/web/`), getrennt von Handy-App und Desktop.
 
@@ -48,16 +48,14 @@ Kopplungsschlüssel, PC-Einstellungen und Handy-Zugang sind darüber nicht errei
 
 - **NOVA**: mit Nova reden (Text oder Mikrofon, falls der Browser es kann). Nova antwortet mit Stimme vom PC.
   Das Gespräch ist eigenständig, Handy und PC sind nicht betroffen.
-- **FAHRPULT**: Live-Daten aus Train Sim World: Geschwindigkeit, erlaubte und nächste Begrenzung,
-  Fahrschalter, Bremse, Richtung, Signal, Steigung, Uhrzeit. Bei zu hoher Geschwindigkeit blinkt es rot (mit Beifahrer piept es zusätzlich am PC).
-- Fährt ein Zug, schaltet das Tablet automatisch aufs Fahrpult, danach zurück zu Nova.
+- Fährt ein Zug, schaltet das Tablet automatisch auf ZUG, danach zurück zu Nova.
   Fragt man Nova während der Fahrt („Wie schnell darf ich hier?“), kennt Nova die Live-Daten.
 
 - **ZUG**: Zugdetails als Kacheln: Tempo, Traktion (Fahrschalter, Zugkraft), Bremse (Bremskraft), Druckluft,
   Signal, Strecke, Sifa/LZB/AFB, Antrieb (Strom bzw. Drehzahl), Richtung, Zug (Baureihe, Gewicht, Länge), Fahrt
   und Beifahrer-Punkte. Antippen öffnet Details, z. B. die nächsten Begrenzungen, Signale, Steigungen, Manometer
-  oder die letzten Halte. Was ein Zug nicht liefert, steht als „–“ da. Gelenkt wird der Zug im Spiel oder per Sprachbefehl.
-- **Sprachbefehle** (Mikrofon-Knopf, auch im Fahrpult): „Fahrschalter auf 50 Prozent“, „Gas auf siebzig“,
+  oder die letzten Halte. Bei zu hoher Geschwindigkeit blinkt es rot (mit Beifahrer piept es zusätzlich am PC). Was ein Zug nicht liefert, steht als „–“ da. Gelenkt wird der Zug im Spiel oder per Sprachbefehl.
+- **Sprachbefehle** (Mikrofon-Knopf, auch in ZUG): „Fahrschalter auf 50 Prozent“, „Gas auf siebzig“,
   „Bremse auf 30 Prozent“, „Bremse lösen“, „Notbremse“, „Richtung vorwärts/rückwärts/neutral“, „Fahrschalter weg“.
   Das geht sofort ohne KI. Alles andere beantwortet Nova wie gewohnt, mit den Live-Daten.
 - **Beifahrer** (Knopf oben in ZUG, eigener Knopf in LKW): sagt rechtzeitig Geschwindigkeitswechsel an („In 450 Metern 60.

@@ -41,27 +41,14 @@ html,body{margin:0;height:100%;background:#02030a;color:#d6e6ff;font-family:Robo
 #stop{background:#2a3350 !important;color:#d6e6ff !important}
 
 /* ---- Fahrpult ---- */
-#train{padding:14px}
-#tswMsg{text-align:center;color:#6f86b0;font-size:18px;margin-top:30%;padding:0 24px;line-height:1.5}
-#dash{display:none;height:100%}
-#row1{height:58%;display:-webkit-box;display:flex;-webkit-box-align:center;align-items:center}
-#speedBox{-webkit-box-flex:2;flex:2;text-align:center}
-#speed{font-size:150px;font-weight:300;line-height:1;color:#fff}
-#speed.over{color:#ff4d6a}
-#unit{font-size:22px;color:#6f86b0;letter-spacing:.2em}
-#limBox{-webkit-box-flex:1;flex:1;text-align:center}
 .sign{display:inline-block;width:130px;height:130px;border-radius:50%;background:#fff;border:14px solid #e3001b;color:#000;
   font-size:50px;font-weight:bold;line-height:102px;text-align:center}
 .sign.small{width:84px;height:84px;border-width:9px;font-size:30px;line-height:66px}
 .lbl{color:#6f86b0;font-size:14px;letter-spacing:.15em;margin-top:8px}
-#nextBox{margin-top:16px}
-#row2{height:42%;display:-webkit-box;display:flex}
 .cell{-webkit-box-flex:1;flex:1;margin:6px;padding:12px;border-radius:14px;background:#0b1020;text-align:center}
 .val{font-size:30px;color:#fff;margin-top:6px}
 .meter{height:16px;border-radius:8px;background:#1a2440;margin-top:12px;overflow:hidden}
 .meter i{display:block;height:100%;width:0;background:#3aa8ff}
-#brakeM i{background:#ff8a3a}
-body.overspeed #train{-webkit-animation:flash 1s infinite;animation:flash 1s infinite}
 @-webkit-keyframes flash{0%,100%{background:#02030a}50%{background:#3a0010}}
 @keyframes flash{0%,100%{background:#02030a}50%{background:#3a0010}}
 /* ---- Zug (Zugdetails) ---- */
@@ -208,7 +195,7 @@ body.overspeed #zug{-webkit-animation:flash 1s infinite;animation:flash 1s infin
 </style>
 </head>
 <body>
-<div id="tabs"><div id="tabNova" class="on">NOVA</div><div id="tabTrain">FAHRPULT</div><div id="tabPlan">FAHRPLAN</div><div id="tabZug">ZUG</div><div id="tabTruck">LKW</div><div id="tabNavi">NAVI</div></div>
+<div id="tabs"><div id="tabNova" class="on">NOVA</div><div id="tabPlan">FAHRPLAN</div><div id="tabZug">ZUG</div><div id="tabTruck">LKW</div><div id="tabNavi">NAVI</div></div>
 <div id="status"></div>
 
 <div id="nova" class="view on">
@@ -219,26 +206,6 @@ body.overspeed #zug{-webkit-animation:flash 1s infinite;animation:flash 1s infin
     <button id="mic" style="display:none">🎤</button>
     <button id="send">➤</button>
     <button id="stop" style="display:none">■</button>
-  </div>
-</div>
-
-<div id="train" class="view">
-  <div id="tswMsg">Warte auf Train Sim World …</div>
-  <div id="dash">
-    <div id="row1">
-      <div id="speedBox"><div id="speed">0</div><div id="unit">KM/H</div></div>
-      <div id="limBox">
-        <div class="sign" id="limit">–</div><div class="lbl">ERLAUBT</div>
-        <div id="nextBox"><div class="sign small" id="nextLimit">–</div><div class="lbl" id="nextDist">&nbsp;</div></div>
-      </div>
-    </div>
-    <div id="row2">
-      <div class="cell"><div class="lbl">FAHRSCHALTER</div><div class="val" id="power">–</div><div class="meter" id="powerM"><i></i></div></div>
-      <div class="cell"><div class="lbl">BREMSE</div><div class="val" id="brake">–</div><div class="meter" id="brakeM"><i></i></div></div>
-      <div class="cell"><div class="lbl">RICHTUNG</div><div class="val" id="rev">–</div></div>
-      <div class="cell"><div class="lbl">SIGNAL</div><div class="val" id="sig">–</div><div class="lbl" id="sigDist">&nbsp;</div></div>
-      <div class="cell"><div class="lbl">STEIGUNG</div><div class="val" id="grad">–</div><div class="lbl" id="clock">&nbsp;</div></div>
-    </div>
   </div>
 </div>
 

@@ -41,7 +41,7 @@
 
   // ---------- Ansichten ----------
   var view = 'nova', manualUntil = 0;
-  var VIEWS = { nova: 'tabNova', train: 'tabTrain', plan: 'tabPlan', zug: 'tabZug', truck: 'tabTruck', navi: 'tabNavi' };
+  var VIEWS = { nova: 'tabNova', plan: 'tabPlan', zug: 'tabZug', truck: 'tabTruck', navi: 'tabNavi' };
   function show(v, manual) {
     view = v;
     for (var k in VIEWS) {
@@ -53,7 +53,6 @@
     if (manual) manualUntil = Date.now() + 60000;   // von Hand gewählt: 1 Minute nicht automatisch umschalten
   }
   $('tabNova').onclick = function () { show('nova', true); };
-  $('tabTrain').onclick = function () { show('train', true); };
   $('tabPlan').onclick = function () { show('plan', true); };
   $('tabZug').onclick = function () { show('zug', true); };
   $('tabTruck').onclick = function () { show('truck', true); };
@@ -221,39 +220,22 @@
     if (driving) lastDrive = Date.now();
     // automatisch umschalten: Zug fährt -> Fahrpult; 10 s keine Fahrdaten -> zurück zu Nova
     if (Date.now() > manualUntil) {
-      if (driving && view === 'nova') show('train');
-      else if (!driving && (view === 'train' || view === 'zug' || view === 'plan') && wasDriving && Date.now() - lastDrive > 10000) show('nova');
+      if (driving && view === 'nova') show('zug');
+      else if (!driving && (view === 'zug' || view === 'plan') && wasDriving && Date.now() - lastDrive > 10000) show('nova');
     }
     if (driving) wasDriving = true; else if (Date.now() - lastDrive > 10000) wasDriving = false;
-    $('dash').style.display = driving ? 'block' : 'none';
-    $('tswMsg').style.display = driving ? 'none' : 'block';
     $('planBox').style.display = driving ? 'block' : 'none';
     $('planMsg').style.display = driving ? 'none' : 'block';
     $('zdash').style.display = driving ? 'block' : 'none';
     $('zugMsg').style.display = driving ? 'none' : 'block';
     if (!driving) {
-      $('tswMsg').textContent = $('planMsg').textContent = $('zugMsg').textContent = (s && s.error) || 'Warte auf Train Sim World …';
+      $('planMsg').textContent = $('zugMsg').textContent = (s && s.error) || 'Warte auf Train Sim World …';
       document.body.className = '';
       return;
     }
     coachUI(s.coach);
     var over = s.limit && s.speed > s.limit + 2;
-    $('speed').textContent = fmt(s.speed);
-    $('speed').className = over ? 'over' : '';
     document.body.className = over ? 'overspeed' : '';
-    $('limit').textContent = fmt(s.limit);
-    $('nextLimit').textContent = fmt(s.next_limit);
-    $('nextDist').textContent = s.next_limit_dist ? 'IN ' + (s.next_limit_dist >= 1000 ? fmt(s.next_limit_dist / 1000, 1) + ' KM' : fmt(s.next_limit_dist) + ' M') : ' ';
-    $('power').textContent = s.power === null || s.power === undefined ? '–' : fmt(pct(s.power)) + ' %';
-    $('powerM').firstChild.style.width = pct(s.power) + '%';
-    $('brake').textContent = s.brake === null || s.brake === undefined ? '–' : fmt(pct(s.brake)) + ' %';
-    $('brakeM').firstChild.style.width = pct(s.brake) + '%';
-    var r = s.reverser;
-    $('rev').textContent = r === null || r === undefined ? '–' : r > 0.1 ? 'VOR' : r < -0.1 ? 'ZURÜCK' : 'NEUTRAL';
-    $('sig').textContent = s.signal ? String(s.signal).replace(/_/g, ' ').substr(0, 14) : '–';
-    $('sigDist').textContent = s.signal_dist ? fmt(s.signal_dist) + ' M' : ' ';
-    $('grad').textContent = fmt(s.gradient, 1);
-    $('clock').textContent = s.time ? String(s.time).replace(/^.*T/, '').substr(0, 5) : ' ';
     if (view === 'plan') renderPlan(s);
     renderZug(s);
   }
@@ -558,7 +540,7 @@
       if (err) setStatus(err === 'timeout' || err === 'offline' ? 'Keine Verbindung – USB-Kabel prüfen' : ''); else setStatus('');
       render(err ? null : j);
       // im Fahrpult schnell (4x/s), sonst nur gelegentlich schauen, ob ein Zug losfährt
-      setTimeout(tswLoop, (view === 'train' || view === 'zug' || view === 'plan') && j && j.driving ? 250 : 2000);
+      setTimeout(tswLoop, (view === 'zug' || view === 'plan') && j && j.driving ? 250 : 2000);
     });
   }
   tswLoop();

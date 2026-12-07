@@ -91,7 +91,6 @@ Fragt Android beim ersten Mikrofon-Druck nach der Mikrofon-Erlaubnis -> Erlauben
 
 Die Ansichten oben in der App:
   NOVA      mit Nova reden (Text oder Mikrofon), Antwort mit Stimme vom PC
-  FAHRPULT  Live-Daten aus Train Sim World
   FAHRPLAN  EBuLa-Fahrplan mit Halten, Begrenzungen und Signalen
   ZUG       Zugdetails als Kacheln, antippen = Details
   LKW       Cockpit für Euro Truck Simulator 2 / American Truck Simulator
@@ -156,7 +155,7 @@ USB-Kabel, sonst WLAN.
 2. Spiel einmal starten (dabei legt es seinen Datenschlüssel an).
 3. Fertig. Nova findet den Schlüssel selbst, für alle installierten Teile.
 
-Sobald ein Zug fährt, springt das Tablet automatisch aufs FAHRPULT.
+Sobald ein Zug fährt, springt das Tablet automatisch auf ZUG.
 
 Sprachbefehle (Mikrofon-Knopf am Tablet oder am PC):
   "Fahrschalter auf 50 Prozent"   "Gas auf siebzig"
@@ -264,7 +263,7 @@ Daten-Scan (für den geplanten Fahrplan-Bildschirm):
   für Nova erlaubt (bei fremden Netzen auch "Öffentlich")? Gäste-/Hotel-WLAN?
   Hilft das nicht: einmal per Kabel "einrichten --wlan".
 - Notlösung ohne App:  python nova_tablet.py einrichten --browser
-- FAHRPULT leer: TSW mit -HTTPAPI gestartet? Einmal komplett neu starten.
+- ZUG leer: TSW mit -HTTPAPI gestartet? Einmal komplett neu starten.
   Manche sehr alte Teile haben die Schnittstelle nicht, das Tablet zeigt
   dann, welche Teile gefunden wurden.
 - LKW leer: Plugin im Ordner bin\win_x64\plugins? Beim Spielstart kam der
