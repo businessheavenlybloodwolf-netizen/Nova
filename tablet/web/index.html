@@ -109,8 +109,32 @@ input[type=range].brk::-webkit-slider-thumb{background:#ff8a3a}
 .pv{width:96px;text-align:center}
 .pn{-webkit-box-flex:1;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pd{width:130px;text-align:right;color:#333}
-.pt{width:190px;text-align:right;font-weight:bold;white-space:nowrap}
-.pr.passed .pt{font-size:16px;font-weight:normal}
+.pt{width:150px;text-align:right;font-weight:bold;white-space:nowrap}
+.pab{width:80px;text-align:right;white-space:nowrap}
+.pband{width:44px;-webkit-align-self:stretch;align-self:stretch;position:relative;background:#e3e8ee}
+.pband i{position:absolute;left:0;top:0;bottom:0;background:#9aa6b2}.pband i.la{background:#f2c200}
+.pr.now .pband{background:#1d2733}.pr.now .pband i{background:#5d7096}
+.kd{display:inline-block;margin-right:10px;padding:0 5px;border:2px solid #1d2733;border-radius:4px;font-size:13px;font-weight:bold;vertical-align:middle}
+.kd.hp{border-radius:50%;width:12px;height:12px;padding:0;border-width:3px;background:#fff}
+.pr.now.over{background:#b0001a}.pr.now.over .pband{background:#b0001a}
+.pr.now.warn{background:#8a6200}.pr.now.warn .pband{background:#8a6200}
+.pr.halt{background:#dff3ff}.pr.halt .pn{font-weight:bold;color:#0b4f7a}
+.hbar{display:inline-block;width:180px;height:12px;margin-left:14px;border-radius:6px;background:#b9d8ec;vertical-align:middle;overflow:hidden}
+.hbar i{display:block;height:100%;background:#0b78c2}
+/* Nachtansicht wie im echten EBuLa */
+#plan.night{background:#05080f;color:#d6dde8}
+#plan.night #planCols{background:#1c2433;color:#9fb0c8}
+#plan.night .pr{border-bottom-color:#1c2433}
+#plan.night .pkm,#plan.night .pd{color:#b8c3d4}
+#plan.night .pr.tunnel .pn,#plan.night .pr.signal .pn,#plan.night .pr.limit .pn,#plan.night .pr.grade .pn{color:#9fb0c8}
+#plan.night .pr.passed{background:#0b1020;color:#5d6b80}#plan.night .pr.passed .pkm,#plan.night .pr.passed .pd{color:#5d6b80}
+#plan.night .pr.slow{background:#3a3000}#plan.night .pr.slow .pn{color:#ffd400}
+#plan.night .pr.halt{background:#08263a}#plan.night .pr.halt .pn{color:#7fd3ff}
+#plan.night .pband{background:#101826}#plan.night .pband i{background:#6b7d9c}#plan.night .pband i.la{background:#f2c200}
+#plan.night .pr.now .pkm,#plan.night .pr.now .pd{color:#fff}
+#plan.night .gr{color:#9fb0c8}#plan.night .kd{border-color:#9fb0c8}#plan.night .kd.hp{background:#05080f}
+#plan.night #planNote{background:#05080f;color:#5d6b80}
+.pr.passed .pt,.pr.passed .pab{font-size:16px;font-weight:normal}
 .pr.stop .pn{font-weight:bold;font-size:23px}
 .pr.tunnel .pn,.pr.signal .pn,.pr.limit .pn{color:#555;font-size:17px}
 .pr.now{background:#1d2733;color:#fff;min-height:62px}
@@ -230,8 +254,8 @@ input[type=range].brk::-webkit-slider-thumb{background:#ff8a3a}
   <div id="planMsg">Warte auf Train Sim World …</div>
   <div id="planBox" style="display:none">
     <div id="planHead"><div id="pClock">--:--:--</div><div id="pSpeed">0 km/h</div><div class="r" id="pOdo">0,0 km gefahren</div></div>
-    <div id="planCols"><div class="pc pkm">KM</div><div class="pc pv">V</div><div class="pc pn">BETRIEBSSTELLE</div>
-      <div class="pc pd">ENTFERNUNG</div><div class="pc pt">AN (CA.)</div></div>
+    <div id="planCols"><div class="pband"></div><div class="pc pkm">KM</div><div class="pc pv">V</div><div class="pc pn">BETRIEBSSTELLE</div>
+      <div class="pc pd">ENTFERNUNG</div><div class="pc pt">AN (CA.)</div><div class="pc pab">AB</div></div>
     <div id="pRows"><div id="pIn"></div></div>
     <div id="planNote">km ab Fahrtbeginn · Zeiten geschätzt (85 % des erlaubten Tempos) · +/− Minuten gegenüber der Schätzung ab letztem Halt</div>
   </div>

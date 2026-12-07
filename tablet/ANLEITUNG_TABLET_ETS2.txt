@@ -177,6 +177,11 @@ Daten-Scan (für den geplanten Fahrplan-Bildschirm):
   Nur die Streckendaten, 90 Sekunden lang alle 5 Sekunden (am besten
   starten, kurz bevor du in einen Bahnhof einfährst und hältst):
      python nova_tablet.py tsw-scan --strecke
+  Fahrgast-Infos des Zugs suchen (Fahrziel, nächster Halt, Zugnummer),
+  3 Minuten lang, am besten während einer Fahrt mit Halten (z. B. ICE).
+  Geht mit jedem Zug, nicht jeder Zug liefert aber solche Infos:
+     python nova_tablet.py tsw-scan --fahrgast
+  Ergebnis: tsw_fahrgast_DATUM.txt neben nova_tablet.py.
 
 
 ---------------------------------------------------------------------
