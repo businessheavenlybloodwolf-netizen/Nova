@@ -134,8 +134,13 @@
     <div class="pfields">
       <span class="field">Modell</span>
       <input type="text" id="sOllamaModel" list="olModels">
-      <datalist id="olModels"><option value="qwen3:8b"><option value="qwen3:4b"><option value="qwen3:14b"><option value="llama3.1:8b"><option value="qwen2.5vl:7b"></datalist>
-      <div class="row"><input type="checkbox" id="sOllamaVision"> Modell kann Bilder sehen (Screenshots + Mausklicks erlauben)</div>
+      <datalist id="olModels"></datalist>
+      <div id="olInfo" style="font-size:12px;opacity:.8;margin:4px 0;line-height:1.5"></div>
+      <div class="row" style="gap:8px"><button class="small" id="olPull" style="display:none">Jetzt herunterladen</button></div>
+      <div style="font-size:12px;opacity:.6;line-height:1.5">Jedes Ollama-Modell mit „tools“ geht – z. B. die qwen3- und qwen4-Reihe.
+        Den genauen Namen von <a href="https://ollama.com/library" target="_blank">ollama.com/library ↗</a> übernehmen
+        (z. B. <code>qwen3:14b</code>). Faustregel: Modellgröße in GB sollte kleiner sein als Ihr Grafikspeicher.</div>
+      <div class="row"><input type="checkbox" id="sOllamaVision"> Modell kann Bilder sehen (Screenshots + Mausklicks erlauben – wird bei Modellen mit „vision“ automatisch erkannt)</div>
     </div></label>
   <label class="prov"><input type="radio" name="prov" value="gemini"> <b>Google Gemini</b>
     <small>Kostenloser Key, sehr gut, versteht Screenshots. <a href="https://aistudio.google.com/apikey" target="_blank">Key holen ↗</a></small>
@@ -1417,8 +1422,50 @@ function openSettings() {
   $('sConvo').checked = cfg.CONVO_MODE !== '0'; $('sConvoTime').value = cfg.CONVO_TIMEOUT || '8';
   loadMemory();
   $('olNote').innerHTML = cfg.ollamaInstalled ? '✓ installiert' : '<a href="https://ollama.com/download" target="_blank">Ollama installieren ↗</a>';
+  loadOllamaModels();
   $('settings').style.display = 'flex';
 }
+/* ---- Ollama: installierte Modelle, Fähigkeiten, Herunterladen ---- */
+let olList = { models: [] }, olTimer = 0;
+const OL_SUGGEST = ['qwen3:4b', 'qwen3:8b', 'qwen3:14b', 'qwen3:30b', 'qwen3:32b'];
+async function loadOllamaModels() {
+  try { olList = await fetch('/ollama/models').then(r => r.json()); } catch { return; }
+  const names = olList.models.map(m => m.name);
+  $('olModels').innerHTML = '';
+  for (const n of [...names, ...OL_SUGGEST.filter(x => !names.includes(x))]) {
+    const o = document.createElement('option'); o.value = n;
+    const m = olList.models.find(x => x.name === n);
+    o.label = m ? `installiert · ${m.gb} GB${m.caps.includes('vision') ? ' · sieht Bilder' : ''}` : 'wird heruntergeladen';
+    $('olModels').append(o);
+  }
+  showOllamaInfo();
+  clearTimeout(olTimer);
+  if (olList.pull && olList.pull.state === 'läuft' && $('settings').style.display === 'flex') olTimer = setTimeout(loadOllamaModels, 1500);
+}
+function showOllamaInfo() {
+  const want = $('sOllamaModel').value.trim().replace(/:latest$/, '');
+  const m = olList.models.find(x => x.name === want || x.name === want + ':latest');
+  const p = olList.pull || {};
+  let t;
+  if (!olList.running) t = 'Ollama läuft gerade nicht – Nova startet es beim ersten Befehl.';
+  else if (p.state === 'läuft' && p.model === want) t = `⬇ Lädt ${want} … ${p.pct} %`;
+  else if (p.state === 'fehler' && p.model === want) t = '⚠ ' + p.error;
+  else if (m) {
+    const c = m.caps;
+    t = `✓ ${m.name} ist installiert (${m.gb} GB)` + (c.length ? ' · ' + [c.includes('tools') ? '✓ Werkzeuge' : '✗ keine Werkzeuge (kann den PC nicht steuern)',
+      c.includes('vision') ? '✓ sieht Bilder' : '', c.includes('thinking') ? 'Denkmodus (Nova schaltet ihn für schnelle Antworten ab)' : ''].filter(Boolean).join(' · ') : '')
+      + (m.ctx ? ` · Kontext bis ${Math.round(m.ctx / 1024)}k` : '');
+  } else t = want ? `${want} ist noch nicht installiert – wird beim ersten Befehl geladen, oder jetzt herunterladen.` : '';
+  $('olInfo').textContent = t;
+  $('olPull').style.display = olList.running && want && !m && p.state !== 'läuft' ? '' : 'none';
+}
+$('sOllamaModel').addEventListener('input', showOllamaInfo);
+$('olPull').onclick = async () => {
+  const r = await fetch('/ollama/pull', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: $('sOllamaModel').value.trim() }) }).then(r => r.json()).catch(e => ({ error: String(e) }));
+  if (r.error) { $('olInfo').textContent = '⚠ ' + r.error; return; }
+  setTimeout(loadOllamaModels, 800);
+};
 function loadMemory() {
   fetch('/memory').then(r => r.json()).then(m => {
     const box = $('memList'); box.innerHTML = '';

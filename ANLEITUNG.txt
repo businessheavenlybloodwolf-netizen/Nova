@@ -315,6 +315,9 @@ PROBLEME
   Umstellen geht auch über ⚙ -> Fenster.
 - "Ollama antwortet nicht": Ollama-App starten (Lama-Symbol unten rechts in der Taskleiste).
 - Lokale KI zu langsam: über ⚙ das Modell qwen3:4b eintragen (kleiner, schneller, etwas dümmer).
+- Anderes Ollama-Modell (z. B. qwen4): ⚙ → Lokal mit Ollama → genauen Namen von ollama.com/library eintragen →
+  „Jetzt herunterladen“. Nova erkennt selbst, ob das Modell Werkzeuge, Bilder und Denkmodus kann, und stellt
+  den Kontext groß genug ein. Das Modell sollte kleiner sein als Ihr Grafikspeicher.
 - Nova.exe nochmal gestartet, aber kein Fenster? Nova läuft schon – ein erneuter Start öffnet
   das Fenster wieder, falls es geschlossen war.
 - Falsches Mikrofon / falsche Kamera: über ⚙ auswählen. Der Pegelbalken zeigt, ob das Mikrofon

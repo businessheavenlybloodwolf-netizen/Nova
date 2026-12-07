@@ -88,6 +88,7 @@ DEFAULTS = {
     "PROVIDER": "",
     "OLLAMA_MODEL": "qwen3:8b",
     "OLLAMA_VISION": "0",
+    "OLLAMA_CTX": "12288",                     # Kontextlänge für Ollama (Werkzeuge + Verlauf; Ollama-Standard ist zu klein)
     "GEMINI_MODEL": "auto",
     "CLAUDE_MODEL": "claude-sonnet-5-5",       # alt, nur noch für ältere .env-Dateien
     # Claude: automatisches Modell-Routing
@@ -1792,7 +1793,7 @@ def system_prompt_parts(provider):
     """(fester Teil, wechselnder Teil). Der feste Teil ändert sich nur, wenn du die Persönlichkeit oder
     Einstellungen änderst, und wird bei Claude gecacht; Uhrzeit und Gedächtnis stehen im wechselnden Teil."""
     os_name = "Windows" if IS_WIN else platform.system()
-    vision = provider != "ollama" or cfg("OLLAMA_VISION") == "1"
+    vision = provider != "ollama" or ollama_vision()
     see = ("Mit 'screenshot' kannst du den Bildschirm sehen und dann gezielt mit 'mouse' klicken." if vision else
            "Du kannst den Bildschirm nicht sehen – nutze Tastenkürzel und type_text statt Mausklicks.")
     console = ("Konsolenbefehle (run_command) nur, wenn kein anderes Werkzeug passt."
@@ -1822,7 +1823,7 @@ Benutzerordner: {Path.home()}"""
     mem = memory_prompt()
     if mem:
         dynamic += "\n" + mem
-    if provider == "ollama" and cfg("OLLAMA_MODEL").startswith("qwen3"):
+    if provider == "ollama" and ollama_thinks(cfg("OLLAMA_MODEL")):
         dynamic += "\n/no_think"
     return p, dynamic
 
@@ -1834,7 +1835,7 @@ def client_tools(provider):
         tools.append(CONSOLE_TOOL)
     if provider == "ollama":
         tools = [t for t in tools if t["name"] in OLLAMA_TOOL_NAMES]
-        if cfg("OLLAMA_VISION") != "1":
+        if not ollama_vision():
             tools = [t for t in tools if t["name"] not in ("screenshot", "mouse")]
     return tools
 
@@ -2136,6 +2137,74 @@ def is_usage_question(text):
     low = text.lower()
     return bool(re.search(USAGE_QUESTION, low)) and bool(
         re.search(r"\b(ich|hab|habe|mich|mir|monat|tokens?|api|claude|wir)\b", low))
+
+
+OLLAMA_INFO = {}          # Modell -> {"caps": set, "ctx": int, "size": int}
+OLLAMA_PULL = {"model": "", "pct": 0, "state": "", "error": ""}
+
+
+async def ollama_info(model, h=None):
+    """Was kann das Modell? (Ollama /api/show: tools, vision, thinking …) – gilt für jedes Modell, auch künftige."""
+    if model in OLLAMA_INFO:
+        return OLLAMA_INFO[model]
+    info = {"caps": set(), "ctx": 0, "family": ""}
+    try:
+        async with httpx.AsyncClient(timeout=10) as hh:
+            d = (await hh.post(f"{OLLAMA_URL}/api/show", json={"model": model})).json()
+        info["caps"] = set(d.get("capabilities") or [])
+        mi = d.get("model_info") or {}
+        info["ctx"] = next((int(v) for k, v in mi.items() if k.endswith(".context_length")), 0)
+        info["family"] = (d.get("details") or {}).get("family", "")
+        if d.get("error"):
+            return info                      # nicht installiert -> nicht merken
+        OLLAMA_INFO[model] = info
+    except Exception:
+        pass
+    return info
+
+
+def ollama_vision():
+    """Bilder sehen: per Haken erzwungen oder vom Modell gemeldet (vision)."""
+    return cfg("OLLAMA_VISION") == "1" or "vision" in OLLAMA_INFO.get(cfg("OLLAMA_MODEL"), {}).get("caps", set())
+
+
+def ollama_thinks(model):
+    caps = OLLAMA_INFO.get(model, {}).get("caps", set())
+    return "thinking" in caps or model.startswith("qwen3")
+
+
+async def ollama_ctx_model(model):
+    """Ollama nimmt über die OpenAI-Schnittstelle nur seinen (kleinen) Standard-Kontext. Darum legt Nova eine
+    Variante mit größerem Kontext an (teilt sich die Modelldatei, kostet keinen Speicherplatz)."""
+    try:
+        want = max(4096, int(cfg("OLLAMA_CTX") or 12288))
+    except ValueError:
+        want = 12288
+    info = await ollama_info(model)
+    if info.get("ctx"):
+        want = min(want, info["ctx"])
+    name = "nova-" + re.sub(r"[^a-z0-9._-]+", "-", model.lower()).strip("-") + f"-{want // 1024}k"
+    if OLLAMA_INFO.get("_ctx", {}).get(model) == name:
+        return name
+    async with httpx.AsyncClient(timeout=120) as h:
+        try:
+            names = {m["name"] for m in (await h.get(f"{OLLAMA_URL}/api/tags")).json().get("models", [])}
+            if name not in names and f"{name}:latest" not in names:
+                r = await h.post(f"{OLLAMA_URL}/api/create",
+                                 json={"model": name, "from": model, "parameters": {"num_ctx": want}, "stream": False})
+                if r.status_code >= 400 or "error" in r.text[:200]:
+                    r = await h.post(f"{OLLAMA_URL}/api/create", json={"name": name, "stream": False,
+                                     "modelfile": f"FROM {model}\nPARAMETER num_ctx {want}"})
+                if r.status_code >= 400 or '"error"' in r.text[:200]:
+                    print("Ollama: Kontext-Variante nicht möglich:", r.text[:200])
+                    return model
+                print(f"Ollama: {name} angelegt (Kontext {want})")
+            OLLAMA_INFO.setdefault("_ctx", {})[model] = name
+            OLLAMA_INFO[name] = info
+            return name
+        except Exception as e:
+            print("Ollama: Kontext-Variante:", e)
+            return model
 
 
 async def ollama_usable():
@@ -2570,7 +2639,7 @@ async def ollama_ready(send):
                 raise RuntimeError("Ollama startet nicht. Bitte starten Sie die Ollama-App einmal von Hand.")
     names = {m["name"] for m in tags.get("models", [])}
     if model in names or f"{model}:latest" in names:
-        return
+        return await ollama_prepare(model)
     await send({"type": "tool", "text": f"lade KI-Modell {model} herunter (einmalig, ein paar GB)…"})
     async with httpx.AsyncClient(timeout=None) as h:
         async with h.stream("POST", f"{OLLAMA_URL}/api/pull", json={"name": model}) as r:
@@ -2580,6 +2649,9 @@ async def ollama_ready(send):
                     continue
                 d = json.loads(line)
                 if d.get("error"):
+                    if "not exist" in d["error"] or "not found" in d["error"]:
+                        raise RuntimeError(f"Das Modell „{model}“ gibt es bei Ollama nicht. Bitte den genauen Namen von "
+                                           "ollama.com/library übernehmen (z. B. qwen3:8b) und über ⚙ eintragen.")
                     raise RuntimeError(f"Modell konnte nicht geladen werden: {d['error']}")
                 if d.get("total") and d.get("completed"):
                     pct = int(d["completed"] * 100 / d["total"])
@@ -2587,6 +2659,16 @@ async def ollama_ready(send):
                         last = pct
                         await send({"type": "status", "text": f"lädt modell {pct} %"})
     await send({"type": "tool", "text": "Modell fertig geladen."})
+    return await ollama_prepare(model)
+
+
+async def ollama_prepare(model):
+    """Fähigkeiten prüfen und die Variante mit großem Kontext liefern."""
+    info = await ollama_info(model)
+    if info["caps"] and "tools" not in info["caps"]:
+        raise RuntimeError(f"Das Modell {model} kann keine Werkzeuge benutzen (den PC also nicht steuern). Bitte wählen Sie "
+                           "über ⚙ ein Modell mit „tools“ auf ollama.com – z. B. aus der qwen-Reihe.")
+    return await ollama_ctx_model(model)
 
 
 def openai_client(provider):
@@ -2611,8 +2693,7 @@ def oa_strip_old_images(history):
 async def run_openai_style(provider, text, history, send, ask):
     client = openai_client(provider)
     if provider == "ollama":
-        await ollama_ready(send)
-        model = cfg("OLLAMA_MODEL")
+        model = await ollama_ready(send) or cfg("OLLAMA_MODEL")
     else:
         model = await gemini_model(client)
     tools = [{"type": "function", "function": {"name": t["name"], "description": t["description"],
@@ -2775,7 +2856,7 @@ def friendly_error(e):
     if "connect" in low and "11434" in low:
         return "Ollama antwortet nicht, Sir. Läuft die Ollama-App?"
     if "does not support tools" in low:
-        return f"Das Modell {cfg('OLLAMA_MODEL')} kann keine Werkzeuge benutzen – bitte wählen Sie über ⚙ z. B. qwen3:8b."
+        return f"Das Modell {cfg('OLLAMA_MODEL')} kann keine Werkzeuge benutzen – bitte wählen Sie über ⚙ ein Modell mit „tools“ (z. B. aus der qwen-Reihe)."
     return s
 
 
@@ -4167,6 +4248,61 @@ async def voice_set_volume(req: Request):
         VOICE["out"].set_volume(v / 100)
     save_settings({"VOICE_VOLUME": str(v)})
     return JSONResponse({"volume": v})
+
+
+@app.get("/ollama/models")
+async def ollama_models():
+    """Installierte Ollama-Modelle mit Größe und Fähigkeiten (für die Auswahl in ⚙)."""
+    out = []
+    try:
+        async with httpx.AsyncClient(timeout=4) as h:
+            tags = (await h.get(f"{OLLAMA_URL}/api/tags")).json().get("models", [])
+        for m in tags:
+            n = m.get("name", "")
+            if n.startswith("nova-"):
+                continue                       # Novas eigene Kontext-Varianten nicht anzeigen
+            info = await ollama_info(n)
+            out.append({"name": n.removesuffix(":latest"), "gb": round(m.get("size", 0) / 1e9, 1),
+                        "caps": sorted(info["caps"]), "ctx": info["ctx"]})
+        running = True
+    except Exception:
+        running = False
+    return JSONResponse({"running": running, "models": sorted(out, key=lambda x: x["name"]), "current": cfg("OLLAMA_MODEL"),
+                         "pull": OLLAMA_PULL})
+
+
+@app.post("/ollama/pull")
+async def ollama_pull(req: Request):
+    """Modell im Hintergrund herunterladen (Fortschritt über /ollama/models)."""
+    model = ((await req.json()).get("model") or "").strip()
+    if not re.match(r"^[\w.\-/]+(:[\w.\-]+)?$", model):
+        return JSONResponse({"error": "Ungültiger Modellname"}, status_code=400)
+    if OLLAMA_PULL["state"] == "läuft":
+        return JSONResponse({"error": f"Es lädt gerade {OLLAMA_PULL['model']}"}, status_code=409)
+
+    async def run():
+        OLLAMA_PULL.update(model=model, pct=0, state="läuft", error="")
+        try:
+            async with httpx.AsyncClient(timeout=None) as h:
+                async with h.stream("POST", f"{OLLAMA_URL}/api/pull", json={"name": model}) as r:
+                    async for line in r.aiter_lines():
+                        if not line.strip():
+                            continue
+                        d = json.loads(line)
+                        if d.get("error"):
+                            raise RuntimeError(d["error"])
+                        if d.get("total") and d.get("completed"):
+                            OLLAMA_PULL["pct"] = int(d["completed"] * 100 / d["total"])
+            OLLAMA_INFO.pop(model, None)
+            await ollama_info(model)
+            OLLAMA_PULL.update(state="fertig", pct=100)
+        except Exception as e:
+            msg = str(e)
+            if "not exist" in msg or "not found" in msg:
+                msg = f"„{model}“ gibt es bei Ollama nicht – bitte den genauen Namen von ollama.com/library übernehmen."
+            OLLAMA_PULL.update(state="fehler", error=msg)
+    asyncio.create_task(run())
+    return JSONResponse({"ok": True})
 
 
 @app.get("/adb/status")
