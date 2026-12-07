@@ -105,6 +105,14 @@ FIELDS = {
     "ferry":              (4306, "?"),
     "train":              (4307, "?"),
     "refuelPayed":        (4309, "?"),
+    # für die Detail-Fenster
+    "engineRpmMax":       (740, "f"),
+    "cargoMass":          (748, "f"),           # kg
+    "brakeTemperature":   (996, "f"),           # °C
+    "oilTemperature":     (1020, "f"),          # °C
+    "airPressureEmergency": (1569, "?"),
+    "truckLicensePlate":  (3212, "64s"),
+    "jobMarket":          (3404, "32s"),
     # erster Anhänger
     "trailerAttached":    (6080, "?"),
     "trailerWearChassis": (6156, "f"),
@@ -258,6 +266,7 @@ class Truck:
         s.update(self._extra(r, ats))
         self._events(r, ats)
         s["events"] = [e for e in self.events if time.time() - e["ts"] < 30]
+        s["history"] = [{"text": e["text"], "kind": e["kind"], "game_time": e.get("game_time")} for e in self.events]
         s["driving"] = True                           # Spiel aktiv: Cockpit zeigen (auch im Stand)
         self.state = s
         return s
@@ -295,6 +304,20 @@ class Truck:
         x["retarder"] = r["retarderBrake"] if r["retarderStepCount"] else None
         x["retarder_max"] = r["retarderStepCount"] or None
         x["diff_lock"] = r["differentialLock"]
+        # nur für die Detail-Fenster auf dem Tablet
+        x["rpm_max"] = r["engineRpmMax"] or None
+        x["oil_c"], x["brake_c"] = r["oilTemperature"], r["brakeTemperature"]
+        x["air_bar"] = round(r["airPressure"] * 0.0689476, 1)
+        x["air_emergency"] = r["airPressureEmergency"]
+        x["plate"] = r["truckLicensePlate"]
+        x["market"] = {"cargo_market": "Frachtmarkt", "freight_market": "Frachtmarkt", "quick_job": "Schnellauftrag",
+                       "external_contracts": "Externer Auftrag", "external_market": "Externer Markt"}.get(
+                           r["jobMarket"], r["jobMarket"])
+        x["cargo_t"] = round(r["cargoMass"] / 1000, 1) if r["cargoMass"] > 0 else None
+        x["odometer"] = r["truckOdometer"]
+        x["due_abs"] = r["time_abs_delivery"] if left is not None else None
+        x["trailer_parts"] = {"fahrgestell": round(100 * r["trailerWearChassis"]), "räder": round(100 * r["trailerWearWheels"]),
+                              "aufbau": round(100 * r["trailerWearBody"])} if r["trailerAttached"] else None
         return x
 
     def _events(self, r, ats):
@@ -330,7 +353,8 @@ class Truck:
         self.prev = dict(r)
         for kind, text in msgs:
             self.event_id += 1
-            self.events.append({"id": self.event_id, "ts": time.time(), "kind": kind, "text": text})
+            self.events.append({"id": self.event_id, "ts": time.time(), "kind": kind, "text": text,
+                                "game_time": r["time_abs"]})
         del self.events[:-10]
 
     # ---- für Nova (Sprache) ----
