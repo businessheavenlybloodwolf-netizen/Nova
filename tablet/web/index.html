@@ -52,7 +52,7 @@ html,body{margin:0;height:100%;background:#02030a;color:#d6e6ff;font-family:Robo
 @-webkit-keyframes flash{0%,100%{background:#02030a}50%{background:#3a0010}}
 @keyframes flash{0%,100%{background:#02030a}50%{background:#3a0010}}
 /* ---- Zug (Zugdetails) ---- */
-#zug{padding:14px}
+#zug{padding:14px 14px 110px;overflow-y:auto;-webkit-overflow-scrolling:touch}
 #zugMsg{text-align:center;color:#6f86b0;font-size:18px;margin-top:30%;padding:0 24px;line-height:1.5}
 #zhead{height:70px;display:-webkit-box;display:flex;-webkit-box-align:center;align-items:center;padding:0 8px}
 #zName{font-size:26px;color:#fff;letter-spacing:.08em}
@@ -60,7 +60,8 @@ html,body{margin:0;height:100%;background:#02030a;color:#d6e6ff;font-family:Robo
 .cbtn{height:56px;padding:0 22px;border:none;border-radius:14px;font-size:17px;background:#16213d;color:#d6e6ff;letter-spacing:.05em}
 .cbtn.on{background:#0f4d3a;color:#3affc8}
 .zrow{display:-webkit-box;display:flex}
-.zrow .cell{min-height:188px}
+.zrow .cell{min-height:188px;min-width:180px}
+.zrow{-webkit-flex-wrap:wrap;flex-wrap:wrap}
 .zrow .val{font-size:40px}
 #zBrkM i{background:#ff8a3a}
 body.overspeed #zug{-webkit-animation:flash 1s infinite;animation:flash 1s infinite}
