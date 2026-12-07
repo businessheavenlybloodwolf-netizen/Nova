@@ -1451,6 +1451,33 @@ TTS_ENGINES = ("edge", "gemini", "elevenlabs")
 TTS_STATE = {"pause_until": {}, "gemini_model": None, "last_error": ""}
 
 
+def tts_error_text(msg):
+    """Technische Fehlermeldung der Stimmen-Dienste -> verständlicher Hinweis."""
+    m = msg or ""
+    low = m.lower()
+    if "kein gemini-key" in low:
+        return "Kein Gemini-API-Key eingetragen – bei der Stimme unter ⚙ eintragen (kostenlos auf aistudio.google.com/apikey)."
+    if "kein elevenlabs-key" in low:
+        return "Kein ElevenLabs-Key eingetragen."
+    if "expired" in low:
+        return "Der Gemini-API-Key ist abgelaufen – auf aistudio.google.com/apikey einen neuen erstellen und unter ⚙ eintragen."
+    if "api_key_invalid" in low or "api key not valid" in low or "invalid api key" in low or m.startswith("401"):
+        return "Der API-Key wurde abgelehnt (ungültig oder gelöscht) – bitte einen neuen von aistudio.google.com/apikey eintragen."
+    if "service_disabled" in low or "has not been used" in low or "api_key_service_blocked" in low or "blocked" in low:
+        return ("Dieser Key darf die Gemini-Schnittstelle nicht benutzen (Einschränkung im Google-Projekt). "
+                "Am einfachsten einen neuen Key auf aistudio.google.com/apikey erstellen.")
+    if "permission_denied" in low or m.startswith("403"):
+        return "Google verweigert den Zugriff mit diesem Key (403) – Key auf aistudio.google.com/apikey prüfen oder neu erstellen."
+    if "resource_exhausted" in low or "quota" in low or m.startswith("429"):
+        return ("Das kostenlose Tageskontingent der Gemini-Stimme ist aufgebraucht – bis morgen spricht die Microsoft-Stimme. "
+                "(Mehr geht mit aktivierter Abrechnung im Google-Konto.)")
+    if m.startswith("404"):
+        return "Google hat das Sprachmodell geändert – Nova sucht das neue automatisch. Bitte gleich noch einmal probieren."
+    if "user location is not supported" in low or "failed_precondition" in low:
+        return "Gemini-Sprachausgabe ist für diesen Key/Standort nicht freigeschaltet."
+    return m
+
+
 async def tts_bytes(text):
     """Sprachausgabe als MP3. Natürlichere Dienste (Gemini/ElevenLabs) mit automatischem Rückfall auf Microsoft."""
     text = addr(text)
@@ -1509,7 +1536,8 @@ async def gemini_tts_model(key):
     chosen = "gemini-2.5-flash-preview-tts"
     try:
         async with httpx.AsyncClient(timeout=15) as c:
-            r = await c.get("https://generativelanguage.googleapis.com/v1beta/models", params={"key": key, "pageSize": 200})
+            r = await c.get("https://generativelanguage.googleapis.com/v1beta/models", params={"pageSize": 200},
+                            headers={"x-goog-api-key": key})
         ids = [x["name"].replace("models/", "") for x in r.json().get("models", [])]
         cands = []
         for i in ids:
@@ -1536,7 +1564,19 @@ async def tts_gemini(text):
     prompts = [f"{style}. Sag auf Deutsch: {text}", f"Sag auf Deutsch: {text}"]
     best = None
     for prompt in prompts:
-        pcm, rate = await _gemini_tts_call(key, model, voice, prompt)
+        try:
+            pcm, rate = await _gemini_tts_call(key, model, voice, prompt)
+        except RuntimeError as e:
+            # Sprachmodell von Google abgeschaltet/umbenannt -> neu suchen und einmal wiederholen
+            if not str(e).startswith("404") or cfg("GEMINI_TTS_MODEL") not in ("", "auto") or TTS_STATE.get("retried"):
+                raise
+            TTS_STATE["gemini_model"] = ""
+            TTS_STATE["retried"] = True
+            try:
+                model = await gemini_tts_model(key)
+                pcm, rate = await _gemini_tts_call(key, model, voice, prompt)
+            finally:
+                TTS_STATE["retried"] = False
         pcm = speech_trim(pcm, rate)
         secs = len(pcm) / 2 / rate
         if best is None or secs < best[2]:
@@ -1595,10 +1635,13 @@ async def _gemini_tts_call(key, model, voice, prompt):
                                  "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}}
     async with httpx.AsyncClient(timeout=40) as c:
         r = await c.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                         params={"key": key}, json=body)
+                         headers={"x-goog-api-key": key}, json=body)
     if r.status_code >= 300:
-        raise RuntimeError(f"{r.status_code} {r.text[:150]}")
-    part = r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]
+        raise RuntimeError(f"{r.status_code} {r.text[:300]}")
+    try:
+        part = r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]
+    except (KeyError, IndexError):
+        raise RuntimeError(f"keine Audiodaten von Gemini ({r.text[:150]})")
     mm = re.search(r"rate=(\d+)", part.get("mimeType", ""))
     return base64.b64decode(part["data"]), int(mm.group(1)) if mm else 24000
 
@@ -4173,6 +4216,10 @@ async def tts_test(req: Request):
         if d.get(f):
             os.environ[k] = str(d[f])
     TTS_STATE["pause_until"].clear()
+    new_key = str(d.get("gemini_key") or "").strip()
+    if new_key:
+        keep["GEMINI_API_KEY"] = os.environ.get("GEMINI_API_KEY")
+        os.environ["GEMINI_API_KEY"] = new_key
     try:
         data = await tts_bytes(d.get("text") or "Guten Abend, Sir. Ich habe mir erlaubt, Ihren Tee bereits aufzusetzen. "
                                                "Darf es sonst noch etwas sein?")
@@ -4183,7 +4230,8 @@ async def tts_test(req: Request):
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
-    return JSONResponse({"audio": base64.b64encode(data).decode(), "fallback": bool(err), "error": err})
+    return JSONResponse({"audio": base64.b64encode(data).decode(), "fallback": bool(err), "error": tts_error_text(err),
+                         "detail": err})
 
 
 # ---------- Stimme direkt aus Nova.exe (Windows) ----------

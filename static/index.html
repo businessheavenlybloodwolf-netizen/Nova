@@ -188,6 +188,8 @@
       <option value="Iapetus">Iapetus – klar (männlich)</option><option value="Orus">Orus – bestimmt (männlich)</option>
       <option value="Algenib">Algenib – rau, tief (männlich)</option><option value="Rasalgethi">Rasalgethi – erzählend (männlich)</option>
     </select>
+    <input id="sGemTtsKey" type="password" autocomplete="off" style="width:100%;margin-top:6px" placeholder="Gemini-API-Key (AIza…)">
+    <div style="font-size:11px;opacity:.6">Derselbe Key wie beim Gehirn „Gemini“ – kostenlos auf <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey ↗</a>.</div>
     <textarea id="sTtsStyle" rows="3" style="width:100%;margin-top:6px;font-size:12px" title="Wie die Stimme sprechen soll"></textarea>
     <div style="font-size:11px;opacity:.6">Sprechstil – frei änderbar (z. B. „etwas schneller“, „mit britischem Akzent“). Nutzt Ihren Gemini-Key.</div>
   </div>
@@ -1081,8 +1083,10 @@ $('ttsTest').onclick = async () => {
   $('ttsInfo').textContent = 'Erzeuge Hörprobe …';
   try {
     const r = await fetch('/tts/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-      engine: $('sTtsEngine').value, voice: $('sVoice').value, gemini_voice: $('sGemVoice').value, eleven_voice: $('sElevenVoice').value }) }).then(r => r.json());
-    $('ttsInfo').textContent = r.fallback ? '⚠ Nicht verfügbar (' + r.error + ') – das ist die Microsoft-Ersatzstimme. Key gespeichert?' : '';
+      engine: $('sTtsEngine').value, voice: $('sVoice').value, gemini_voice: $('sGemVoice').value, eleven_voice: $('sElevenVoice').value,
+      gemini_key: $('sGemTtsKey').value.trim() || $('sGeminiKey').value.trim() }) }).then(r => r.json());
+    $('ttsInfo').textContent = r.fallback ? '⚠ ' + r.error + ' (Zu hören ist die Microsoft-Ersatzstimme.)' : ($('sTtsEngine').value === 'gemini' ? '✓ Gemini-Stimme funktioniert' + ($('sGemTtsKey').value.trim() ? ' – jetzt noch speichern.' : '.') : '');
+    $('ttsInfo').title = r.detail || '';
     if (nativeVoice) await playNative(r.audio).catch(() => { const a = new Audio('data:audio/mpeg;base64,' + r.audio); a.volume = voiceVol / 100; a.play(); });
     else { const a = new Audio('data:audio/mpeg;base64,' + r.audio); a.volume = voiceVol / 100; a.play(); }
   } catch (e) { $('ttsInfo').textContent = String(e); }
@@ -1398,7 +1402,8 @@ function openSettings() {
     $('usageInfo').innerHTML = `<b>Verbrauch ${u.month}:</b> ${money(u.usd)}` + (u.limit ? ` von ${money(u.limit)} (${u.pct.toFixed(0)} %)` : '') +
       (rows.length ? '<br>' + rows.join(' · ') : '');
   }).catch(() => {});
-  $('sGeminiKey').value = ''; $('sClaudeKey').value = '';
+  $('sGeminiKey').value = ''; $('sClaudeKey').value = ''; $('sGemTtsKey').value = '';
+  $('sGemTtsKey').placeholder = cfg.hasGeminiKey ? 'Gemini-API-Key gespeichert ✓ (leer lassen = behalten)' : 'Gemini-API-Key (AIza…) – nötig für diese Stimme';
   $('sGeminiKey').placeholder = cfg.hasGeminiKey ? 'gespeichert ✓ (leer lassen = behalten)' : 'AIza…';
   $('sClaudeKey').placeholder = cfg.hasClaudeKey ? 'gespeichert ✓ (leer lassen = behalten)' : 'sk-ant-…';
   $('sStt').value = (cfg.STT_ENGINE || 'whisper') === 'browser' ? 'browser' : 'whisper:' + (cfg.STT_MODEL || 'small');
@@ -1603,7 +1608,7 @@ $('sSave').onclick = async () => {
     CLAUDE_PRICE_FAST: $('sPriceFast').value, CLAUDE_PRICE_STRONG: $('sPriceStrong').value,
     CLAUDE_HISTORY: $('sClaudeHistory').value, CLAUDE_LIMIT_USD: $('sClaudeLimit').value,
     CLAUDE_SUMMARY: $('sClaudeSummary').checked ? '1' : '0',
-    GEMINI_API_KEY: $('sGeminiKey').value, ANTHROPIC_API_KEY: $('sClaudeKey').value,
+    GEMINI_API_KEY: $('sGeminiKey').value.trim() || $('sGemTtsKey').value.trim(), ANTHROPIC_API_KEY: $('sClaudeKey').value,
     ASSISTANT_NAME: $('sName').value, ANREDE: $('sAnrede').value, TTS_VOICE: $('sVoice').value,
     TTS_ENGINE: $('sTtsEngine').value, GEMINI_TTS_VOICE: $('sGemVoice').value, TTS_STYLE: $('sTtsStyle').value,
     ELEVEN_VOICE: $('sElevenVoice').value, ELEVEN_API_KEY: $('sElevenKey').value, ALLOW_CONSOLE: $('sConsole').checked,
