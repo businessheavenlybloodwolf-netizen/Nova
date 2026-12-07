@@ -41,7 +41,7 @@
 
   // ---------- Ansichten ----------
   var view = 'nova', manualUntil = 0;
-  var VIEWS = { nova: 'tabNova', train: 'tabTrain', plan: 'tabPlan', ctrl: 'tabCtrl', truck: 'tabTruck', navi: 'tabNavi' };
+  var VIEWS = { nova: 'tabNova', train: 'tabTrain', plan: 'tabPlan', zug: 'tabZug', truck: 'tabTruck', navi: 'tabNavi' };
   function show(v, manual) {
     view = v;
     for (var k in VIEWS) {
@@ -55,7 +55,7 @@
   $('tabNova').onclick = function () { show('nova', true); };
   $('tabTrain').onclick = function () { show('train', true); };
   $('tabPlan').onclick = function () { show('plan', true); };
-  $('tabCtrl').onclick = function () { show('ctrl', true); };
+  $('tabZug').onclick = function () { show('zug', true); };
   $('tabTruck').onclick = function () { show('truck', true); };
   $('tabNavi').onclick = function () { show('navi', true); };
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -188,60 +188,33 @@
     $('mic').style.display = ''; $('mic').onclick = listenVoice; $('fab').onclick = listenVoice;
   } else if (SR) { $('mic').style.display = ''; $('mic').onclick = listenVoice; $('fab').onclick = listenVoice; }
 
-  // ---------- Steuern: Hebel per Touch ----------
-  var sendT = {}, lastSent = {};
-  function setControl(kind, value) {
-    sendT.lastTouch = Date.now();
-    clearTimeout(sendT[kind]);
-    sendT[kind] = setTimeout(function () {             // beim Schieben höchstens ~6x pro Sekunde senden
-      if (lastSent[kind] === value) return;
-      lastSent[kind] = value;
-      req('POST', '/phone/tablet/tsw/set', { control: kind, value: value }, 4000, function (err, j) {
-        $('ctrlMsg').textContent = err ? 'Keine Verbindung' : j && !j.ok ? j.error : '';
-      });
-    }, 150);
+  // ---------- Beifahrer (Zug und Lkw getrennt; der Ton kommt vom PC) ----------
+  var COACH = null;
+  function coachToggle(game) {
+    var on = game === 'truck' ? COACH && COACH.truck_on : COACH && COACH.on;
+    req('POST', '/phone/tablet/coach', { on: !on, game: game }, 4000, function (err, j) { if (j) coachUI(j); });
   }
-  function slider(id, kind, label) {
-    var el = $(id), out = $(id + 'V');
-    function upd() { out.textContent = el.value + ' %'; setControl(kind, el.value / 100); }
-    el.oninput = upd; el.onchange = upd;
-    return function (v) { el.value = v; out.textContent = v + ' %'; };
-  }
-  var setPowerUI = slider('sPower', 'power'), setBrakeUI = slider('sBrake', 'brake');
-  function revBtn(id, v) { $(id).onclick = function () { lastSent.reverser = null; setControl('reverser', v); }; }
-  revBtn('rFwd', 1); revBtn('rNeu', 0); revBtn('rBack', -1);
-  $('bRelease').onclick = function () { setBrakeUI(0); lastSent.brake = null; setControl('brake', 0); };
-  $('bEmerg').onclick = function () { setPowerUI(0); setBrakeUI(100); lastSent.power = lastSent.brake = null;
-    setControl('power', 0); setTimeout(function () { setControl('brake', 1); }, 160); };
-  $('coachOn').onclick = function () {
-    req('POST', '/phone/tablet/coach', { on: $('coachOn').className !== 'on' }, 4000, function (err, j) { if (j) coachUI(j); });
-  };
-  $('coachReset').onclick = function () { req('POST', '/phone/tablet/coach', { reset: true }, 4000, function (err, j) { if (j) coachUI(j); }); };
+  $('coachOn').onclick = function () { coachToggle('train'); };
+  $('tCoach').onclick = function () { coachToggle('truck'); };
   function coachUI(c) {
     if (!c) return;
-    $('coachOn').className = c.on ? 'on' : '';
+    COACH = c;
+    $('coachOn').className = 'cbtn' + (c.on ? ' on' : '');
     $('coachOn').textContent = c.on ? 'Beifahrer: AN' : 'Beifahrer: AUS';
+    $('tCoach').className = 'cbtn' + (c.truck_on ? ' on' : '');
+    $('tCoach').textContent = c.truck_on ? 'Beifahrer: AN' : 'Beifahrer: AUS';
     $('score').textContent = c.score;
-    $('scoreInfo').textContent = c.dist_km + ' km · ' + c.over_s + ' s zu schnell · ' + c.harsh + 'x ruppig gebremst';
+    $('score').className = 'val' + (c.score >= 90 ? ' good' : c.score < 60 ? ' bad' : c.score < 80 ? ' warn' : '');
+    $('scoreInfo').textContent = c.dist_km + ' km · ' + c.harsh + 'x ruppig';
   }
 
   // ---------- Fahrpult (Train Sim World) ----------
-  var lastDrive = 0, wasDriving = false, beepCtx = null, lastBeep = 0;
+  var lastDrive = 0, wasDriving = false;
   function fmt(v, d) { return v === null || v === undefined || isNaN(v) ? '–' : (+v).toFixed(d || 0); }
   function pct(v) { // Hebel 0..1 oder -1..1 bzw. 0..100
     if (v === null || v === undefined) return 0;
     v = Math.abs(v); if (v <= 1.0001) v *= 100;
     return Math.max(0, Math.min(100, v));
-  }
-  function beep() {
-    var now = Date.now(); if (now - lastBeep < 2500) return; lastBeep = now;
-    try {
-      var C = window.AudioContext || window.webkitAudioContext; if (!C) return;
-      beepCtx = beepCtx || new C();
-      var o = beepCtx.createOscillator(), g = beepCtx.createGain();
-      o.frequency.value = 880; g.gain.value = 0.15; o.connect(g); g.connect(beepCtx.destination);
-      (o.start || o.noteOn).call(o, 0); (o.stop || o.noteOff).call(o, beepCtx.currentTime + 0.25);
-    } catch (e) {}
   }
   function render(s) {
     var driving = s && s.driving;
@@ -249,30 +222,25 @@
     // automatisch umschalten: Zug fährt -> Fahrpult; 10 s keine Fahrdaten -> zurück zu Nova
     if (Date.now() > manualUntil) {
       if (driving && view === 'nova') show('train');
-      else if (!driving && (view === 'train' || view === 'ctrl' || view === 'plan') && wasDriving && Date.now() - lastDrive > 10000) show('nova');
+      else if (!driving && (view === 'train' || view === 'zug' || view === 'plan') && wasDriving && Date.now() - lastDrive > 10000) show('nova');
     }
     if (driving) wasDriving = true; else if (Date.now() - lastDrive > 10000) wasDriving = false;
     $('dash').style.display = driving ? 'block' : 'none';
     $('tswMsg').style.display = driving ? 'none' : 'block';
     $('planBox').style.display = driving ? 'block' : 'none';
     $('planMsg').style.display = driving ? 'none' : 'block';
+    $('zdash').style.display = driving ? 'block' : 'none';
+    $('zugMsg').style.display = driving ? 'none' : 'block';
     if (!driving) {
-      $('tswMsg').textContent = $('planMsg').textContent = (s && s.error) || 'Warte auf Train Sim World …';
+      $('tswMsg').textContent = $('planMsg').textContent = $('zugMsg').textContent = (s && s.error) || 'Warte auf Train Sim World …';
       document.body.className = '';
       return;
     }
     coachUI(s.coach);
-    $('cSpeed').textContent = fmt(s.speed);
-    $('cLimit').textContent = fmt(s.limit);
-    if (Date.now() - (sendT.lastTouch || 0) > 1500) {   // Schieber dem Spiel nachführen, wenn gerade keiner schiebt
-      if (s.power !== null && s.power !== undefined) setPowerUI(Math.round(pct(s.power)));
-      if (s.brake !== null && s.brake !== undefined) setBrakeUI(Math.round(pct(s.brake)));
-    }
     var over = s.limit && s.speed > s.limit + 2;
     $('speed').textContent = fmt(s.speed);
     $('speed').className = over ? 'over' : '';
     document.body.className = over ? 'overspeed' : '';
-    if (over) beep();
     $('limit').textContent = fmt(s.limit);
     $('nextLimit').textContent = fmt(s.next_limit);
     $('nextDist').textContent = s.next_limit_dist ? 'IN ' + (s.next_limit_dist >= 1000 ? fmt(s.next_limit_dist / 1000, 1) + ' KM' : fmt(s.next_limit_dist) + ' M') : ' ';
@@ -287,6 +255,169 @@
     $('grad').textContent = fmt(s.gradient, 1);
     $('clock').textContent = s.time ? String(s.time).replace(/^.*T/, '').substr(0, 5) : ' ';
     if (view === 'plan') renderPlan(s);
+    renderZug(s);
+  }
+
+  // ---------- Zug: Kacheln mit Zugdetails, Antippen öffnet Details ----------
+  var Z = null;
+  var SIFA = ['bereit', 'Warnung – bestätigen!', 'Zwangsbremsung'];
+  function kn(v) { return v === null || v === undefined ? '–' : fmt(Math.abs(v), Math.abs(v) < 100 ? 1 : 0) + ' kN'; }
+  function bar(v) { return v === null || v === undefined ? '–' : fmt(v, 1).replace('.', ',') + ' bar'; }
+  function setv(id, txt, cls) { var e = $(id); e.textContent = txt; e.className = 'val' + (cls ? ' ' + cls : ''); }
+  function nextOf(s, type) {
+    var a = (s.route && s.route.ahead) || [];
+    for (var i = 0; i < a.length; i++) if (a[i].type === type) return a[i];
+    return null;
+  }
+  function renderZug(s) {
+    Z = s;
+    var t = s.train || {}, NB = ' ';
+    $('zName').textContent = t.cls || 'ZUG';
+    $('zInfo').textContent = [t.mass_t ? t.mass_t + ' t' : '', t.length_m ? t.length_m + ' m' : ''].filter(Boolean).join(' · ') || NB;
+    var over = s.limit && s.speed > s.limit + 2;
+    setv('zSpeed', fmt(s.speed) + ' km/h', over ? 'bad' : '');
+    $('zSpeedL').textContent = s.limit ? 'erlaubt ' + fmt(s.limit) + (s.next_limit ? ' · dann ' + fmt(s.next_limit) : '') : NB;
+    setv('zPow', s.power === null || s.power === undefined ? '–' : fmt(pct(s.power)) + ' %', t.slip ? 'warn' : '');
+    $('zPowM').firstChild.style.width = pct(s.power) + '%';
+    $('zPowL').textContent = t.slip ? 'SCHLEUDERN' : t.traction_lock ? 'Zugkraftsperre' : t.te_kn !== undefined ? 'Zugkraft ' + kn(t.te_kn) : NB;
+    setv('zBrk', s.brake === null || s.brake === undefined ? '–' : fmt(pct(s.brake)) + ' %');
+    $('zBrkM').firstChild.style.width = pct(s.brake) + '%';
+    $('zBrkL').textContent = t.be_kn ? 'Bremskraft ' + kn(t.be_kn) : t.ebrake ? 'E-Bremse ' + fmt(pct(t.ebrake)) + ' %' : NB;
+    var g = t.gauge1 || t.gauge2;
+    setv('zAir', g ? bar(g[0]) : '–');
+    $('zAirL').textContent = g && g[1] ? 'roter Zeiger ' + bar(g[1]) : NB;
+    var sg = nextOf(s, 'signal'), asp = sg ? aspect(sg.aspect) : s.signal ? aspect(s.signal) : null;
+    setv('zSig', asp ? asp[0] : '–', asp && asp[1] === '#e3001b' ? 'bad' : asp && asp[1] === '#18a558' ? 'good' : asp ? 'warn' : '');
+    $('zSigL').textContent = sg ? 'in ' + dist(sg.dist) : s.signal_dist ? 'in ' + dist(s.signal_dist) : NB;
+    setv('zGrad', s.gradient === null || s.gradient === undefined ? '–' : fmt(s.gradient, 1) + ' ‰');
+    var st = nextOf(s, 'stop');
+    $('zGradL').textContent = st ? st.name + ' ' + dist(st.dist) : NB;
+    if (t.sifa === undefined) setv('zSifa', '–');
+    else setv('zSifa', !t.sifa_on ? 'AUS' : t.sifa ? (t.sifa >= 2 ? 'BREMSUNG' : 'TASTEN!') : 'OK', !t.sifa_on ? 'warn' : t.sifa ? 'bad' : 'good');
+    $('zSifaL').textContent = t.lzb ? 'LZB ' + t.lzb + ' km/h' : t.afb ? 'AFB ' + t.afb + ' km/h' : NB;
+    setv('zDrv', t.amps ? fmt(Math.abs(t.amps)) + ' A' : t.rpm ? fmt(t.rpm) + ' /min' : t.accel !== undefined ? (t.accel >= 0 ? '+' : '') + fmt(t.accel, 2) : '–');
+    $('zDrvL').textContent = t.amps || t.rpm ? (t.accel !== undefined ? 'Beschl. ' + fmt(t.accel, 2) + ' m/s²' : NB) : t.accel !== undefined ? 'm/s² Beschleunigung' : NB;
+    var r = s.reverser;
+    setv('zRev', r === null || r === undefined ? '–' : r > 0.1 ? 'VOR' : r < -0.1 ? 'ZURÜCK' : 'NEUTRAL');
+    $('zClock').textContent = s.time ? String(s.time).replace(/^.*T/, '').substr(0, 5) + ' Uhr' : NB;
+    setv('zMass', t.mass_t ? t.mass_t + ' t' : '–');
+    $('zMassL').textContent = t.length_m ? t.length_m + ' m lang' : NB;
+    setv('zTrip', s.route ? fmt(s.route.odo_km, 1) + ' km' : '–');
+    $('zTripL').textContent = t.vmax_trip ? 'max. ' + t.vmax_trip + ' km/h' : NB;
+    renderZDet(s);
+  }
+  var ZDET = { zSpeed: 'z_tempo', zPow: 'z_trak', zBrk: 'z_brems', zAir: 'z_brems', zSig: 'z_signal', zGrad: 'z_strecke',
+               zSifa: 'z_sicher', zDrv: 'z_trak', zRev: 'z_tempo', zMass: 'z_zug', zTrip: 'z_fahrt', score: 'z_beifahrer' };
+  (function () {
+    for (var id in ZDET) (function (id) {
+      var box = $(id).parentNode;
+      box.className += ' tap';
+      box.onclick = function () { detKey = ZDET[id]; $('tdet').style.display = 'block'; if (Z) renderZDet(Z); };
+    })(id);
+    $('tdetBody').addEventListener('click', function (e) {
+      if (e.target.id === 'zReset') req('POST', '/phone/tablet/coach', { reset: true }, 4000, function (err, j) { if (j) { coachUI(j); if (Z) { Z.coach = j; renderZDet(Z); } } });
+      if (e.target.id === 'zCoachT') coachToggle('train');
+    });
+  })();
+  function renderZDet(s) {
+    if (!detKey || detKey.indexOf('z_') !== 0) return;
+    if (!s || !s.driving) { closeDet(); return; }
+    var t = s.train || {}, h = '', title = '', a = (s.route && s.route.ahead) || [], i, it, n;
+    var dk = function (v, u, d) { return v === null || v === undefined ? '–' : fmt(v, d || 0) + (u || ''); };
+    if (detKey === 'z_tempo') {
+      title = 'TEMPO';
+      h += dr('Geschwindigkeit', dk(s.speed, ' km/h'), s.limit && s.speed > s.limit + 2 ? 'bad' : '');
+      h += dr('Erlaubt', dk(s.limit, ' km/h'));
+      if (s.next_limit) h += dr('Nächste Begrenzung', fmt(s.next_limit) + ' km/h in ' + dist(s.next_limit_dist));
+      if (t.lzb) h += dr('LZB erlaubt', t.lzb + ' km/h' + (t.lzb_warn ? ' (Warnung ab ' + t.lzb_warn + ')' : ''));
+      if (t.afb) h += dr('AFB-Sollgeschwindigkeit', t.afb + ' km/h');
+      if (t.accel !== undefined) h += dr('Beschleunigung', (t.accel >= 0 ? '+' : '') + fmt(t.accel, 2) + ' m/s²', t.accel < -1.2 ? 'warn' : '');
+      if (s.route && s.route.vmax) h += dr('Höchstgeschwindigkeit Zug', s.route.vmax + ' km/h');
+      h += dr('Schnellste Fahrt bisher', dk(t.vmax_trip, ' km/h'));
+      var r = s.reverser;
+      h += dr('Richtung', r === null || r === undefined ? '–' : r > 0.1 ? 'vorwärts' : r < -0.1 ? 'rückwärts' : 'neutral');
+      h += '<div class="dsec">BEGRENZUNGEN VORAUS</div>'; n = 0;
+      for (i = 0; i < a.length && n < 6; i++) if (a[i].type === 'limit') { it = a[i]; n++;
+        h += dr('in ' + dist(it.dist) + (it.temp || it.slow ? ' · Langsamfahrstelle' : ''), fmt(it.kmh) + ' km/h', it.temp || it.slow ? 'warn' : ''); }
+      if (!n) h += dr('Keine', '');
+    } else if (detKey === 'z_trak') {
+      title = 'TRAKTION';
+      h += dr('Fahrschalter', s.power === null || s.power === undefined ? '–' : fmt(pct(s.power)) + ' %');
+      h += dbar(pct(s.power));
+      h += dr('Zugkraft', kn(t.te_kn));
+      if (t.amps !== undefined) h += dr('Fahrmotorstrom', fmt(Math.abs(t.amps)) + ' A');
+      if (t.rpm) h += dr('Motordrehzahl', fmt(t.rpm) + ' /min');
+      if (t.accel !== undefined) h += dr('Beschleunigung', (t.accel >= 0 ? '+' : '') + fmt(t.accel, 2) + ' m/s²');
+      if (t.slip !== undefined) h += dr('Schleudern', t.slip ? 'JA – Fahrschalter zurück' : 'nein', t.slip ? 'bad' : 'good');
+      if (t.traction_lock !== undefined) h += dr('Zugkraftsperre', t.traction_lock ? 'aktiv (z. B. Türen offen)' : 'aus', t.traction_lock ? 'warn' : 'good');
+      if (s.gradient !== null && s.gradient !== undefined) h += dr('Steigung hier', fmt(s.gradient, 1) + ' ‰');
+    } else if (detKey === 'z_brems') {
+      title = 'BREMSE';
+      h += dr('Führerbremsventil', s.brake === null || s.brake === undefined ? '–' : fmt(pct(s.brake)) + ' %');
+      h += dbar(pct(s.brake), '#ff8a3a');
+      if (t.ebrake !== undefined) h += dr('E-Bremse (Hebel)', fmt(pct(t.ebrake)) + ' %');
+      h += dr('Bremskraft', kn(t.be_kn));
+      if (t.gauge1) { h += dr('Manometer 1 · weißer Zeiger', bar(t.gauge1[0])); h += dr('Manometer 1 · roter Zeiger', bar(t.gauge1[1])); }
+      if (t.gauge2) { h += dr('Manometer 2 · weißer Zeiger', bar(t.gauge2[0])); h += dr('Manometer 2 · roter Zeiger', bar(t.gauge2[1])); }
+      if (!t.gauge1 && !t.gauge2) h += dr('Druckanzeigen', 'liefert dieser Zug nicht');
+      if (t.accel !== undefined && t.accel < 0) h += dr('Verzögerung', fmt(-t.accel, 2) + ' m/s²', t.accel < -1.2 ? 'warn' : '');
+      if (s.speed > 5 && t.accel < -0.05) h += dr('Bremsweg bei dieser Verzögerung', dist(Math.pow(s.speed / 3.6, 2) / (2 * -t.accel)));
+    } else if (detKey === 'z_signal') {
+      title = 'SIGNALE';
+      n = 0;
+      for (i = 0; i < a.length && n < 8; i++) if (a[i].type === 'signal') { it = a[i]; n++;
+        var sa = aspect(it.aspect);
+        h += dr('in ' + dist(it.dist) + (it.permissive ? ' · permissiv' : ''), '<span class="dot" style="background:' + sa[1] + '"></span>' + esc(sa[0]),
+                sa[1] === '#e3001b' ? 'bad' : sa[1] === '#18a558' ? 'good' : 'warn'); }
+      if (!n) h += dr('Nächstes Signal', s.signal ? esc(String(s.signal).replace(/_/g, ' ')) + (s.signal_dist ? ' in ' + dist(s.signal_dist) : '') : '–');
+    } else if (detKey === 'z_strecke') {
+      title = 'STRECKE';
+      h += dr('Steigung hier', s.gradient === null || s.gradient === undefined ? '–' : fmt(s.gradient, 1) + ' ‰');
+      h += '<div class="dsec">VORAUS</div>'; n = 0;
+      for (i = 0; i < a.length && n < 10; i++) { it = a[i];
+        if (it.type === 'stop') { n++; h += dr(esc(it.name) + (it.track ? ' · Gl. ' + esc(it.track) : ''), dist(it.dist)); }
+        else if (it.type === 'tunnel') { n++; h += dr('Tunnel ' + esc(it.name || ''), dist(it.dist)); }
+        else if (it.type === 'grade') { n++; h += dr((it.permille > 0 ? 'Steigung ' : 'Gefälle ') + fmt(Math.abs(it.permille), 0) + ' ‰ auf ' + dist(it.len), 'in ' + dist(it.dist)); } }
+      if (!n) h += dr('Nichts gemeldet', '');
+    } else if (detKey === 'z_sicher') {
+      title = 'SICHERHEIT';
+      h += dr('Sifa', t.sifa === undefined ? 'liefert dieser Zug nicht' : !t.sifa_on ? 'ausgeschaltet' : SIFA[Math.min(2, t.sifa)] || t.sifa,
+              t.sifa === undefined ? '' : !t.sifa_on ? 'warn' : t.sifa ? 'bad' : 'good');
+      h += dr('LZB', t.lzb ? 'aktiv · ' + t.lzb + ' km/h' : 'nicht aktiv');
+      h += dr('AFB (Tempomat)', t.afb ? 'aktiv · ' + t.afb + ' km/h' : 'nicht aktiv');
+      if (t.traction_lock !== undefined) h += dr('Zugkraftsperre', t.traction_lock ? 'aktiv' : 'aus', t.traction_lock ? 'warn' : 'good');
+      if (t.slip !== undefined) h += dr('Schleudern', t.slip ? 'ja' : 'nein', t.slip ? 'bad' : 'good');
+    } else if (detKey === 'z_zug') {
+      title = 'ZUG';
+      h += dr('Baureihe', esc(t.cls || '–'));
+      h += dr('Gewicht', t.mass_t ? t.mass_t + ' t' : '–');
+      h += dr('Länge', t.length_m ? t.length_m + ' m' : '–');
+      if (s.route && s.route.vmax) h += dr('Höchstgeschwindigkeit', s.route.vmax + ' km/h');
+      if (t.mass_t && t.te_kn) h += dr('Zugkraft je Tonne', fmt(1000 * t.te_kn / t.mass_t, 1) + ' N/t');
+      h += dr('Spiel', esc(s.game || '–'));
+    } else if (detKey === 'z_fahrt') {
+      title = 'FAHRT';
+      h += dr('Gefahren', s.route ? fmt(s.route.odo_km, 1) + ' km' : '–');
+      h += dr('Schnellste Geschwindigkeit', dk(t.vmax_trip, ' km/h'));
+      h += dr('Spielzeit', s.time ? String(s.time).replace(/^.*T/, '').substr(0, 8) : '–');
+      var ps = (s.route && s.route.passed) || [];
+      if (ps.length) { h += '<div class="dsec">LETZTE HALTE</div>';
+        for (i = ps.length - 1; i >= 0; i--) { it = ps[i];
+          h += dr(esc(it.name), (it.halt_s ? 'Halt ' + Math.round(it.halt_s / 60) + ' min' : 'durch') + (it.delay_s ? ' · ' + (it.delay_s > 0 ? '+' : '−') + Math.abs(Math.round(it.delay_s / 60)) + ' min' : '')); } }
+    } else if (detKey === 'z_beifahrer') {
+      title = 'BEIFAHRER';
+      var c = s.coach || COACH || {};
+      h += dr('Punkte', (c.score === undefined ? '–' : c.score) + ' / 100', c.score >= 90 ? 'good' : c.score < 60 ? 'bad' : c.score < 80 ? 'warn' : '');
+      h += dbar(c.score, c.score >= 80 ? '#3df5c2' : c.score >= 60 ? '#f2b705' : '#ff4d6a');
+      h += dr('Strecke', (c.dist_km || 0) + ' km');
+      h += dr('Zu schnell', (c.over_s || 0) + ' s');
+      h += dr('Ruppig gebremst', (c.harsh || 0) + '×');
+      h += dr('Ansagen', c.on ? 'an · Ton kommt vom PC' : 'aus', c.on ? 'good' : '');
+      h += '<div style="display:flex;margin-top:18px"><button class="cbtn' + (c.on ? ' on' : '') + '" id="zCoachT" style="flex:1;margin-right:10px">' +
+           (c.on ? 'Beifahrer ausschalten' : 'Beifahrer einschalten') + '</button><button class="cbtn" id="zReset" style="flex:1">Neue Fahrt (Punkte auf 100)</button></div>';
+    }
+    $('tdetTitle').textContent = title;
+    $('tdetBody').innerHTML = h;
   }
 
   // ---------- Fahrplan (EBuLa-Stil) ----------
@@ -427,7 +558,7 @@
       if (err) setStatus(err === 'timeout' || err === 'offline' ? 'Keine Verbindung – USB-Kabel prüfen' : ''); else setStatus('');
       render(err ? null : j);
       // im Fahrpult schnell (4x/s), sonst nur gelegentlich schauen, ob ein Zug losfährt
-      setTimeout(tswLoop, (view === 'train' || view === 'ctrl' || view === 'plan') && j && j.driving ? 250 : 2000);
+      setTimeout(tswLoop, (view === 'train' || view === 'zug' || view === 'plan') && j && j.driving ? 250 : 2000);
     });
   }
   tswLoop();
@@ -445,7 +576,7 @@
     }
     $('tdash').style.display = ok ? 'block' : 'none';
     $('truckMsg').style.display = ok ? 'none' : 'block';
-    if (!ok && detKey) closeDet();
+    if (!ok && detKey && detKey.indexOf('z_') !== 0) closeDet();
     if (!ok) { $('truckMsg').textContent = (s && s.error) || 'Warte auf Euro Truck Simulator …'; return; }
     T = s;
     if (s.coach) coachUI(s.coach);
@@ -550,7 +681,7 @@
   function wearColor(p) { return p >= 25 ? '#ff4d6a' : p >= 10 ? '#f2b705' : '#3df5c2'; }
   function yes(b) { return b ? 'AN' : 'AUS'; }
   function renderDet(s) {
-    if (!detKey) return;
+    if (!detKey || detKey.indexOf('z_') === 0) return;
     var A = mph(s), du = A ? ' mi' : ' km', vu = A ? ' mph' : ' km/h', h = '', title = '', k;
     var distU = function (m) { return m > 0 ? fmt(A ? m / 1609.344 : m / 1000, m < 10000 ? 1 : 0) + du : '–'; };
     var vol = function (l) { return fmt(A ? l / 3.785 : l) + (A ? ' gal' : ' l'); };

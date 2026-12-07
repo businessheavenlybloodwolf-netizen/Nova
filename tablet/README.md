@@ -49,18 +49,22 @@ Kopplungsschlüssel, PC-Einstellungen und Handy-Zugang sind darüber nicht errei
 - **NOVA**: mit Nova reden (Text oder Mikrofon, falls der Browser es kann). Nova antwortet mit Stimme vom PC.
   Das Gespräch ist eigenständig, Handy und PC sind nicht betroffen.
 - **FAHRPULT**: Live-Daten aus Train Sim World: Geschwindigkeit, erlaubte und nächste Begrenzung,
-  Fahrschalter, Bremse, Richtung, Signal, Steigung, Uhrzeit. Bei zu hoher Geschwindigkeit blinkt es rot und piept.
+  Fahrschalter, Bremse, Richtung, Signal, Steigung, Uhrzeit. Bei zu hoher Geschwindigkeit blinkt es rot (mit Beifahrer piept es zusätzlich am PC).
 - Fährt ein Zug, schaltet das Tablet automatisch aufs Fahrpult, danach zurück zu Nova.
   Fragt man Nova während der Fahrt („Wie schnell darf ich hier?“), kennt Nova die Live-Daten.
 
-- **STEUERN**: Fahrschalter und Bremse als Schieber, Richtung vor/neutral/zurück, „Bremse lösen“ und
-  Schnellbremsung. Die Schieber folgen den Hebeln im Spiel. Welcher Hebel im aktuellen Zug wie heißt, sucht Nova selbst.
+- **ZUG**: Zugdetails als Kacheln: Tempo, Traktion (Fahrschalter, Zugkraft), Bremse (Bremskraft), Druckluft,
+  Signal, Strecke, Sifa/LZB/AFB, Antrieb (Strom bzw. Drehzahl), Richtung, Zug (Baureihe, Gewicht, Länge), Fahrt
+  und Beifahrer-Punkte. Antippen öffnet Details, z. B. die nächsten Begrenzungen, Signale, Steigungen, Manometer
+  oder die letzten Halte. Was ein Zug nicht liefert, steht als „–“ da. Gelenkt wird der Zug im Spiel oder per Sprachbefehl.
 - **Sprachbefehle** (Mikrofon-Knopf, auch im Fahrpult): „Fahrschalter auf 50 Prozent“, „Gas auf siebzig“,
   „Bremse auf 30 Prozent“, „Bremse lösen“, „Notbremse“, „Richtung vorwärts/rückwärts/neutral“, „Fahrschalter weg“.
   Das geht sofort ohne KI. Alles andere beantwortet Nova wie gewohnt, mit den Live-Daten.
-- **Beifahrer** (an/aus unter STEUERN): sagt rechtzeitig Geschwindigkeitswechsel an („In 450 Metern 60.
+- **Beifahrer** (Knopf oben in ZUG, eigener Knopf in LKW): sagt rechtzeitig Geschwindigkeitswechsel an („In 450 Metern 60.
   Langsam bremsen.“), warnt bei zu hoher Geschwindigkeit und vergibt Punkte (Abzug für zu schnell und
-  ruppiges Bremsen). An jedem Halt gibt es eine kurze Rückmeldung. „Neue Fahrt“ setzt die Punkte zurück.
+  ruppiges Bremsen). An jedem Halt gibt es eine kurze Rückmeldung. „Neue Fahrt“ (in den Beifahrer-Details) setzt die
+  Punkte zurück. Zug und Lkw werden getrennt an- und ausgeschaltet. **Ton nur am PC:** Ansagen und Warnton kommen aus
+  den PC-Lautsprechern (direkt aus Nova bzw. über das Nova-Fenster), das Tablet blendet den Satz nur ein.
 
 **Mit Nova am PC sprechen, das Tablet macht mit:** Ist das Tablet per USB verbunden, kannst du ganz normal
 mit Nova am PC reden (PC-Mikrofon). Das Gespräch erscheint zusätzlich auf dem Tablet (als „PC: …“),

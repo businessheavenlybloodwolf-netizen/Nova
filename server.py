@@ -3825,26 +3825,82 @@ async def tablet_tsw_set(req: Request):
 
 
 # ---- Beifahrer: warnt vor Begrenzungen, merkt sich Fehler, bewertet die Fahrt ----
-COACH = {"on": cfg("TABLET_COACH") != "0", "task": None, "score": 100.0, "over_s": 0.0, "harsh": 0,
+COACH = {"on": cfg("TABLET_COACH") != "0", "truck_on": cfg("TABLET_COACH_TRUCK") != "0", "task": None,
+         "last_beep": 0.0, "score": 100.0, "over_s": 0.0, "harsh": 0,
          "announced": None, "last_over_say": 0.0, "last_speed": None, "last_ts": 0.0, "moving": False,
          "stopped_since": 0.0, "dist_km": 0.0}
 
 
 def coach_info():
-    return {"on": COACH["on"], "score": round(COACH["score"]), "over_s": round(COACH["over_s"]),
+    return {"on": COACH["on"], "truck_on": COACH["truck_on"], "score": round(COACH["score"]), "over_s": round(COACH["over_s"]),
             "harsh": COACH["harsh"], "dist_km": round(COACH["dist_km"], 1)}
 
 
-async def coach_say(text):
-    await tablet_send({"type": "coach", "text": text})
-    sp = Speaker(tablet_send)
-    sp.say(text)
-    sp.flush()
-    if sp.task:
+async def coach_say(text, game="train"):
+    """Beifahrer spricht – immer über den PC. Das Tablet blendet den Satz nur ein (kein Ton am Tablet)."""
+    await tablet_send({"type": "coach", "text": text, "game": game})
+    clean = speech.clean_for_speech(text)
+    try:
+        data = await tts_bytes(clean)
+    except Exception as e:
+        print("Beifahrer-Stimme:", repr(e))
+        data = None
+    await pc_play(data, clean)
+
+
+async def pc_play(data=None, text="", wav=False):
+    """Ton am PC ausgeben: direkt aus Nova (Windows) oder über das offene Nova-Fenster."""
+    out = await asyncio.to_thread(voice_out)
+    if out and data:
         try:
-            await sp.task
+            await asyncio.to_thread(out.play, data)
+            return True
+        except Exception as e:
+            print("Beifahrer-Ton direkt:", repr(e))
+    sent = False
+    for send in list(CLIENT_SENDS.values()):
+        try:
+            if data:
+                await send({"type": "audio", "data": base64.b64encode(data).decode()})
+            elif text:
+                await send({"type": "noaudio", "text": text})
+            sent = True
         except Exception:
             pass
+    return sent
+
+
+def _beep_wav(freq=880, dur=0.25):
+    import io as _io
+    import math
+    import struct
+    import wave
+    rate, n = 22050, int(22050 * dur)
+    buf = _io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        fade = int(rate * 0.01)
+        w.writeframes(b"".join(struct.pack("<h", int(9000 * min(1, i / fade, (n - i) / fade)
+                                                      * math.sin(2 * math.pi * freq * i / rate))) for i in range(n)))
+    return buf.getvalue()
+
+
+async def pc_beep():
+    """Warnton am PC (zu schnell), höchstens alle 2,5 Sekunden."""
+    now = time.time()
+    if now - COACH["last_beep"] < 2.5:
+        return
+    COACH["last_beep"] = now
+    out = await asyncio.to_thread(voice_out)
+    if out:
+        try:
+            await asyncio.to_thread(out.tone)
+            return
+        except Exception as e:
+            print("Warnton:", repr(e))
+    await pc_play(_beep_wav())
 
 
 def coach_reset():
@@ -3881,6 +3937,8 @@ async def coach_loop():
         COACH["last_speed"], COACH["last_ts"] = v, now
         if not COACH["on"]:
             continue
+        if lim and v > lim + 2:
+            await pc_beep()
         # Halt erkannt: kurze Rückmeldung zur Fahrt seit dem letzten Halt
         if v > 20:
             COACH["moving"] = True
@@ -3950,7 +4008,7 @@ async def tablet_map_tile(game: str, z: int, x: int, y: int):
 
 async def truck_coach_step():
     s = TRUCK.poll()
-    if not s.get("connected") or s.get("paused") or not COACH["on"]:
+    if not s.get("connected") or s.get("paused") or not COACH["truck_on"]:
         return
     now = time.time()
     v, lim = s.get("speed") or 0, s.get("limit")
@@ -3959,12 +4017,12 @@ async def truck_coach_step():
     if lim and v > lim + 6 and now - TRUCK_COACH["over_say"] > 20:
         TRUCK_COACH["over_say"] = now
         COACH["score"] = max(0, COACH["score"] - 1)
-        await coach_say(f"Tempolimit {lim * f:.0f}{' ' + unit if unit else ''}.")
+        await coach_say(f"Tempolimit {lim * f:.0f}{' ' + unit if unit else ''}.", "truck")
     if s.get("fuel_cap"):
         pct = 100 * s["fuel"] / s["fuel_cap"]
         if pct < 15 and not TRUCK_COACH["fuel_warned"]:
             TRUCK_COACH["fuel_warned"] = True
-            await coach_say(f"Tank fast leer, noch etwa {s.get('fuel_range', 0) * f:.0f} {'Meilen' if ats else 'Kilometer'}.")
+            await coach_say(f"Tank fast leer, noch etwa {s.get('fuel_range', 0) * f:.0f} {'Meilen' if ats else 'Kilometer'}.", "truck")
         elif pct > 25:
             TRUCK_COACH["fuel_warned"] = False
     dst = s.get("dst") or ""
@@ -3973,7 +4031,7 @@ async def truck_coach_step():
     rd = s.get("route_dist") or 0
     if s.get("job") and 0 < rd < 1500 and TRUCK_COACH["arrive_warned"] != dst:
         TRUCK_COACH["arrive_warned"] = dst
-        await coach_say(f"Gleich am Ziel{': ' + dst if dst else ''}.")
+        await coach_say(f"Gleich am Ziel{': ' + dst if dst else ''}.", "truck")
 
 
 @app.get("/phone/tablet/coach")
@@ -3985,8 +4043,12 @@ async def tablet_coach_get():
 async def tablet_coach_set(req: Request):
     d = await req.json()
     if "on" in d:
-        COACH["on"] = bool(d["on"])
-        save_settings({"TABLET_COACH": "1" if COACH["on"] else "0"})
+        if d.get("game") == "truck":                         # eigener Schalter für den Lkw
+            COACH["truck_on"] = bool(d["on"])
+            save_settings({"TABLET_COACH_TRUCK": "1" if COACH["truck_on"] else "0"})
+        else:
+            COACH["on"] = bool(d["on"])
+            save_settings({"TABLET_COACH": "1" if COACH["on"] else "0"})
     if d.get("reset"):
         coach_reset()
     return JSONResponse(coach_info())

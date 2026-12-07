@@ -54,6 +54,28 @@ PATHS = {
     "time":     [("TimeOfDay.Data", "aid")],
 }
 
+# Zugdetails (Tablet-Ansicht ZUG): nur lesen, seltener als die Fahrdaten. Name -> (Pfad, alle n Sekunden).
+# Die HUD_-Funktionen hat jeder Zug (Basisklasse), liefern aber je nach Zug nicht alles.
+_A = "CurrentDrivableActor"
+DETAIL = {
+    "te":     (f"{_A}.Function.HUD_GetTractiveEffort", 1),
+    "accel":  (f"{_A}.Function.HUD_GetAcceleration", 1),
+    "gauge1": (f"{_A}.Function.HUD_GetBrakeGauge_1", 2),
+    "gauge2": (f"{_A}.Function.HUD_GetBrakeGauge_2", 3),
+    "amps":   (f"{_A}.Function.HUD_GetAmmeter", 2),
+    "rpm":    (f"{_A}.Function.HUD_GetEngineRPM", 2),
+    "slip":   (f"{_A}.Function.HUD_GetIsSlipping", 2),
+    "sifa":   (f"{_A}.Function.HUD_GetAlerter", 1),
+    "afb":    (f"{_A}.Function.HUD_GetSpeedControlTarget", 3),
+    "lzb":    (f"{_A}.Function.HUD_GetMaxPermittedSpeed", 3),
+    "tlock":  (f"{_A}.Function.HUD_GetIsTractionLocked", 3),
+    "ebrake": (f"{_A}.Function.HUD_GetElectricBrakeHandle", 2),
+    "mass":   (f"{_A}.Property.FormationTotalWeightKG", 30),
+    "length": (f"{_A}/RailVehiclePhysicsComponent0.Function.GetFormationLength", 30),
+    "cls":    (f"{_A}.ObjectClass", 30),
+}
+DETAIL_PER_TICK = 3          # höchstens so viele Detail-Abfragen pro Durchlauf (das Spiel ist langsam)
+
 
 def game_name(folder):
     """'TrainSimWorld' -> 'Train Sim World', 'TrainSimWorld7EGS' -> 'Train Sim World 7 (Epic)'."""
@@ -65,6 +87,15 @@ def game_name(folder):
     if rest:
         name += " (Epic)" if rest.upper().startswith("EGS") else f" ({rest})"
     return name
+
+
+def train_name(cls):
+    """'RVM_DCZ_DB_BR612_A_C' -> 'BR 612', sonst den Klassennamen ohne Vor- und Nachsilben."""
+    m = re.search(r"(?:BR|Class|class)_?(\d{2,4}[A-Za-z]?)", cls or "")
+    if m:
+        return ("BR " if cls[m.start()] in "B" else "Class ") + m.group(1)
+    t = re.sub(r"^(RVM|BP|RV)_|_C$", "", cls or "")
+    return t.replace("_", " ")[:24]
 
 
 def _doc_dirs():
@@ -181,6 +212,8 @@ class TSW:
                 print("tsw_paths.json fehlerhaft:", e)
         self.state = {"connected": False, "driving": False, "error": "noch nicht gestartet", "ts": 0}
         self.raw = {}
+        self.detail = {}              # Name -> (Zeit, Wert) der Zugdetails
+        self.detail_retry = {}        # Name -> Zeitpunkt, ab dem ein fehlender Wert neu gefragt wird
         self.cands, self.ranges = {}, {}
         self._route_reset()
 
@@ -301,6 +334,7 @@ class TSW:
         self.last.clear()
         self.retry_at.clear()
         self.controls = {}
+        self.detail, self.detail_retry = {}, {}
         self._route_reset()
 
     def _fail(self, msg):
@@ -403,11 +437,101 @@ class TSW:
         s["driving"] = s.get("speed") is not None
         if s["driving"]:
             s["route"] = self._route(raw, s, now)
+            await self._read_detail(now)
+            s["train"] = self._train(s, now)
         if not s["driving"]:
             s["error"] = f"{self.game} verbunden – warte, bis du einen Zug fährst …"
         if s["driving"] != self.state.get("driving") or not self.state.get("connected"):
             print("TSW:", f"{self.game}: Zug erkannt" if s["driving"] else s["error"])
         self.state = s
+
+    # ---- Zugdetails ----
+    async def _read_detail(self, now):
+        """Die fälligsten Detailwerte lesen (höchstens DETAIL_PER_TICK pro Durchlauf)."""
+        due = []
+        for n, (path, every) in DETAIL.items():
+            if now < self.detail_retry.get(n, 0):
+                continue
+            t = self.detail.get(n, (0, None))[0]
+            if now - t >= every:
+                due.append((t, n, path))
+        for _, n, path in sorted(due)[:DETAIL_PER_TICK]:
+            try:
+                v = await self.get(path)
+            except PermissionError:
+                raise
+            except TRANSIENT:
+                continue
+            if v is None:
+                self.detail_retry[n] = now + 30           # hat dieser Zug nicht
+                self.detail.pop(n, None)
+            else:
+                self.detail[n] = (now, v)
+
+    def _dv(self, name, *words, now=None):
+        """Zahl aus einem Detailwert (Schlüssel enthält alle Wörter, klein geschrieben)."""
+        t, v = self.detail.get(name, (0, None))
+        if v is None or (now and now - t > 15 + DETAIL[name][1] * 3):
+            return None
+        f = _flat(v)
+        if not words:
+            return next((_num(x) for x in f.values() if _num(x) is not None), None)
+        return _pick(f, *words)
+
+    def _train(self, s, now):
+        d = lambda *a: self._dv(*a, now=now)
+        sp = s.get("speed") or 0
+        self.trip["vmax"] = max(self.trip["vmax"], sp)
+        out = {"vmax_trip": round(self.trip["vmax"])}
+        te, be = d("te", "tractive"), d("te", "brake")
+        if te is not None:
+            out["te_kn"] = round(te / 1000, 1)
+        if be is not None:
+            out["be_kn"] = round(be / 1000, 1)
+        a = d("accel")
+        if a is not None:
+            out["accel"] = round(a, 2)
+        for g in ("gauge1", "gauge2"):
+            w, r = d(g, "white"), d(g, "red")
+            if w or r:                                      # beide 0: diese Anzeige gibt es nicht
+                out[g] = [round((w or 0) / 1e5, 2), round((r or 0) / 1e5, 2)]
+        amps = d("amps", "amps")
+        if amps is not None:
+            out["amps"] = round(amps)
+        rpm = d("rpm", "needle1")
+        if rpm:
+            out["rpm"] = round(rpm)
+        slip = d("slip", "slip")
+        if slip is not None:
+            out["slip"] = bool(slip)
+        st, en = d("sifa", "state"), d("sifa", "enabled")
+        if st is not None:
+            out["sifa"] = int(st)
+            out["sifa_on"] = bool(en) if en is not None else True
+        if d("afb", "active"):
+            v = d("afb", "speed")
+            out["afb"] = round(v * 3.6) if v is not None else None
+        if d("lzb", "active"):
+            mx, wn = d("lzb", "maxspeed"), d("lzb", "warning")
+            out["lzb"] = round(mx * 3.6) if mx else None
+            out["lzb_warn"] = round(wn * 3.6) if wn else None
+        tl = d("tlock", "locked")
+        if tl is not None:
+            out["traction_lock"] = bool(tl)
+        eb, eba = d("ebrake", "position"), d("ebrake", "active")
+        if eb is not None and eba:
+            out["ebrake"] = eb
+        m = d("mass")
+        if m:
+            out["mass_t"] = round(m / 1000)
+        ln = d("length")
+        if ln:
+            out["length_m"] = round(ln)
+        cls = self.detail.get("cls", (0, None))[1]
+        if cls:
+            name = str(next(iter(_flat(cls).values()), "")) if isinstance(cls, dict) else str(cls)
+            out["cls"] = train_name(name)
+        return out
 
     # ---- Fahrplan: kommende Bahnsteige, Tunnel, Tempowechsel und Signale (aus der Streckenhilfe) ----
     # TSW liefert keine Kilometertafeln und keine Fahrplanzeiten. Deshalb: Kilometer ab Fahrtbeginn
@@ -417,6 +541,7 @@ class TSW:
         self.passed, self.near, self.pend = [], {}, {}
         self.slow_ends = set()
         self.plan = {}
+        self.trip = {"vmax": 0.0}
 
     @staticmethod
     def _clean_name(n):

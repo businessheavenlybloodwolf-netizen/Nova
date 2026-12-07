@@ -92,7 +92,8 @@ Fragt Android beim ersten Mikrofon-Druck nach der Mikrofon-Erlaubnis -> Erlauben
 Die Ansichten oben in der App:
   NOVA      mit Nova reden (Text oder Mikrofon), Antwort mit Stimme vom PC
   FAHRPULT  Live-Daten aus Train Sim World
-  STEUERN   Zug steuern per Touch (Fahrschalter, Bremse, Richtung)
+  FAHRPLAN  EBuLa-Fahrplan mit Halten, Begrenzungen und Signalen
+  ZUG       Zugdetails als Kacheln, antippen = Details
   LKW       Cockpit für Euro Truck Simulator 2 / American Truck Simulator
   NAVI      Karte mit deiner Position für ETS2 / ATS
 
@@ -164,8 +165,10 @@ Sprachbefehle (Mikrofon-Knopf am Tablet oder am PC):
   "Fahrschalter weg"
 Fragen wie "Wie schnell darf ich hier?" beantwortet Nova mit den Live-Daten.
 
-Beifahrer (an/aus unter STEUERN): kündigt Tempowechsel an, warnt bei zu
-schnell, vergibt Punkte. "Neue Fahrt" setzt die Punkte zurück.
+Beifahrer (Knopf oben in ZUG): kündigt Tempowechsel an, warnt bei zu
+schnell, vergibt Punkte. "Neue Fahrt" (Kachel BEIFAHRER antippen) setzt
+die Punkte zurück. Ansagen und Warnton kommen nur aus den PC-Lautsprechern,
+das Tablet zeigt den Satz nur an.
 
 Daten-Scan (für den geplanten Fahrplan-Bildschirm):
   Im Spiel in den Führerstand setzen, losfahren, dann am PC:
@@ -216,8 +219,9 @@ Daten-Scan (für den geplanten Fahrplan-Bildschirm):
            es außerhalb des Bildes, zeigt ein gelber Pfeil am Rand hin.
            (Die genaue Route wie im Spiel-Navi gibt das Spiel nicht her.)  + / - zoomen, mit dem Finger verschieben,
            Knopf mit dem Kreis = wieder dem Lkw folgen.
-   Der Beifahrer warnt bei mehr als 6 km/h über dem Limit, bei Tank unter
-   15 % und kurz vor dem Ziel.
+   Der Beifahrer (eigener Knopf oben rechts in LKW, getrennt vom Zug)
+   warnt bei mehr als 6 km/h über dem Limit, bei Tank unter 15 % und
+   kurz vor dem Ziel. Die Stimme kommt vom PC.
 
  5c) Straßenkarte für NAVI erzeugen (einmalig, pro Spiel)
 

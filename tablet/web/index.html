@@ -64,28 +64,21 @@ html,body{margin:0;height:100%;background:#02030a;color:#d6e6ff;font-family:Robo
 body.overspeed #train{-webkit-animation:flash 1s infinite;animation:flash 1s infinite}
 @-webkit-keyframes flash{0%,100%{background:#02030a}50%{background:#3a0010}}
 @keyframes flash{0%,100%{background:#02030a}50%{background:#3a0010}}
-/* ---- Steuern ---- */
-#ctrl{padding:14px 20px}
-#ctrlTop{height:96px;display:-webkit-box;display:flex;-webkit-box-pack:justify;justify-content:space-between;-webkit-box-align:center;align-items:center}
-#cSpeed{font-size:54px;color:#fff;vertical-align:middle}
-#cLimitBox{vertical-align:middle;display:inline-block}
-#ctrlMsg{color:#ff6b80;font-size:15px}
-#levers{display:-webkit-box;display:flex}
-.lever{-webkit-box-flex:1;flex:1;margin:6px;padding:14px 18px;border-radius:14px;background:#0b1020}
-input[type=range]{-webkit-appearance:none;width:100%;height:56px;background:transparent;margin-top:8px}
-input[type=range]::-webkit-slider-runnable-track{height:18px;border-radius:9px;background:#1a2440}
-input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:54px;height:54px;margin-top:-18px;border-radius:12px;background:#3aa8ff}
-input[type=range].brk::-webkit-slider-thumb{background:#ff8a3a}
-#ctrlBtns{display:-webkit-box;display:flex;margin-top:8px}
-#ctrlBtns button,#coachBox button{-webkit-box-flex:1;flex:1;margin:6px;height:64px;border:none;border-radius:14px;font-size:17px;
-  background:#16213d;color:#d6e6ff;letter-spacing:.05em}
-#ctrlBtns button:active{background:#3aa8ff;color:#02030a}
-#bEmerg{background:#b3001b !important;color:#fff !important;font-weight:bold}
-#coachBox{display:-webkit-box;display:flex;-webkit-box-align:center;align-items:center;margin-top:8px}
-#coachOn.on{background:#0f4d3a !important;color:#3affc8 !important}
-#scoreWrap{-webkit-box-flex:2;flex:2;text-align:center}
-#score{font-size:44px;color:#fff}
-#coach{display:none;position:absolute;top:10px;left:50%;width:70%;margin-left:-35%;z-index:5;padding:14px 18px;border-radius:14px;
+/* ---- Zug (Zugdetails) ---- */
+#zug{padding:14px}
+#zugMsg{text-align:center;color:#6f86b0;font-size:18px;margin-top:30%;padding:0 24px;line-height:1.5}
+#zhead{height:70px;display:-webkit-box;display:flex;-webkit-box-align:center;align-items:center;padding:0 8px}
+#zName{font-size:26px;color:#fff;letter-spacing:.08em}
+#zInfo{-webkit-box-flex:1;flex:1;margin-left:16px;color:#6f86b0;font-size:16px}
+.cbtn{height:56px;padding:0 22px;border:none;border-radius:14px;font-size:17px;background:#16213d;color:#d6e6ff;letter-spacing:.05em}
+.cbtn.on{background:#0f4d3a;color:#3affc8}
+.zrow{display:-webkit-box;display:flex}
+.zrow .cell{min-height:188px}
+.zrow .val{font-size:40px}
+#zBrkM i{background:#ff8a3a}
+body.overspeed #zug{-webkit-animation:flash 1s infinite;animation:flash 1s infinite}
+#tCoach{position:absolute;right:20px;top:14px;z-index:4}
+#coach{display:none;position:fixed;top:100px;left:50%;width:70%;margin-left:-35%;z-index:5;padding:14px 18px;border-radius:14px;
   background:#3aa8ff;color:#02030a;font-size:22px;font-weight:bold;text-align:center}
 #fab{position:absolute;right:22px;bottom:22px;width:76px;height:76px;border-radius:50%;border:none;font-size:32px;
   background:#3aa8ff;color:#02030a;box-shadow:0 0 24px #3aa8ff88;z-index:9}
@@ -215,7 +208,7 @@ input[type=range].brk::-webkit-slider-thumb{background:#ff8a3a}
 </style>
 </head>
 <body>
-<div id="tabs"><div id="tabNova" class="on">NOVA</div><div id="tabTrain">FAHRPULT</div><div id="tabPlan">FAHRPLAN</div><div id="tabCtrl">STEUERN</div><div id="tabTruck">LKW</div><div id="tabNavi">NAVI</div></div>
+<div id="tabs"><div id="tabNova" class="on">NOVA</div><div id="tabTrain">FAHRPULT</div><div id="tabPlan">FAHRPLAN</div><div id="tabZug">ZUG</div><div id="tabTruck">LKW</div><div id="tabNavi">NAVI</div></div>
 <div id="status"></div>
 
 <div id="nova" class="view on">
@@ -230,7 +223,6 @@ input[type=range].brk::-webkit-slider-thumb{background:#ff8a3a}
 </div>
 
 <div id="train" class="view">
-  <div id="coach"></div>
   <div id="tswMsg">Warte auf Train Sim World …</div>
   <div id="dash">
     <div id="row1">
@@ -261,28 +253,32 @@ input[type=range].brk::-webkit-slider-thumb{background:#ff8a3a}
   </div>
 </div>
 
-<div id="ctrl" class="view">
-  <div id="ctrlTop">
-    <div><span id="cSpeed">–</span> <small>km/h</small> &nbsp; <span class="sign small" id="cLimitBox"><span id="cLimit">–</span></span></div>
-    <div id="ctrlMsg"></div>
-  </div>
-  <div id="levers">
-    <div class="lever"><div class="lbl">FAHRSCHALTER</div><div class="val" id="sPowerV">0 %</div>
-      <input type="range" id="sPower" min="0" max="100" step="5" value="0"></div>
-    <div class="lever"><div class="lbl">BREMSE</div><div class="val" id="sBrakeV">0 %</div>
-      <input type="range" id="sBrake" min="0" max="100" step="5" value="0" class="brk"></div>
-  </div>
-  <div id="ctrlBtns">
-    <button id="rFwd">VOR</button><button id="rNeu">NEUTRAL</button><button id="rBack">ZURÜCK</button>
-    <button id="bRelease">BREMSE LÖSEN</button><button id="bEmerg">SCHNELLBREMSUNG</button>
-  </div>
-  <div id="coachBox">
-    <button id="coachOn" class="on">Beifahrer: AN</button>
-    <div id="scoreWrap"><span id="score">100</span><small> / 100</small><div class="lbl" id="scoreInfo">&nbsp;</div></div>
-    <button id="coachReset">Neue Fahrt</button>
+<div id="zug" class="view">
+  <div id="zugMsg">Warte auf Train Sim World …</div>
+  <div id="zdash" style="display:none">
+    <div id="zhead"><span id="zName">ZUG</span><span id="zInfo">&nbsp;</span><button id="coachOn" class="cbtn">Beifahrer: AUS</button></div>
+    <div class="zrow">
+      <div class="cell"><div class="lbl">TEMPO</div><div class="val" id="zSpeed">–</div><div class="lbl" id="zSpeedL">&nbsp;</div></div>
+      <div class="cell"><div class="lbl">TRAKTION</div><div class="val" id="zPow">–</div><div class="meter" id="zPowM"><i></i></div><div class="lbl" id="zPowL">&nbsp;</div></div>
+      <div class="cell"><div class="lbl">BREMSE</div><div class="val" id="zBrk">–</div><div class="meter" id="zBrkM"><i></i></div><div class="lbl" id="zBrkL">&nbsp;</div></div>
+      <div class="cell"><div class="lbl">DRUCKLUFT</div><div class="val" id="zAir">–</div><div class="lbl" id="zAirL">&nbsp;</div></div>
+    </div>
+    <div class="zrow">
+      <div class="cell"><div class="lbl">SIGNAL</div><div class="val" id="zSig">–</div><div class="lbl" id="zSigL">&nbsp;</div></div>
+      <div class="cell"><div class="lbl">STRECKE</div><div class="val" id="zGrad">–</div><div class="lbl" id="zGradL">&nbsp;</div></div>
+      <div class="cell"><div class="lbl">SIFA</div><div class="val" id="zSifa">–</div><div class="lbl" id="zSifaL">&nbsp;</div></div>
+      <div class="cell"><div class="lbl">ANTRIEB</div><div class="val" id="zDrv">–</div><div class="lbl" id="zDrvL">&nbsp;</div></div>
+    </div>
+    <div class="zrow">
+      <div class="cell"><div class="lbl">RICHTUNG</div><div class="val" id="zRev">–</div><div class="lbl" id="zClock">&nbsp;</div></div>
+      <div class="cell"><div class="lbl">ZUG</div><div class="val" id="zMass">–</div><div class="lbl" id="zMassL">&nbsp;</div></div>
+      <div class="cell"><div class="lbl">FAHRT</div><div class="val" id="zTrip">–</div><div class="lbl" id="zTripL">&nbsp;</div></div>
+      <div class="cell"><div class="lbl">BEIFAHRER</div><div class="val" id="score">–</div><div class="lbl" id="scoreInfo">&nbsp;</div></div>
+    </div>
   </div>
 </div>
 <div id="truck" class="view">
+  <button id="tCoach" class="cbtn">Beifahrer: AUS</button>
   <div id="truckMsg">Warte auf Euro Truck Simulator …</div>
   <div id="tdash" style="display:none">
     <div id="trow1">
@@ -319,6 +315,7 @@ input[type=range].brk::-webkit-slider-thumb{background:#ff8a3a}
 
 <button id="fab" style="display:none">🎤</button>
 <div id="toast"></div>
+<div id="coach"></div>
 <div id="tdet"><div id="tdetBox"><div id="tdetHead"><span id="tdetTitle"></span><button id="tdetX">✕</button></div>
   <div id="tdetBody"></div></div></div>
 
