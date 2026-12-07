@@ -12,7 +12,7 @@ import struct
 import time
 
 MMF_NAME = "Local\\SCSTelemetry"
-READ_SIZE = 4400                     # alles bis vor die Anhänger-Daten
+READ_SIZE = 6168                     # alles bis einschließlich Verschleiß des ersten Anhängers
 PLUGIN_REVISION = 12
 
 # Name -> (Byte-Position, struct-Format). Feldnamen wie im Plugin-Header (für die Prüfung im Build).
@@ -66,7 +66,58 @@ FIELDS = {
     "compSrc":            (3132, "64s"),
     "jobIncome":          (4000, "Q"),
     "onJob":              (4300, "?"),
+    # Lenkzeit, Liefertermin, Verbrauch, Warnungen
+    "restStop":           (500, "i"),           # Minuten bis zur nötigen Pause (negativ = überfällig)
+    "time_abs_delivery":  (88, "I"),            # Liefertermin, Spielzeit in Minuten
+    "plannedDistanceKm":  (100, "I"),
+    "retarderStepCount":  (76, "I"),
+    "retarderBrake":      (108, "I"),
+    "adblueCapacity":     (712, "f"),
+    "fuelAvgConsumption": (1004, "f"),          # Liter pro km
+    "adblue":             (1012, "f"),
+    "oilPressure":        (1016, "f"),          # psi
+    "waterTemperature":   (1024, "f"),          # °C
+    "batteryVoltage":     (1028, "f"),
+    "adblueWarning":      (1571, "?"),
+    "oilPressureWarning": (1572, "?"),
+    "waterTemperatureWarning": (1573, "?"),
+    "batteryVoltageWarning": (1574, "?"),
+    "differentialLock":   (1608, "?"),
+    # Ereignisse (Strafzettel, Maut, Fähre, Zug, Tanken, Abgabe, Abbruch)
+    "jobDeliveredDeliveryTime": (440, "I"),
+    "jobDeliveredEarnedXp": (640, "i"),
+    "jobDeliveredCargoDamage": (1456, "f"),
+    "jobDeliveredDistanceKm": (1460, "f"),
+    "refuelAmount":       (1464, "f"),
+    "fineOffence":        (3436, "32s"),
+    "ferryTargetName":    (3532, "64s"),
+    "trainTargetName":    (3788, "64s"),
+    "jobCancelledPenalty": (4200, "q"),
+    "jobDeliveredRevenue": (4208, "q"),
+    "fineAmount":         (4216, "q"),
+    "tollgatePayAmount":  (4224, "q"),
+    "ferryPayAmount":     (4232, "q"),
+    "trainPayAmount":     (4240, "q"),
+    "jobCancelled":       (4302, "?"),
+    "jobDelivered":       (4303, "?"),
+    "fined":              (4304, "?"),
+    "tollgate":           (4305, "?"),
+    "ferry":              (4306, "?"),
+    "train":              (4307, "?"),
+    "refuelPayed":        (4309, "?"),
+    # erster Anhänger
+    "trailerAttached":    (6080, "?"),
+    "trailerWearChassis": (6156, "f"),
+    "trailerWearWheels":  (6160, "f"),
+    "trailerWearBody":    (6164, "f"),
 }
+
+FINES = {"crash": "Unfall", "avoid_sleeping": "keine Pause gemacht", "wrong_way": "Falschfahrt",
+         "speeding_camera": "Blitzer", "no_lights": "ohne Licht", "red_signal": "rote Ampel",
+         "speeding": "zu schnell", "avoid_weighing": "Waage umfahren", "illegal_trailer": "unerlaubter Anhänger",
+         "avoid_inspection": "Kontrolle umfahren", "illegal_border_crossing": "illegaler Grenzübertritt",
+         "hard_shoulder_violation": "Standstreifen benutzt", "damaged_vehicle_usage": "beschädigtes Fahrzeug",
+         "generic": "Verstoß"}
 
 
 def parse(buf):
@@ -139,6 +190,9 @@ class Truck:
         self.state = {"connected": False, "driving": False, "error": "noch nicht gestartet", "ts": 0}
         self.raw = {}
         self.last_open_try = 0.0
+        self.prev = {}                       # für Ereignisse: Zustand beim letzten Lesen
+        self.events = []                     # [{id, ts, kind, text}]
+        self.event_id = 0
 
     def _fail(self, msg):
         self.state = {"connected": False, "driving": False, "error": msg, "ts": time.time()}
@@ -201,9 +255,83 @@ class Truck:
             "income": r["jobIncome"], "truck": " ".join(x for x in (r["truckBrand"], r["truckName"]) if x),
             "game_time": r["time_abs"],
         }
+        s.update(self._extra(r, ats))
+        self._events(r, ats)
+        s["events"] = [e for e in self.events if time.time() - e["ts"] < 30]
         s["driving"] = True                           # Spiel aktiv: Cockpit zeigen (auch im Stand)
         self.state = s
         return s
+
+    @staticmethod
+    def _extra(r, ats):
+        """Lenkzeit, Liefertermin, Verbrauch, Warnungen, Verschleiß im Detail, Retarder."""
+        x = {}
+        rest = r["restStop"]
+        x["rest_min"] = rest if -100000 < rest < 100000 and r["time_abs"] else None
+        left = None
+        if r["onJob"] and 0 < r["time_abs_delivery"] < 4000000000 and r["time_abs"]:
+            left = r["time_abs_delivery"] - r["time_abs"]
+            if left > 60 * 24 * 30:                # ohne echten Termin (z. B. Sonderaufträge)
+                left = None
+        x["deadline_min"] = left
+        x["late_min"] = round(r["routeTime"] / 60 - left) if left is not None and r["routeDistance"] > 0 else None
+        x["planned_km"] = r["plannedDistanceKm"] or None
+        c = r["fuelAvgConsumption"]
+        x["consumption"] = round(c * 100, 1) if 0 < c < 5 else None          # l/100 km
+        x["adblue"] = round(100 * r["adblue"] / r["adblueCapacity"]) if r["adblueCapacity"] > 0 else None
+        x["oil_psi"], x["water_c"], x["battery_v"] = r["oilPressure"], r["waterTemperature"], r["batteryVoltage"]
+        warn = []
+        for key, name in (("oilPressureWarning", "ÖLDRUCK"), ("waterTemperatureWarning", "WASSERTEMPERATUR"),
+                          ("batteryVoltageWarning", "BATTERIE"), ("adblueWarning", "ADBLUE")):
+            if r[key] and r["engineEnabled"] or (key == "adblueWarning" and r[key]):
+                warn.append(name)
+        x["warnings"] = warn
+        x["wear"] = {"motor": round(100 * r["wearEngine"]), "getriebe": round(100 * r["wearTransmission"]),
+                     "kabine": round(100 * r["wearCabin"]), "rahmen": round(100 * r["wearChassis"]),
+                     "räder": round(100 * r["wearWheels"])}
+        x["trailer"] = r["trailerAttached"]
+        x["trailer_wear"] = round(100 * max(r["trailerWearChassis"], r["trailerWearWheels"], r["trailerWearBody"])) \
+            if r["trailerAttached"] else None
+        x["retarder"] = r["retarderBrake"] if r["retarderStepCount"] else None
+        x["retarder_max"] = r["retarderStepCount"] or None
+        x["diff_lock"] = r["differentialLock"]
+        return x
+
+    def _events(self, r, ats):
+        """Spiel-Ereignisse als kurze Meldung (Strafzettel, Maut, Fähre, Zug, Tanken, Abgabe, Abbruch).
+        Ausgelöst, wenn das Kennzeichen anspringt – oder bei gesetztem Kennzeichen der Betrag wechselt."""
+        cur = "$" if ats else "€"
+        p = self.prev
+        def fired(flag, *vals):
+            if not r[flag]:
+                return False
+            if not p.get(flag):
+                return True
+            return any(r[v] != p.get(v) for v in vals)
+        msgs = []
+        if p:                                         # beim ersten Lesen nichts melden (alte Kennzeichen)
+            if fired("fined", "fineAmount", "fineOffence"):
+                msgs.append(("fine", f"Strafzettel: {FINES.get(r['fineOffence'], r['fineOffence'] or 'Verstoß')}"
+                                     f" – {r['fineAmount']} {cur}"))
+            if fired("tollgate", "tollgatePayAmount"):
+                msgs.append(("toll", f"Maut bezahlt: {r['tollgatePayAmount']} {cur}"))
+            if fired("ferry", "ferryTargetName", "ferryPayAmount"):
+                msgs.append(("ferry", f"Fähre nach {r['ferryTargetName'] or '?'}: {r['ferryPayAmount']} {cur}"))
+            if fired("train", "trainTargetName", "trainPayAmount"):
+                msgs.append(("train", f"Zug nach {r['trainTargetName'] or '?'}: {r['trainPayAmount']} {cur}"))
+            if fired("refuelPayed", "refuelAmount"):
+                msgs.append(("fuel", f"Getankt: {r['refuelAmount']:.0f} l" if r["refuelAmount"] > 0 else "Getankt"))
+            if fired("jobDelivered", "jobDeliveredRevenue", "jobDeliveredEarnedXp"):
+                msgs.append(("delivered", f"Abgeliefert: {r['jobDeliveredRevenue']} {cur} · +{r['jobDeliveredEarnedXp']} EP"
+                                          f" · Ladungsschaden {100 * r['jobDeliveredCargoDamage']:.0f} %"
+                                          f" · {r['jobDeliveredDistanceKm']:.0f} km"))
+            if fired("jobCancelled", "jobCancelledPenalty"):
+                msgs.append(("cancelled", f"Auftrag abgebrochen: Strafe {r['jobCancelledPenalty']} {cur}"))
+        self.prev = dict(r)
+        for kind, text in msgs:
+            self.event_id += 1
+            self.events.append({"id": self.event_id, "ts": time.time(), "kind": kind, "text": text})
+        del self.events[:-10]
 
     # ---- für Nova (Sprache) ----
     def summary(self):
@@ -225,6 +353,16 @@ class Truck:
             parts.append(f"Tank {100 * s['fuel'] / s['fuel_cap']:.0f} % (Reichweite {s['fuel_range']:.0f} km)")
         if s.get("damage"):
             parts.append(f"Lkw-Schaden {s['damage']} %")
+        if s.get("rest_min") is not None:
+            parts.append("Pause überfällig" if s["rest_min"] <= 0 else f"Pause nötig in {fmt_minutes(s['rest_min'])}")
+        if s.get("deadline_min") is not None:
+            late = s.get("late_min")
+            parts.append(f"Liefertermin in {fmt_minutes(max(0, s['deadline_min']))}"
+                         + ("" if late is None else f" ({late} Min zu spät)" if late > 0 else " (pünktlich)"))
+        if s.get("consumption"):
+            parts.append(f"Verbrauch {s['consumption']:.0f} l/100 km")
+        if s.get("warnings"):
+            parts.append("Warnung: " + ", ".join(s["warnings"]))
         return f"Live-Daten aus {s['game']} (der Nutzer fährt gerade Lkw): " + ", ".join(parts) + "."
 
 

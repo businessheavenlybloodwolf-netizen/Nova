@@ -109,7 +109,7 @@ input[type=range].brk::-webkit-slider-thumb{background:#ff8a3a}
 .pv{width:96px;text-align:center}
 .pn{-webkit-box-flex:1;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pd{width:130px;text-align:right;color:#333}
-.pt{width:150px;text-align:right;font-weight:bold;white-space:nowrap}
+.pt{width:190px;text-align:right;font-weight:bold;white-space:nowrap}
 .pr.passed .pt{font-size:16px;font-weight:normal}
 .pr.stop .pn{font-weight:bold;font-size:23px}
 .pr.tunnel .pn,.pr.signal .pn,.pr.limit .pn{color:#555;font-size:17px}
@@ -123,13 +123,20 @@ input[type=range].brk::-webkit-slider-thumb{background:#ff8a3a}
 .vs.la{border-color:#000;background:#ffd400;border-radius:4px}
 .lab{display:inline-block;margin:0 10px 0 0;padding:1px 7px;background:#ffd400;color:#000;border:2px solid #000;border-radius:4px;font-size:15px;font-weight:bold}
 .pr.now .lab{margin-left:16px}
+.pr.grade .pn{color:#555;font-size:17px}.gr{display:inline-block;width:26px;margin-right:8px;font-weight:bold;color:#1d2733;text-align:center}
+.dl{display:inline-block;margin-left:8px;padding:0 6px;border-radius:5px;font-size:15px;font-weight:bold;color:#fff;vertical-align:middle}
+.dl.late{background:#d0021b}.dl.early{background:#18a558}
+.perm{display:inline-block;margin-left:6px;padding:0 6px;border:1px solid #888;border-radius:5px;font-size:13px;color:#555}
+.bdot{display:inline-block;width:16px;height:16px;margin-left:10px;border-radius:50%;background:#e3001b;vertical-align:middle;
+  -webkit-animation:bblink 0.8s infinite;animation:bblink 0.8s infinite}
+@-webkit-keyframes bblink{50%{opacity:.2}}@keyframes bblink{50%{opacity:.2}}
 .dot{display:inline-block;width:16px;height:16px;border-radius:50%;margin-right:8px;vertical-align:middle}
 .tun{display:inline-block;width:26px;height:14px;border:3px solid #555;border-bottom:none;border-radius:13px 13px 0 0;margin-right:8px;vertical-align:middle}
 #planNote{position:absolute;left:0;right:0;bottom:0;height:24px;line-height:24px;padding:0 12px;text-align:right;font-size:12px;color:#8a96a3;background:#eef1f4}
 /* ---- LKW ---- */
 #truck{padding:14px}
 #truckMsg{text-align:center;color:#6f86b0;font-size:18px;margin-top:30%;padding:0 24px;line-height:1.5}
-#trow1{height:46%;display:-webkit-box;display:flex;-webkit-box-align:center;align-items:center}
+#trow1{height:40%;display:-webkit-box;display:flex;-webkit-box-align:center;align-items:center}
 #tSpeedBox{-webkit-box-flex:2;flex:2;text-align:center}
 #tSpeed{font-size:140px;font-weight:300;line-height:1;color:#fff}
 #tSpeed.over{color:#ff4d6a}
@@ -138,7 +145,14 @@ input[type=range].brk::-webkit-slider-thumb{background:#ff8a3a}
 .blink{width:70px;font-size:54px;color:#16213d;text-align:center}
 .blink.on{color:#3affc8}
 .badge{display:inline-block;margin-top:10px;padding:4px 14px;border-radius:10px;background:#0f4d3a;color:#3affc8;font-size:15px;letter-spacing:.1em}
-#trow2{display:-webkit-box;display:flex}
+#trow2,#trow3{display:-webkit-box;display:flex}
+.cell.sm{padding:8px 10px}.cell.sm .val{font-size:30px}
+.val.good{color:#3df5c2}.val.bad{color:#ff4d6a}.val.warn{color:#f2b705}
+#toast{position:fixed;left:50%;top:96px;-webkit-transform:translateX(-50%);transform:translateX(-50%);z-index:50;
+  max-width:86%;padding:14px 26px;border-radius:14px;background:#11203a;border:2px solid #3aa8ff;color:#fff;font-size:22px;
+  box-shadow:0 8px 30px rgba(0,0,0,.6);display:none;text-align:center}
+#toast.fine,#toast.cancelled{border-color:#ff4d6a;background:#3a0f1a}
+#toast.delivered{border-color:#3df5c2;background:#0d3a2c}
 .val.big{font-size:44px}
 #twarn{text-align:center;margin-top:10px;min-height:34px}
 #twarn span{display:inline-block;margin:0 6px;padding:5px 14px;border-radius:10px;background:#3a0f1a;color:#ffb3c0;font-size:16px}
@@ -203,7 +217,7 @@ input[type=range].brk::-webkit-slider-thumb{background:#ff8a3a}
     <div id="planCols"><div class="pc pkm">KM</div><div class="pc pv">V</div><div class="pc pn">BETRIEBSSTELLE</div>
       <div class="pc pd">ENTFERNUNG</div><div class="pc pt">AN (CA.)</div></div>
     <div id="pRows"><div id="pIn"></div></div>
-    <div id="planNote">km ab Fahrtbeginn · Zeiten geschätzt (mit erlaubtem Tempo)</div>
+    <div id="planNote">km ab Fahrtbeginn · Zeiten geschätzt (85 % des erlaubten Tempos) · +/− Minuten gegenüber der Schätzung ab letztem Halt</div>
   </div>
 </div>
 
@@ -242,7 +256,13 @@ input[type=range].brk::-webkit-slider-thumb{background:#ff8a3a}
       <div class="cell"><div class="lbl">GANG</div><div class="val big" id="tGear">N</div></div>
       <div class="cell"><div class="lbl">DREHZAHL</div><div class="val" id="tRpm">–</div><div class="meter" id="tRpmM"><i></i></div></div>
       <div class="cell"><div class="lbl">TANK</div><div class="val" id="tFuel">–</div><div class="meter" id="tFuelM"><i></i></div><div class="lbl" id="tRange">&nbsp;</div></div>
-      <div class="cell"><div class="lbl">SCHADEN</div><div class="val" id="tDmg">–</div><div class="lbl" id="tLights">&nbsp;</div></div>
+      <div class="cell"><div class="lbl">SCHADEN</div><div class="val" id="tDmg">–</div><div class="lbl" id="tWear">&nbsp;</div><div class="lbl" id="tLights">&nbsp;</div></div>
+    </div>
+    <div id="trow3">
+      <div class="cell sm"><div class="lbl">LENKZEIT</div><div class="val" id="tRest">–</div><div class="lbl" id="tRestL">&nbsp;</div></div>
+      <div class="cell sm"><div class="lbl">LIEFERTERMIN</div><div class="val" id="tDue">–</div><div class="lbl" id="tDueL">&nbsp;</div></div>
+      <div class="cell sm"><div class="lbl">VERBRAUCH</div><div class="val" id="tCons">–</div><div class="lbl" id="tAdb">&nbsp;</div></div>
+      <div class="cell sm"><div class="lbl">RETARDER</div><div class="val" id="tRet">–</div><div class="lbl" id="tDiff">&nbsp;</div></div>
     </div>
     <div id="twarn"></div>
     <div id="tjob">&nbsp;</div>
@@ -258,6 +278,7 @@ input[type=range].brk::-webkit-slider-thumb{background:#ff8a3a}
 </div>
 
 <button id="fab" style="display:none">🎤</button>
+<div id="toast"></div>
 
 <div id="unpaired"><h1>NOVA</h1>Dieses Tablet ist noch nicht mit Nova gekoppelt.<br>
 Tablet per USB-Kabel an den PC, dann am PC:<br><b>python tablet/nova_tablet.py einrichten</b></div>

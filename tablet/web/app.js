@@ -317,7 +317,16 @@
     return '<div class="pr ' + cls + '"><div class="pc pkm">' + kmv + '</div><div class="pc pv">' + v + '</div><div class="pc pn">' +
       name + '</div><div class="pc pd">' + d + '</div><div class="pc pt">' + t + '</div></div>';
   }
-  function gleis(it) { return it.track ? '<span class="gl">Gl. ' + esc(it.track) + '</span>' : ''; }
+  function gleis(it) {
+    return it.track ? '<span class="gl">Gl. ' + esc(it.track) + (it.len ? ' · ' + fmt(it.len) + ' m' : '') + '</span>' : '';
+  }
+  function delay(sec) {                    // +2 (später als geschätzt) rot, −1 grün, unter 1 min nichts
+    if (sec === null || sec === undefined || Math.abs(sec) < 60) return '';
+    var m = Math.round(sec / 60);
+    return '<span class="dl ' + (m > 0 ? 'late' : 'early') + '">' + (m > 0 ? '+' : '−') + Math.abs(m) + '</span>';
+  }
+  function mmss(sec) { sec = Math.round(sec); return Math.floor(sec / 60) + ':' + (sec % 60 < 10 ? '0' : '') + sec % 60; }
+  function dcell(it) { return dist(it.dist) + (it.brake ? '<span class="bdot"></span>' : ''); }
   function inSlow(ahead) {                 // Ende kommt, aber kein Anfang davor = wir sind mittendrin
     for (var i = 0; i < ahead.length; i++) {
       if (ahead[i].slow) return false;
@@ -330,38 +339,44 @@
     var ahead = r.ahead || [], passed = r.passed || [];
     var m = /T(\d\d:\d\d:\d\d)/.exec(String(r.time || s.time || ''));
     $('pClock').textContent = m ? m[1] : '--:--:--';
-    $('pSpeed').textContent = fmt(s.speed) + ' km/h' + (s.limit ? '  ·  erlaubt ' + fmt(s.limit) : '');
+    $('pSpeed').textContent = fmt(s.speed) + ' km/h' + (s.limit ? '  ·  erlaubt ' + fmt(s.limit) : '') +
+      (r.vmax ? '  ·  Vmax Zug ' + fmt(r.vmax) : '');
     $('pOdo').textContent = km(r.odo_km) + ' km gefahren';
     for (i = ahead.length - 1; i >= 0; i--) {             // weiteste oben, nächste unten (wie im Führerstand)
       it = ahead[i];
       eta = now === null || it.eta_s === undefined ? '' : hhmm(now + it.eta_s);
       if (it.type === 'stop') {
-        out.push(prow('stop', km(it.km), '', esc(it.name) + gleis(it), dist(it.dist), eta));
+        out.push(prow('stop', km(it.km), '', esc(it.name) + gleis(it), dist(it.dist), eta + delay(it.delay_s)));
+      } else if (it.type === 'grade') {
+        out.push(prow('grade', km(it.km), '', it.permille === 0 ? '<span class="gr">→</span>eben' :
+          '<span class="gr">' + (it.permille > 0 ? '↗' : '↘') + '</span>' + (it.permille > 0 ? 'Steigung ' : 'Gefälle ') +
+          Math.abs(it.permille) + ' ‰' + (it.len ? ' auf ' + dist(it.len) : ''), dist(it.dist), ''));
       } else if (it.type === 'tunnel') {
         out.push(prow('tunnel', km(it.km), '', '<span class="tun"></span>' + esc(it.name) + (it.len ? ' (' + fmt(it.len) + ' m)' : ''),
           dist(it.dist), ''));
       } else if (it.type === 'limit') {
         if (it.slow) {
           out.push(prow('limit slow', km(it.km), '<span class="vs la">' + fmt(it.kmh) + '</span>',
-            '<span class="lab">La</span>Langsamfahrstelle' + (it.slow_len ? ' · ' + dist(it.slow_len) : ''), dist(it.dist), ''));
+            '<span class="lab">La</span>Langsamfahrstelle' + (it.slow_len ? ' · ' + dist(it.slow_len) : ''), dcell(it), ''));
         } else if (it.slow_end) {
           out.push(prow('limit slowend', km(it.km), '<span class="vs">' + fmt(it.kmh) + '</span>',
-            'Ende Langsamfahrstelle', dist(it.dist), ''));
+            'Ende Langsamfahrstelle', dcell(it), ''));
         } else {
-          out.push(prow('limit', km(it.km), '<span class="vs">' + fmt(it.kmh) + '</span>', 'Geschwindigkeitswechsel', dist(it.dist), ''));
+          out.push(prow('limit', km(it.km), '<span class="vs">' + fmt(it.kmh) + '</span>', 'Geschwindigkeitswechsel', dcell(it), ''));
         }
       } else if (it.type === 'signal') {
         a = aspect(it.aspect);
-        out.push(prow('signal', km(it.km), '', '<span class="dot" style="background:' + a[1] + '"></span>Signal: ' + esc(a[0]),
-          dist(it.dist), ''));
+        out.push(prow('signal', km(it.km), '', '<span class="dot" style="background:' + a[1] + '"></span>Signal: ' + esc(a[0]) +
+          (it.permissive ? ' <span class="perm">permissiv</span>' : ''), dcell(it), ''));
       }
     }
     out.push(prow('now', km(r.odo_km), s.limit ? '<span class="vs">' + fmt(s.limit) + '</span>' : '', '▶ Standort' + (inSlow(ahead) ? '<span class="lab">La</span>in Langsamfahrstelle' : ''),
       fmt(s.speed) + ' km/h', m ? m[1].substr(0, 5) : ''));
     for (i = passed.length - 1; i >= 0; i--) {             // zuletzt passierte direkt unter dem Standort
       it = passed[i];
-      out.push(prow('passed', km(it.km), '', esc(it.name) + gleis(it), it.halt ? 'Halt' : 'durch',
-        it.halt ? esc(it.arr) + (it.dep && it.dep !== it.arr ? '–' + esc(it.dep) : '') : esc(it.dep)));
+      out.push(prow('passed', km(it.km), '', esc(it.name) + gleis(it),
+        it.halt ? 'Halt' + (it.halt_s ? ' ' + mmss(it.halt_s) : '') : 'durch',
+        (it.halt ? esc(it.arr) + (it.dep && it.dep !== it.arr ? '–' + esc(it.dep) : '') : esc(it.dep)) + delay(it.delay_s)));
     }
     var box = $('pRows'), fromBottom = box.scrollHeight - box.scrollTop;
     $('pIn').innerHTML = out.join('');
@@ -420,11 +435,13 @@
     $('tRange').textContent = 'REICHWEITE ' + fmt(spd(s, s.fuel_range)) + (mph(s) ? ' MI' : ' KM');
     $('tDmg').textContent = fmt(s.damage) + ' %';
     $('tLights').textContent = s.light_high ? 'FERNLICHT' : s.light_low ? 'LICHT AN' : ' ';
+    truckExtra(s);
     var w = [];
     if (s.park_brake) w.push('HANDBREMSE');
     if (s.fuel_warn) w.push('TANK');
     if (s.air_warn) w.push('LUFTDRUCK');
     if (!s.engine) w.push('MOTOR AUS');
+    (s.warnings || []).forEach(function (x) { w.push(x); });
     $('twarn').innerHTML = w.length ? '<span>' + w.join('</span><span>') + '</span>' : '';
     $('tjob').textContent = s.job && s.dst ? (s.cargo || 'Fracht') + ': ' + (s.src || '?') + ' → ' + s.dst +
       (s.income ? ' · ' + s.income + (mph(s) ? ' $' : ' €') : '') : (s.truck || ' ');
@@ -442,6 +459,42 @@
       if (trail.length > 1500) trail.shift();
     }
     if (view === 'navi') drawMap();
+  }
+  function hm(min) {                       // 200 -> "3:20"
+    min = Math.round(Math.abs(min)); return Math.floor(min / 60) + ':' + (min % 60 < 10 ? '0' : '') + min % 60;
+  }
+  function setVal(id, text, cls) { $(id).textContent = text; $(id).className = 'val' + (cls ? ' ' + cls : ''); }
+  function truckExtra(s) {
+    var wr = s.wear || {}, k, parts = [], late = s.late_min, NB = '\u00a0';
+    for (k in wr) if (wr[k] >= 1) parts.push(k.charAt(0).toUpperCase() + k.slice(1) + ' ' + wr[k]);
+    if (s.trailer_wear !== null && s.trailer_wear !== undefined) parts.push('Anhänger ' + s.trailer_wear);
+    $('tWear').textContent = parts.length ? parts.join(' · ') + ' %' : NB;
+    if (s.rest_min === null || s.rest_min === undefined) { setVal('tRest', '–'); $('tRestL').textContent = NB; }
+    else if (s.rest_min <= 0) { setVal('tRest', 'PAUSE!', 'bad'); $('tRestL').textContent = 'SOFORT SCHLAFEN'; }
+    else { setVal('tRest', hm(s.rest_min), s.rest_min < 60 ? 'warn' : ''); $('tRestL').textContent = 'BIS ZUR PAUSE'; }
+    if (s.deadline_min === null || s.deadline_min === undefined) { setVal('tDue', '–'); $('tDueL').textContent = s.job ? 'OHNE TERMIN' : 'KEIN AUFTRAG'; }
+    else if (s.deadline_min < 0) { setVal('tDue', 'VERPASST', 'bad'); $('tDueL').textContent = hm(s.deadline_min) + ' DRÜBER'; }
+    else {
+      setVal('tDue', hm(s.deadline_min), late === null || late === undefined ? '' : late > 0 ? 'bad' : late > -30 ? 'warn' : 'good');
+      $('tDueL').textContent = late === null || late === undefined ? 'RESTZEIT' : late > 0 ? late + ' MIN ZU SPÄT' :
+        'PÜNKTLICH · ' + hm(-late) + ' PUFFER';
+    }
+    if (s.consumption) setVal('tCons', mph(s) ? fmt(235.215 / s.consumption, 1) + ' mpg' : fmt(s.consumption, 1) + ' l');
+    else setVal('tCons', '–');
+    $('tAdb').textContent = (mph(s) ? '' : 'PRO 100 KM') +
+      (s.adblue !== null && s.adblue !== undefined ? (mph(s) ? '' : ' · ') + 'ADBLUE ' + s.adblue + ' %' : '') || NB;
+    setVal('tRet', s.retarder_max ? (s.retarder ? s.retarder + ' / ' + s.retarder_max : 'AUS') : '–', s.retarder ? 'good' : '');
+    $('tDiff').textContent = s.diff_lock ? 'DIFF-SPERRE AN' : NB;
+    toasts(s.events || []);
+  }
+  var lastEvent = null, toastTimer = null;
+  function toasts(ev) {
+    var e = ev.length ? ev[ev.length - 1] : null;
+    if (lastEvent === null) { lastEvent = e ? e.id : 0; return; }   // nach dem Öffnen keine alten Meldungen
+    if (!e || e.id <= lastEvent) return;
+    lastEvent = e.id;
+    var el = $('toast'); el.textContent = e.text; el.className = e.kind; el.style.display = 'block';
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { el.style.display = 'none'; }, 10000);
   }
   function truckLoop() {
     req('GET', '/phone/tablet/truck', null, 3000, function (err, j) {
