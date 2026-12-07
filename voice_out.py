@@ -139,6 +139,20 @@ class VoiceOut:
             self.queued += a.size
         return {"start": round(ahead + self.latency(), 3), "dur": round(a.size / RATE, 3), "env": env}
 
+    def tone(self, freq=880.0, dur=0.25, level=0.3):
+        """Kurzer Warnton (z. B. zu schnell), hinten in die Warteschlange."""
+        import numpy as np
+        if not self.start():
+            raise RuntimeError(self.error or "kein Audiokanal")
+        a = (level * np.sin(2 * np.pi * freq * np.arange(int(RATE * dur)) / RATE)).astype(np.float32)
+        k = int(RATE * 0.01)
+        a[:k] *= np.linspace(0, 1, k, dtype=np.float32)
+        a[-k:] *= np.linspace(1, 0, k, dtype=np.float32)
+        with self.lock:
+            self._fade_out = 0
+            self.q.append(a)
+            self.queued += a.size
+
     def stop(self):
         with self.lock:
             if self.q:
