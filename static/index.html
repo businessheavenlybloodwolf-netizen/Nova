@@ -380,6 +380,17 @@
       <button class="small" id="adbGrant">Rechte aufs Handy übertragen</button>
     </div>
   </div>
+  <span class="field">Smart Home – Licht, Steckdosen, Heizung, Rollläden, Kaffeevollautomat &amp; Haushaltsgeräte</span>
+  <div id="shBox" class="usage" style="margin-top:0;font-size:13px;line-height:1.55">
+    <div id="shInfo" style="margin-bottom:4px">Marke aufklappen, Zugang eintragen, „Speichern &amp; testen“. Danach z. B.: „Mach das Licht im Wohnzimmer aus“,
+      „Stell die Heizung im Bad auf 22 Grad“, „Mach mir einen Espresso“.</div>
+    <div id="shList"></div>
+    <div style="opacity:.7;margin-top:6px">Alle anderen Marken (Bosch Smart Home, Homematic IP, tado, Netatmo, Miele, Sonos, Xiaomi, Ring, Eve, Matter, Zigbee …)
+      über <b>Home Assistant</b>. Amazon Alexa und Google Home haben keine offene Schnittstelle – deren Geräte über den Hersteller oben oder Home Assistant verbinden.
+      Zugangsdaten bleiben nur auf diesem PC.</div>
+    <div class="row" style="gap:8px;margin-top:6px"><button class="small" id="shDevices">Alle Geräte anzeigen</button></div>
+    <div id="shDevList" style="display:none;max-height:260px;overflow:auto;margin-top:6px;white-space:pre-line"></div>
+  </div>
   <span class="field">Anrufe – Nova ruft Sie an (Erinnerungen, Aufträge, Wichtiges)</span>
   <div id="callBox" class="usage" style="margin-top:0;font-size:13px;line-height:1.55">
     <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="callOn"> Nova darf mich anrufen</label>
@@ -1172,6 +1183,66 @@ $('adbGrant').onclick = async () => {
   showAdb(r.status); $('adbInfo').innerText = (r.ok ? '' : '⚠ ') + r.text;
 };
 
+/* ---- Smart Home ---- */
+const shOpen = new Set();
+const shEsc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function showSmart(list, msg) {
+  if (!list) return;
+  const box = $('shList');
+  box.querySelectorAll('details').forEach(d => d.open ? shOpen.add(d.dataset.id) : shOpen.delete(d.dataset.id));
+  box.innerHTML = list.map(p => {
+    const state = p.connected ? (p.error ? '⚠' : '✓') : '○';
+    const count = p.connected && p.count != null && !p.error ? ` · ${p.count} Geräte` : '';
+    const fields = p.fields.map(f => `<input data-k="${f.key}" ${f.secret ? 'type="password"' : ''} value="${shEsc(f.value)}"
+        placeholder="${shEsc(f.label + (f.secret && f.set ? ' (gespeichert)' : ' – ' + f.placeholder))}" style="flex:1;min-width:170px">`).join('');
+    const btns = p.buttons.map(b => `<button class="small" data-act="${b}">${b === 'suchen' ? 'Suchen' : 'Koppeln'}</button>`).join('');
+    const note = (msg && msg.id === p.id ? msg.text : '') || p.info || (p.error ? '⚠ ' + p.error : '');
+    return `<details data-id="${p.id}" style="margin:3px 0" ${shOpen.has(p.id) ? 'open' : ''}>
+      <summary style="cursor:pointer">${state} <b>${shEsc(p.name)}</b>${count} <span style="opacity:.6">– ${shEsc(p.brands)}</span></summary>
+      <div style="margin:4px 0 4px 14px">
+        <div style="opacity:.8">${shEsc(p.help)}</div>
+        <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:4px">${fields}</div>
+        <div class="row" style="gap:8px;flex-wrap:wrap">${btns}<button class="small" data-act="save">Speichern &amp; testen</button>
+          ${p.connected ? '<button class="small" data-act="disconnect">Trennen</button>' : ''}</div>
+        <div class="shNote" style="margin-top:2px">${shEsc(note)}</div>
+      </div></details>`;
+  }).join('');
+}
+function loadSmart() { if (IS_REMOTE) { $('shBox').style.display = 'none'; return; } fetch('/smarthome/status').then(r => r.json()).then(r => showSmart(r.providers)).catch(() => {}); }
+let shPoll = null;
+$('shList').onclick = async e => {
+  const b = e.target.closest('button[data-act]'); if (!b) return;
+  const det = b.closest('details'), id = det.dataset.id, act = b.dataset.act;
+  const note = det.querySelector('.shNote');
+  const values = {}; det.querySelectorAll('input[data-k]').forEach(i => values[i.dataset.k] = i.value.trim());
+  note.textContent = act === 'suchen' ? 'Suche im Heimnetz …' : act === 'koppeln' ? 'Kopple …' : 'Einen Moment …';
+  let r;
+  try {
+    if (act === 'disconnect') { if (!confirm('Verbindung trennen und Zugangsdaten löschen?')) { note.textContent = ''; return; }
+      r = await adbPost('/smarthome/disconnect', { id }); }
+    else if (act === 'save') r = await adbPost('/smarthome/save', { id, values });
+    else { await adbPost('/smarthome/save', { id, values }); r = await adbPost('/smarthome/action', { id, what: act }); }
+  } catch (err) { note.textContent = '⚠ ' + err; return; }
+  shOpen.add(id);
+  showSmart(r.providers, r.text ? { id, text: (r.ok === false ? '⚠ ' : r.ok ? '✓ ' : '') + r.text } : null);
+  if (act === 'koppeln' && r.ok) {                       // Home Connect / IKEA: auf die Bestätigung warten
+    clearInterval(shPoll); let n = 0;
+    shPoll = setInterval(async () => {
+      const s = await fetch('/smarthome/status').then(x => x.json()).catch(() => null);
+      const p = s && s.providers.find(x => x.id === id);
+      if (p && (p.connected || ++n > 60)) { clearInterval(shPoll); showSmart(s.providers, p.connected ? { id, text: '✓ Gekoppelt!' } : null); }
+    }, 3000);
+  }
+};
+$('shDevices').onclick = async () => {
+  const el = $('shDevList'); el.style.display = 'block'; el.textContent = 'Lade Geräte …';
+  const r = await fetch('/smarthome/devices').then(x => x.json()).catch(e => ({ devices: [], errors: [String(e)] }));
+  const typ = { licht: '💡', steckdose: '🔌', schalter: '⏻', thermostat: '🌡', rollladen: '🪟', schloss: '🔒', sensor: '📟', szene: '🎬', geraet: '☕', medien: '🔊' };
+  el.textContent = (r.devices.length ? r.devices.map(d => `${typ[d.typ] || '•'} ${d.name}${d.raum ? ' (' + d.raum + ')' : ''}${d.an == null ? '' : d.an ? ' – an' : ' – aus'}${d.info ? ', ' + d.info : ''}${d.erreichbar ? '' : ' – nicht erreichbar'}`).join('\n')
+    : 'Noch keine Geräte – zuerst oben eine Marke verbinden.') + (r.errors.length ? '\n⚠ ' + r.errors.join('\n⚠ ') : '');
+  loadSmart();
+};
+
 /* ---- Anrufe (Einstellungen) ---- */
 function showCalls(c) {
   $('callOn').checked = !!c.enabled; $('twSid').value = c.sid || ''; $('twFrom').value = c.from || ''; $('callNumber').value = c.number || '';
@@ -1506,7 +1577,7 @@ function loadSync() {
 }
 $('editPersona').onclick = () => fetch('/personality/open', { method: 'POST' }).then(r => r.json())
   .then(r => { if (!r.ok) alert('Konnte die Datei nicht öffnen: ' + r.error); });
-$('setBtn').onclick = () => { openSettings(); refreshUpdateInfo(false); fillDevices(); loadRemote(); loadPhone(); loadCalls(); loadSync(); loadGoogle(); loadAdb(); };
+$('setBtn').onclick = () => { openSettings(); refreshUpdateInfo(false); fillDevices(); loadRemote(); loadPhone(); loadCalls(); loadSync(); loadGoogle(); loadAdb(); loadSmart(); };
 
 /* ================= Geräteauswahl ================= */
 async function fillDevices() {

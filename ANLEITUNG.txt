@@ -270,6 +270,24 @@ Windows-Lautstärkemixer als eigener Eintrag "Nova" – dort lässt sie sich ebe
 "▶ Probehören" spielt einen Beispielsatz. Ist ein Dienst nicht erreichbar oder das Kontingent aufgebraucht,
 spricht Nova automatisch mit der Microsoft-Stimme weiter. Die gewählte Stimme gilt auch für die Handy-App.
 
+SMART HOME (Licht, Steckdosen, Heizung, Rollläden, Kaffeevollautomat …)
+-----------------------------------------------------------------------
+Einrichten: ⚙ → „Smart Home“ → Marke aufklappen → Zugang eintragen → „Speichern & testen“.
+  - Home Assistant: Adresse + langlebiges Token (Profil → Sicherheit). Deckt fast alles ab: Bosch Smart Home,
+    Homematic IP, tado, Netatmo, Miele, Sonos, Xiaomi, Ring, Eve, Matter, Zigbee …
+  - Philips Hue: „Suchen“, dann Knopf auf der Bridge drücken und „Koppeln“.
+  - Home Connect (Bosch, Siemens, Neff, Gaggenau, Constructa): Client ID von developer.home-connect.com
+    (OAuth Flow „Device Flow“), „Koppeln“, im Browser bestätigen. Am Gerät „Fernstart“ erlauben.
+  - Shelly: „Suchen“ findet alle Shellys im Heimnetz.
+  - FRITZ!DECT: FRITZ!Box-Benutzer mit Recht „Smart Home“.
+  - IKEA DIRIGERA: IP eintragen, „Koppeln“, Aktionsknopf am Hub drücken.
+  - Govee: API-Key aus der Govee-App.  - Tuya / Smart Life: Access ID + Secret aus iot.tuya.com.
+Alexa und Google Home haben keine offene Schnittstelle – deren Geräte über den Hersteller oder Home Assistant.
+Beispiele: „Mach das Licht im Wohnzimmer aus“, „Stehlampe auf 30 Prozent“, „Küche warmweiß“,
+„Heizung im Bad auf 22 Grad“, „Rollos runter“, „Szene Filmabend“, „Mach mir einen Espresso, stark, 40 ml“,
+„Ist die Spülmaschine fertig?“, „Welche Geräte habe ich?“.
+Nova fragt nach, bevor sie ein Schloss öffnet, ein Garagentor öffnet oder einen Backofen/Herd startet.
+
 PERSÖNLICHKEIT
 --------------
 Novas Art zu reden steht in %APPDATA%\Nova\personality.txt (⚙ -> "Persönlichkeit bearbeiten").

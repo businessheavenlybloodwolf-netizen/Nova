@@ -407,7 +407,9 @@ _S = {"type": "string"}
 import google_api
 import media_ctl
 import adb_ctl
+import smarthome
 adb_ctl.setup(DATA_DIR, log=print)
+SMART = smarthome.SmartHome(DATA_DIR, log=print)
 GOOGLE_ACTIONS = google_api.ACTIONS
 PHONE_ACTIONS_LIST = ("app_oeffnen", "anrufen", "sms", "whatsapp", "wecker", "timer", "navigation", "webseite",
                       "lautstaerke", "klingelmodus", "taschenlampe", "musik", "medien", "akku", "einstellungen",
@@ -557,6 +559,22 @@ TOOLS = [
      "input_schema": _schema({"aktion": {"type": "string", "enum": list(adb_ctl.ACTIONS)}, "wert": _S, "ziel": _S,
                               "x": {"type": "number"}, "y": {"type": "number"}, "x2": {"type": "number"},
                               "y2": {"type": "number"}, "befehl": _S, "erklaerung": _S}, ["aktion"])},
+    {"name": "smart_home", "description": "Steuert das Smart Home (Lampen, Steckdosen, Heizung, Rollläden, Schlösser, "
+     "Saugroboter, Szenen und Haushaltsgeräte wie Kaffeevollautomat, Backofen, Spülmaschine, Waschmaschine) über alle "
+     "verbundenen Marken (Home Assistant, Philips Hue, Home Connect = Bosch/Siemens/Neff/Gaggenau, Shelly, FRITZ!DECT, "
+     "IKEA, Govee, Tuya/Smart Life). aktion: geraete (Liste mit Zustand, optional raum/typ), status (geraet), an/aus/"
+     "umschalten (geraet – auch ein Raum wie 'Wohnzimmer' oder 'alle' + typ=licht), helligkeit (wert 0-100/heller/dunkler), "
+     "farbe (wert=rot/blau/#ff8800), farbtemperatur (wert=warm/neutral/kalt/2700), temperatur (wert °C, Heizung/Kühlschrank), "
+     "position (wert 0-100 % offen), auf/zu/stopp (Rollladen), lautstaerke (Lautsprecher), szene (geraet=Szenenname), "
+     "programm (Haushaltsgerät: wert=Programm wie Espresso, Cappuccino, Kaffee, Eco, Baumwolle, Heißluft; optional menge in ml, "
+     "staerke=mild/normal/stark/sehr stark, temperatur °C, dauer Minuten), programme (Programme eines Geräts auflisten), "
+     "stopp (Programm abbrechen), sperren/entsperren (Schloss), befehl (wert=freier Satz an Home Assistant Assist), "
+     "einrichtung (welche Marken verbunden sind). geraet = Name wie gesagt (z. B. 'Stehlampe', 'Licht Küche', 'Kaffeemaschine'). "
+     "Kennst du die Namen nicht, zuerst geraete.",
+     "input_schema": _schema({"aktion": {"type": "string", "enum": list(smarthome.ACTIONS)}, "geraet": _S, "wert": _S,
+                              "raum": _S, "typ": {"type": "string", "description": "licht, steckdose, thermostat, rollladen, …"},
+                              "menge": {"type": "number"}, "staerke": _S, "temperatur": {"type": "number"},
+                              "dauer": {"type": "number"}}, ["aktion"])},
     {"name": "call_user", "description": "Ruft den Nutzer JETZT auf dem Handy an und sagt ihm text (zuerst klingelt die "
      "Nova-App, nimmt er nicht ab, kommt ein normaler Telefonanruf). Nur wenn er darum bittet oder etwas wirklich "
      "Wichtiges/Dringendes passiert ist. Für einen späteren Anruf set_reminder mit call=true.",
@@ -576,7 +594,7 @@ CONSOLE_TOOL = {"name": "run_command", "description": "Führt einen PowerShell-B
                 "passt). erklaerung = in einfachen Worten, was der Befehl tut – das wird dem Nutzer vor der Bestätigung "
                 "vorgelesen. Timeout 60 s.",
                 "input_schema": _schema({"command": _S, "erklaerung": _S}, ["command", "erklaerung"])}
-OLLAMA_TOOL_NAMES = {"open", "close_app", "window", "list_apps", "volume", "media", "video", "musik", "app_lautstaerke", "phone_control", "handy_adb", "power", "system_info",
+OLLAMA_TOOL_NAMES = {"open", "close_app", "window", "list_apps", "volume", "media", "video", "musik", "app_lautstaerke", "phone_control", "handy_adb", "smart_home", "power", "system_info",
                      "find_files", "read_file", "type_text", "press_keys", "web_search", "web_fetch", "set_reminder",
                      "remember", "forget", "create", "delete", "move", "screenshot", "mouse", "run_command"}
 
@@ -879,7 +897,7 @@ def sync_tomb(kind, item_id, mt):
 
 
 SYNC_LOG_TOOLS = {"open", "close_app", "window", "volume", "media", "video", "musik", "app_lautstaerke", "brightness", "power", "create", "rename", "move",
-                  "copy", "delete", "set_reminder", "cancel_reminder", "remember", "forget", "call_user", "phone_control", "handy_adb",
+                  "copy", "delete", "set_reminder", "cancel_reminder", "remember", "forget", "call_user", "phone_control", "handy_adb", "smart_home",
                   "clipboard", "save_screenshot", "anruf"}
 
 
@@ -1322,7 +1340,7 @@ IMPL = {"open": t_open, "run_command": t_run_command, "screenshot": t_screenshot
         "clipboard": pc.clipboard, "web_search": t_web_search, "web_fetch": t_web_fetch,
         "set_reminder": t_set_reminder, "list_reminders": t_list_reminders, "cancel_reminder": t_cancel_reminder,
         "remember": t_remember, "forget": t_forget, "call_user": lambda text: t_call_user(text),
-        "phone_control": t_phone_control, "handy_adb": t_handy_adb, "google": lambda aktion, **kw: t_google(aktion, **kw)}
+        "phone_control": t_phone_control, "handy_adb": t_handy_adb, "smart_home": SMART.tool, "google": lambda aktion, **kw: t_google(aktion, **kw)}
 SLOW_TOOLS = {"web_search": "web", "web_fetch": "web", "find_files": "files"}
 ACTION_LOG = DATA_DIR / "actions.log"
 LAST_POWER = {"ts": 0.0}
@@ -1372,6 +1390,7 @@ def describe(name, inp):
         "musik": lambda: f"Musik {inp.get('aktion')} {inp.get('suche') or ''}".strip(),
         "app_lautstaerke": lambda: f"Lautstärke {inp.get('app') or ''} {inp.get('aktion')} {inp.get('wert') or ''}".strip(),
         "jetzt_laeuft": lambda: "schaue, was gerade läuft",
+        "smart_home": lambda: f"Smart Home: {inp.get('aktion')} {inp.get('geraet') or inp.get('raum') or ''} {inp.get('wert') or ''}".strip(),
         "handy_adb": lambda: f"Handy (ADB): {inp.get('aktion')} {inp.get('wert') or inp.get('ziel') or ''}".strip(),
         "brightness": lambda: f"Helligkeit {inp.get('action')} {inp.get('level') or ''}".strip(),
         "show_details": lambda: f"zeige Details: {inp.get('title') or ''}".strip(),
@@ -1416,6 +1435,8 @@ async def exec_tool(name, inp, ask):
         what = {"shell": f"am Handy ausführen: {inp.get('befehl', '')}", "app_deinstallieren": f"„{inp.get('ziel')}“ vom Handy deinstallieren",
                 "apk_installieren": f"{inp.get('ziel')} aufs Handy installieren"}[inp["aktion"]]
         q = (f"Soll ich {(inp.get('erklaerung') or what).rstrip('.')}?", what)
+    if name == "smart_home":
+        q = await asyncio.to_thread(SMART.confirm_question, inp) or q
     if q and not await ask("Wirklich?", q[1], q[0]):
         return "Der Nutzer hat abgelehnt – nichts gemacht."
     if q and name == "phone_control":
@@ -1843,7 +1864,7 @@ def system_prompt_parts(provider):
                if cfg("ALLOW_CONSOLE") == "1" else "Konsolenbefehle sind ausgeschaltet.")
     rules = f"""Du läufst auf einem {os_name}-PC und kannst ihn mit Werkzeugen steuern. Die Eingaben kommen aus einer Spracherkennung und können Hörfehler enthalten – interpretiere sie sinnvoll.
 Wenn etwas am PC erledigt werden soll, mach es mit den Werkzeugen, statt zu erklären, wie es geht. {see} {console}
-Medien steuerst du mit den passenden Werkzeugen: Programme starten/beenden (open, close_app), Videos im Browser (video – "spiel Video 2" = nummer 2, sonst titel/suche), Musik (musik), Lautstärke gesamt (volume) oder pro Programm (app_lautstaerke), was gerade läuft (jetzt_laeuft). Das Handy steuerst du mit phone_control; WLAN/mobile Daten/Bluetooth/Flugmodus, Handy-Screenshots, Apps beenden/installieren und Dateien übertragen per handy_adb.
+Medien steuerst du mit den passenden Werkzeugen: Programme starten/beenden (open, close_app), Videos im Browser (video – "spiel Video 2" = nummer 2, sonst titel/suche), Musik (musik), Lautstärke gesamt (volume) oder pro Programm (app_lautstaerke), was gerade läuft (jetzt_laeuft). Das Handy steuerst du mit phone_control; WLAN/mobile Daten/Bluetooth/Flugmodus, Handy-Screenshots, Apps beenden/installieren und Dateien übertragen per handy_adb. Licht, Steckdosen, Heizung, Rollläden, Szenen und Haushaltsgeräte (z. B. Kaffeevollautomat: "mach mir einen Espresso") steuerst du mit smart_home – Gerätenamen bei Unklarheit erst mit aktion=geraete nachsehen.
 Lösch-, Überschreib- und Herunterfahr-Aktionen bestätigt das System automatisch beim Nutzer – ruf das Werkzeug einfach auf. Bei Nachrichten, E-Mails, Käufen oder Sicherheitseinstellungen fragst du vorher selbst nach.
 Für aktuelle Infos (Nachrichten, Wetter, Preise, Öffnungszeiten, Ergebnisse) suchst du im Web, liest bei Bedarf die besten Treffer und fasst in eigenen Worten zusammen. Gesprochen bleibst du dabei kurz (2-4 Sätze), ohne Links vorzulesen. Gibt es deutlich mehr Infos, frag "Soll ich dir mehr Details geben?" oder zeig sie mit show_details im Fenster.
 Ihr redet per Sprache hin und her wie in einem echten Gespräch: Nach deiner Antwort hört Nova automatisch weiter zu. Verabschiedet sich der Nutzer, verabschiede dich kurz.
@@ -4461,6 +4482,63 @@ async def adb_grant(req: Request):
     return JSONResponse({"ok": ok, "text": text, "status": await asyncio.to_thread(adb_ctl.status)})
 
 
+@app.get("/smarthome/status")
+async def smarthome_status(req: Request):
+    if not _local(req):
+        return JSONResponse({"error": "nur am PC"}, status_code=403)
+    return JSONResponse({"providers": SMART.status()})
+
+
+@app.post("/smarthome/save")
+async def smarthome_save(req: Request):
+    if not _local(req):
+        return JSONResponse({"error": "nur am PC"}, status_code=403)
+    b = await req.json()
+    try:
+        text, ok = await asyncio.to_thread(SMART.configure, str(b.get("id", "")), b.get("values") or {}), True
+    except Exception as e:
+        text, ok = str(e) if isinstance(e, smarthome.SmartError) else f"{type(e).__name__}: {e}", False
+    return JSONResponse({"ok": ok, "text": text, "providers": SMART.status()})
+
+
+@app.post("/smarthome/action")
+async def smarthome_action(req: Request):
+    """suchen (Bridge/Shelly im Netz finden), koppeln (Hue-Knopf, IKEA-Knopf, Home-Connect-Anmeldung), testen."""
+    if not _local(req):
+        return JSONResponse({"error": "nur am PC"}, status_code=403)
+    b = await req.json()
+    try:
+        r, ok = await asyncio.to_thread(SMART.action, str(b.get("id", "")), str(b.get("what", ""))), True
+    except Exception as e:
+        r, ok = {"text": str(e) if isinstance(e, smarthome.SmartError) else f"{type(e).__name__}: {e}"}, False
+    if ok and r.get("open"):
+        try:
+            import webbrowser
+            webbrowser.open(r["open"])
+        except Exception:
+            pass
+    log_action("smarthome_" + str(b.get("what", "")), {"id": b.get("id")}, r.get("text", "")[:200])
+    return JSONResponse({"ok": ok, **r, "providers": SMART.status()})
+
+
+@app.post("/smarthome/disconnect")
+async def smarthome_disconnect(req: Request):
+    if not _local(req):
+        return JSONResponse({"error": "nur am PC"}, status_code=403)
+    b = await req.json()
+    await asyncio.to_thread(SMART.disconnect, str(b.get("id", "")))
+    return JSONResponse({"providers": SMART.status()})
+
+
+@app.get("/smarthome/devices")
+async def smarthome_devices(req: Request):
+    if not _local(req):
+        return JSONResponse({"error": "nur am PC"}, status_code=403)
+    devs, errors = await asyncio.to_thread(SMART.devices, True)
+    return JSONResponse({"devices": [{k: d[k] for k in ("id", "name", "typ", "raum", "an", "info", "erreichbar", "prov")} for d in devs],
+                         "errors": errors})
+
+
 @app.get("/google/status")
 async def google_status():
     return JSONResponse({**GOOGLE.status(), "scriptUrl": cfg("GOOGLE_SCRIPT_URL"), "clientId": cfg("GOOGLE_CLIENT_ID"), "hasSecret": bool(cfg("GOOGLE_CLIENT_SECRET"))})
@@ -5584,6 +5662,11 @@ def selftest():
             raise RuntimeError(out[:200])
         return out.splitlines()[0] + f" | Geräte: {len(adb_ctl.devices())}"
 
+    def smarthome_check():
+        """Alle Smart-Home-Anbindungen gegen nachgebaute Geräte-Schnittstellen (ohne echtes Netz)."""
+        import smarthome_test
+        return smarthome_test.run()
+
     def media_winrt():
         if not IS_WIN:
             return "nur unter Windows"
@@ -5708,6 +5791,7 @@ def selftest():
     check("Was läuft gerade (Windows-Medienwiedergabe)", media_winrt, required=False)
     check("Video im Browser nach Nummer starten (Edge)", media_browser, required=False)
     check("Handy per ADB (Android-Werkzeuge laden)", adb_check, required=False)
+    check("Smart Home (Hue, Home Connect, Shelly, FRITZ!, IKEA, Govee, Tuya, Home Assistant)", smarthome_check)
     check("Dateien & Sicherheit", files)
     check("Erinnerungen", reminders_check)
     check("Sprachausgabe-Text & Persönlichkeit", speech_check)
