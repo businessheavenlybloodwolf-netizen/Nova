@@ -399,6 +399,7 @@ class TSW:
             s["signal"] = next((str(v) for k, v in aid.items() if "aspect" in k or ("signal" in k and "state" in k)), "")
             s["time"] = next((str(v) for k, v in aid.items() if k.startswith("time.") and "iso" in k), "") or \
                 next((str(v) for k, v in aid.items() if k.startswith("time.") and "localtime" in k), "")
+            s["sun_alt"] = next((_num(v) for k, v in aid.items() if k.startswith("time.") and "sunpositionaltitude" in k), None)
         s["driving"] = s.get("speed") is not None
         if s["driving"]:
             s["route"] = self._route(raw, s, now)
@@ -428,7 +429,12 @@ class TSW:
             self.odo_m += speed_ms * (now - self.odo_t)
         self.odo_t = now
         track, aid = raw.get("signal"), raw.get("aid")
-        items, seen = [], set()
+        items, seen, gleise = [], set(), {}
+        for m in (track.get("markers") or []) if isinstance(track, dict) else []:   # Gleise je Station zählen
+            if str(m.get("markerType", "")) == "Platform":
+                full = m.get("markerName") or m.get("stationName") or ""
+                g = re.search(r"Bstg\.?\s*(\d+[a-z]?)$", full)
+                gleise.setdefault(self._clean_name(full), set()).add(g.group(1) if g else full)
         for m in (track.get("markers") or []) if isinstance(track, dict) else []:
             kind = str(m.get("markerType", ""))
             if kind not in ("Platform", "Tunnel"):
@@ -441,7 +447,12 @@ class TSW:
             g = re.search(r"Bstg\.?\s*(\d+[a-z]?)$", full)
             items.append({"type": "stop" if kind == "Platform" else "tunnel", "name": self._clean_name(full),
                           "track": g.group(1) if g else "", "dist": dist / 100,
-                          "len": round((_num(m.get("platformLength")) or 0) / 100), "key": full})
+                          "len": round((_num(m.get("platformLength")) or 0) / 100), "key": full,
+                          # mehrere Bahnsteiggleise = Bahnhof, eines = Haltepunkt (nur geschätzt aus den Markierungen)
+                          # Bahnhof nur, wenn sicher: mehrere Bahnsteiggleise gemeldet oder "Hbf"/"Bf" im Namen.
+                          # Sonst bleibt es offen (TSW meldet meist nur das eigene Gleis).
+                          "kind": "bf" if kind == "Platform" and (len(gleise.get(self._clean_name(full), ())) > 1 or
+                                                                  re.search(r"\b(Hbf|Bf|Bahnhof)\b", full)) else ""})
         items += self._grades(track)
         if isinstance(aid, dict):
             last = (s.get("limit") or 0)

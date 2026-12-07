@@ -16,6 +16,8 @@ dann Entwickleroptionen -> "USB-Debugging" an, Tablet per USB anstecken, Abfrage
   python nova_tablet.py tsw-scan       im Führerstand von Train Sim World: alle Datenpunkte des Spiels in eine
                                        Textdatei schreiben (für den Fahrplan-Bildschirm)
   python nova_tablet.py tsw-scan --strecke   nur Streckendaten, 90 s lang alle 5 s (beim Zufahren auf einen Halt)
+  python nova_tablet.py tsw-scan --fahrgast  Fahrgast-Infos des Zugs suchen (Fahrziel, nächster Halt, Zugnummer),
+                                       am besten während einer Fahrt mit Halten (z. B. im ICE), 3 Minuten
 
 Abschalten heißt "pm disable-user": nichts wird gelöscht, alles lässt sich mit "zurueck" oder einem
 Zurücksetzen auf Werkseinstellungen wiederherstellen. Root oder Bootloader werden nicht angefasst.
@@ -599,10 +601,93 @@ def tsw_strecke(a, key, spiel):
     print(f"\nFertig: {ziel}\nDiese Datei bitte an Claude schicken.")
 
 
+# Fahrgast-Informationen: Knoten mit diesen Wörtern komplett lesen (Anzeigen, Ansagen, Fahrziel, Fahrplan)
+SCAN_FAHRGAST = ("pis", "passenger", "fahrgast", "destination", "ziel", "timetable", "fahrplan", "service", "stop",
+                 "halt", "announce", "ansage", "display", "anzeige", "zza", "ibis", "journey", "route", "trainnumber",
+                 "zugnummer", "ebula", "schedule", "dd_", "station", "next", "terminus", "line", "linie")
+
+
+def _fg_treffer(name):
+    n = name.lower()
+    return any(w in n for w in SCAN_FAHRGAST)
+
+
+def tsw_fahrgast(a, key, spiel):
+    """Fahrgast-Informationen suchen: Zug und Wagen nach passenden Knoten durchsuchen, diese komplett lesen
+    und während der Fahrt mehrmals erneut lesen (zeigt, was sich bei einem Halt ändert)."""
+    print(f"Verbunden mit {spiel}. Suche Fahrgast-Informationen (Fahrziel, nächster Halt, Zugnummer) …")
+    t0, anfragen, knoten, werte = time.time(), 0, [], {}
+    offen = [("CurrentDrivableActor", 0, True)] + [(f"CurrentFormation/{i}", 0, False) for i in range(3)]
+    try:                                     # auch passende Knoten direkt an der Wurzel (z. B. Fahrplan-Manager)
+        st, j = tsw_anfrage("list", key)
+        anfragen += 1
+        offen += [(n, 0, True) for n in _tsw_unterknoten(j)[0]
+                  if _fg_treffer(n) and n not in ("CurrentDrivableActor", "CurrentFormation")]
+    except OSError:
+        pass
+    while offen and anfragen < a.max and time.time() - t0 < a.zeit:
+        pfad, tiefe, ganz = offen.pop(0)
+        try:
+            st, j = tsw_anfrage("list/" + pfad, key)
+        except OSError:
+            continue
+        anfragen += 1
+        nodes, eps = _tsw_unterknoten(j)
+        treffer_hier = ganz or _fg_treffer(pfad.rsplit("/", 1)[-1])
+        gute = [e for e in eps if _tsw_lesbar(e) and (treffer_hier or _fg_treffer(e))]
+        if gute or treffer_hier:
+            knoten.append((pfad, len(nodes), eps))
+        for e in gute:
+            werte[f"{pfad}.{e}"] = None
+        if tiefe < 4:
+            for n in nodes:
+                passt = _fg_treffer(n)
+                # unter einem Treffer alles, sonst nur passende Knoten (und beim Zug selbst die erste Ebene)
+                if (treffer_hier and pfad != "CurrentDrivableActor") or passt or (pfad == "CurrentDrivableActor" and tiefe == 0):
+                    offen.append((f"{pfad}/{n}", tiefe + 1, passt or (treffer_hier and pfad != "CurrentDrivableActor")))
+        if anfragen % 50 == 0:
+            print(f"  {anfragen} Knoten gelesen …")
+    if not werte:
+        print("Keine Fahrgast-Informationen gefunden. Dieser Zug liefert vermutlich keine – die Datei listet, "
+              "was durchsucht wurde.")
+    print(f"  {len(knoten)} passende Knoten, {len(werte)} Werte. Lese {a.dauer} s lang mehrmals – "
+          "am besten jetzt weiterfahren und an einem Bahnhof halten …")
+    takt = max(15, a.takt)
+    proben, t1 = [], time.time()
+    while True:
+        proben.append((time.strftime("%H:%M:%S"), {p: tsw_wert(p, key) for p in werte}))
+        print(f"  Probe {len(proben)} ({time.time() - t1:.0f} s)")
+        if time.time() - t1 + takt > a.dauer:
+            break
+        time.sleep(takt)
+    ziel = Path(a.datei) if a.datei else HERE / time.strftime("tsw_fahrgast_%Y%m%d_%H%M.txt")
+    with open(ziel, "w", encoding="utf-8") as f:
+        f.write(f"Nova TSW-Fahrgast-Scan {time.strftime('%Y-%m-%d %H:%M')} · {spiel} · {len(proben)} Proben\n"
+                "(Der Datenschlüssel und dein Profilname stehen hier nicht drin.)\n")
+        zug = tsw_wert("CurrentDrivableActor.ObjectClass", key)
+        f.write(f"Zug: {_tsw_kurz(zug, 200)}\n")
+        f.write("\n== Werte, die sich während der Fahrt geändert haben ==\n")
+        for p in werte:
+            vs = [_tsw_kurz(w.get(p), 400) for _, w in proben]
+            if len(set(vs)) > 1:
+                f.write(f"{p}\n" + "".join(f"   {z}: {v}\n" for (z, _), v in zip(proben, vs)))
+        f.write("\n== Alle gefundenen Werte (erste Probe) ==\n")
+        for p in werte:
+            f.write(f"{p} = {_tsw_kurz(proben[0][1].get(p), 2000)}\n")
+        f.write("\n== Durchsuchte Knoten ==\n")
+        for p, n, eps in knoten:
+            f.write(f"{p}  [{n} Unterknoten]  {', '.join(eps)}\n")
+    print(f"\nFertig: {ziel}\nDiese Datei bitte an Claude schicken.")
+
+
 def tsw_scan(a):
     key, spiel = tsw_verbinden()
     if a.strecke:
         return tsw_strecke(a, key, spiel)
+    if a.fahrgast:
+        if a.dauer == 90:
+            a.dauer = 180
+        return tsw_fahrgast(a, key, spiel)
     print(f"Verbunden mit {spiel}. Lese alle Datenpunkte (dauert 2–5 Minuten, bitte im Führerstand bleiben) …")
     t0, anfragen = time.time(), 0
     knoten, werte, fehler = [], {}, []
@@ -719,7 +804,9 @@ def main():
     p.add_argument("--pause", type=int, default=15, help="Sekunden bis zum zweiten Lesen der Streckenwerte")
     p.add_argument("--strecke", action="store_true",
                    help="nur die Streckendaten vollständig, mehrmals hintereinander (beim Zufahren auf einen Halt)")
-    p.add_argument("--dauer", type=int, default=90, help="mit --strecke: so viele Sekunden lang aufzeichnen")
+    p.add_argument("--fahrgast", action="store_true",
+                   help="Fahrgast-Infos des Zugs suchen (Fahrziel, nächster Halt, Zugnummer) und 3 Minuten beobachten")
+    p.add_argument("--dauer", type=int, default=90, help="mit --strecke/--fahrgast: so viele Sekunden lang aufzeichnen")
     p.add_argument("--takt", type=int, default=5, help="mit --strecke: alle so viele Sekunden eine Probe")
     p.set_defaults(f=tsw_scan)
     a = ap.parse_args()
