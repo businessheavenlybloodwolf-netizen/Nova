@@ -492,7 +492,7 @@ let DEFAULT_PERSONALITY = 'Du bist {name}, ein persönlicher Assistent im Stil e
 fetch('personality.txt').then(r => r.ok ? r.text() : '').then(t => { if (t && t.includes('{name}')) DEFAULT_PERSONALITY = t; }).catch(() => {});
 function systemBlocks() {
   const rules = `Du läufst gerade als App auf dem Handy des Nutzers (unterwegs). Die Eingaben kommen oft aus einer Spracherkennung und können Hörfehler enthalten – interpretiere sie sinnvoll.
-${hasRelay() ? 'Für alles, was den PC zu Hause betrifft, nutzt du "pc_auftrag" – Nova am PC erledigt es und meldet das Ergebnis.' : 'Den PC kannst du von hier aus nicht steuern. Möchte der Nutzer etwas am PC, sag ihm kurz, dass das klappt, sobald das Handy zu Hause im WLAN ist.'}
+${hasRelay() ? 'Für alles, was den PC oder das Smart Home zu Hause betrifft (Licht, Heizung, Rollläden, Kaffee …), nutzt du "pc_auftrag" – Nova am PC erledigt es und meldet das Ergebnis.' : 'Den PC kannst du von hier aus nicht steuern. Möchte der Nutzer etwas am PC, sag ihm kurz, dass das klappt, sobald das Handy zu Hause im WLAN ist.'}
 Für aktuelle Infos (Nachrichten, Wetter, Preise, Öffnungszeiten, Ergebnisse) suchst du im Web und fasst in eigenen Worten zusammen, gesprochen in 2-4 Sätzen, ohne Links vorzulesen.
 ${canGoogle() ? 'Mit "google" nutzt du Google-Kalender, Gmail, Aufgaben, Drive, Kontakte und YouTube des Nutzers (über Nova am PC).\n' : ''}${canPhone() ? 'Mit "handy" steuerst du dieses Handy (Apps öffnen, anrufen, Wecker, Timer, Navigation, Lautstärke, Lautlos, Taschenlampe, Musik, Akku). SMS/WhatsApp bereitest du nur vor – senden tippt der Nutzer selbst.\n' : ''}Mit "merken" speicherst du dauerhaft etwas über den Nutzer, wenn er darum bittet oder es offensichtlich wichtig ist, mit "vergessen" löschst du es. Mit "erinnerung" legst du Termine und Erinnerungen an (in X Minuten oder zu einem Zeitpunkt; anrufen=true, wenn Nova dann anrufen soll). Gedächtnis, Termine und was erledigt wurde, gleicht die App mit Nova am PC ab.`;
   const dyn = [`Aktuelle Zeit: ${new Date().toLocaleString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })} Uhr.`];
@@ -506,7 +506,7 @@ ${canGoogle() ? 'Mit "google" nutzt du Google-Kalender, Gmail, Aufgaben, Drive, 
 function tools(model) {
   const ws = { type: model === cfg.strong ? 'web_search_20260209' : 'web_search_20250305', name: 'web_search', max_uses: 3 };
   if (cfg.city) ws.user_location = { type: 'approximate', city: cfg.city, country: 'DE', timezone: 'Europe/Berlin' };
-  const pcTool = hasRelay() ? [{ name: 'pc_auftrag', description: 'Lässt Nova auf dem PC des Nutzers eine Aufgabe erledigen oder etwas nachsehen (Programme öffnen/schließen, Lautstärke, Dateien, Musik, Herunterfahren, Fragen zum PC …). Der PC ist zu Hause; die Antwort kommt von dort zurück.',
+  const pcTool = hasRelay() ? [{ name: 'pc_auftrag', description: 'Lässt Nova auf dem PC des Nutzers eine Aufgabe erledigen oder etwas nachsehen (Programme öffnen/schließen, Lautstärke, Dateien, Musik, Herunterfahren, Fragen zum PC …) und das ganze Smart Home (Licht, Steckdosen, Heizung, Rollläden, Szenen, Kaffeevollautomat, Spülmaschine …). Der PC ist zu Hause; die Antwort kommt von dort zurück.',
     input_schema: { type: 'object', properties: { auftrag: { type: 'string', description: 'Der Auftrag in eigenen Worten, vollständig' } }, required: ['auftrag'], additionalProperties: false } }] : [];
   const phoneTool = canPhone() ? [{ name: 'handy', description: HANDY_DESC,
     input_schema: { type: 'object', properties: HANDY_PROPS, required: ['aktion'], additionalProperties: false } }] : [];
@@ -755,7 +755,7 @@ function gemTools() {
   if (canGoogle()) decl.unshift({ name: 'google', description: GOOGLE_DESC, parameters: { type: 'object', properties: GOOGLE_PROPS, required: ['aktion'] } });
   if (canPhone()) decl.unshift({ name: 'handy', description: HANDY_DESC,
     parameters: { type: 'object', properties: HANDY_PROPS, required: ['aktion'] } });
-  if (hasRelay()) decl.unshift({ name: 'pc_auftrag', description: 'Lässt Nova auf dem PC des Nutzers eine Aufgabe erledigen oder etwas nachsehen (Programme öffnen/schließen, Lautstärke, Dateien, Musik, Herunterfahren, Fragen zum PC …). Der PC ist zu Hause; die Antwort kommt von dort zurück.',
+  if (hasRelay()) decl.unshift({ name: 'pc_auftrag', description: 'Lässt Nova auf dem PC des Nutzers eine Aufgabe erledigen oder etwas nachsehen (Programme öffnen/schließen, Lautstärke, Dateien, Musik, Herunterfahren, Fragen zum PC …) und das ganze Smart Home (Licht, Steckdosen, Heizung, Rollläden, Szenen, Kaffeevollautomat, Spülmaschine …). Der PC ist zu Hause; die Antwort kommt von dort zurück.',
     parameters: { type: 'object', properties: { auftrag: { type: 'string', description: 'Der Auftrag in eigenen Worten, vollständig' } }, required: ['auftrag'] } });
   return [{ functionDeclarations: decl }];
 }
