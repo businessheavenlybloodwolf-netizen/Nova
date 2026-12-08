@@ -51,6 +51,11 @@ Kopplungsschlüssel, PC-Einstellungen und Handy-Zugang sind darüber nicht errei
 - Fährt ein Zug, schaltet das Tablet automatisch auf ZUG, danach zurück zu Nova.
   Fragt man Nova während der Fahrt („Wie schnell darf ich hier?“), kennt Nova die Live-Daten.
 
+- **Demo-Fahrt im FAHRPLAN**: Kommen keine Zugdaten (TSW aus, im Menü) oder ist kein PC verbunden, fährt im Fahrplan
+  eine simulierte Fahrt auf der echten Strecke Leipzig Hbf – Wurzen – Oschatz – Riesa (wie ein RE, Kilometer und
+  Tempo vereinfacht), mit Halten, Durchfahrten, Signalen und einer Langsamfahrstelle. Unten steht dann gelb „DEMO“.
+  Sobald echte Daten kommen, zeigt der Fahrplan sofort wieder die echte Fahrt. Ohne PC zeigt die App diese Demo aus
+  ihrer eigenen Kopie der Seite (dafür einmal die neue NovaTablet.apk installieren).
 - **ZUG**: Zugdetails als Kacheln: Tempo, Traktion (Fahrschalter, Zugkraft), Bremse (Bremskraft), Druckluft,
   Signal, Strecke, Sifa/LZB/AFB, Antrieb (Strom bzw. Drehzahl), Richtung, Zug (Baureihe, Gewicht, Länge), Fahrt
   und Beifahrer-Punkte. Antippen öffnet Details, z. B. die nächsten Begrenzungen, Signale, Steigungen, Manometer

@@ -19,9 +19,12 @@
     try { localStorage.setItem('nova_tablet_token', token); } catch (e) {}
     try { history.replaceState(null, '', location.pathname); } catch (e) { location.hash = ''; }
   }
-  if (!token) { $('unpaired').style.display = 'block'; return; }
+  // Ohne PC (die App lädt dann ihre eigene Kopie der Seite): nur der Fahrplan mit der Demo-Fahrt
+  var OFFLINE = /[#&]demo\b/.test(h) || location.protocol === 'file:';
+  if (!token && !OFFLINE) { $('unpaired').style.display = 'block'; return; }
 
   function req(method, path, body, timeout, cb) {
+    if (OFFLINE) { setTimeout(function () { cb && cb('offline', null); }, 0); return; }
     var x = new XMLHttpRequest();
     x.open(method, path, true);
     x.timeout = timeout || 8000;
@@ -110,7 +113,7 @@
     req('GET', '/phone/tablet/events?after=' + after + '&wait=20', null, 28000, function (err, j) {
       if (err || !j) {
         // In der App: nach mehreren Fehlschlägen neu verbinden (z. B. vom WLAN zurück aufs USB-Kabel)
-        if (++listenFails >= 3 && window.NovaApp && window.NovaApp.reconnect) { window.NovaApp.reconnect(); return; }
+        if (++listenFails >= 3 && !OFFLINE && window.NovaApp && window.NovaApp.reconnect) { window.NovaApp.reconnect(); return; }
         setTimeout(listen, 2000); return;
       }
       listenFails = 0;
@@ -231,8 +234,11 @@
     if (!driving) {
       $('planMsg').textContent = $('zugMsg').textContent = (s && s.error) || 'Warte auf Train Sim World …';
       document.body.className = '';
+      demoWhy = OFFLINE ? 'Kein PC verbunden' : s && s.connected ? 'Gerade keine Zugdaten' : 'Keine Daten von Train Sim World';
+      demoRun();
       return;
     }
+    demoStop();
     coachUI(s.coach);
     var over = s.limit && s.speed > s.limit + 2;
     document.body.className = over ? 'overspeed' : '';
@@ -528,6 +534,28 @@
     // gewischt? Position halten; nach 8 s ohne Berühren wieder zum Standort (unten)
     box.scrollTop = Date.now() - planTouch < 8000 ? box.scrollHeight - fromBottom : box.scrollHeight;
   }
+  // ---------- Demo-Fahrt: simulierte Strecke Leipzig – Riesa, solange keine echten Zugdaten kommen ----------
+  var demoTimer = null, demoWhy = '', NOTE = '';
+  function demoRun() {
+    if (demoTimer || !window.NovaDemo) return;
+    demoTimer = setInterval(function () {
+      if (lastDrive && Date.now() - lastDrive < 3000) { demoStop(); return; }    // echte Daten sind wieder da
+      var d = window.NovaDemo.tick();
+      if (view !== 'plan') return;
+      $('planBox').style.display = 'block';
+      $('planMsg').style.display = 'none';
+      if (!NOTE) NOTE = $('planNote').textContent;
+      $('planNote').className = 'demo';
+      $('planNote').textContent = 'DEMO · ' + demoWhy + ' – simulierte Fahrt Leipzig Hbf → Riesa (vereinfacht)';
+      renderPlan(d);
+    }, 250);
+  }
+  function demoStop() {
+    if (!demoTimer) return;
+    clearInterval(demoTimer); demoTimer = null;
+    $('planNote').className = '';
+    if (NOTE) $('planNote').textContent = NOTE;
+  }
   var planTouch = 0;
   function planTouched() { planTouch = Date.now(); }
   if ($('pRows')) {
@@ -537,7 +565,8 @@
   }
   function tswLoop() {
     req('GET', '/phone/tablet/tsw', null, 3000, function (err, j) {
-      if (err) setStatus(err === 'timeout' || err === 'offline' ? 'Keine Verbindung – USB-Kabel prüfen' : ''); else setStatus('');
+      if (OFFLINE) setStatus('Kein PC – verbindet sich von selbst, sobald Nova läuft');
+      else if (err) setStatus(err === 'timeout' || err === 'offline' ? 'Keine Verbindung – USB-Kabel prüfen' : ''); else setStatus('');
       render(err ? null : j);
       // im Fahrpult schnell (4x/s), sonst nur gelegentlich schauen, ob ein Zug losfährt
       setTimeout(tswLoop, (view === 'zug' || view === 'plan') && j && j.driving ? 250 : 2000);
@@ -918,5 +947,11 @@
     if (!err && j) { after = j.seq; document.title = (j.name || 'Nova') + ' Tablet'; }
     listen();
   });
-  show('nova');
+  if (OFFLINE) {                                   // ohne PC: nur der Fahrplan
+    var tabs = ['tabNova', 'tabZug', 'tabTruck', 'tabNavi'];
+    for (var ti = 0; ti < tabs.length; ti++) $(tabs[ti]).style.display = 'none';
+    show('plan');
+    render(null);
+    setStatus('');
+  } else show('nova');
 })();
