@@ -227,8 +227,10 @@
       else if (!driving && (view === 'zug' || view === 'plan') && wasDriving && Date.now() - lastDrive > 10000) show('nova');
     }
     if (driving) wasDriving = true; else if (Date.now() - lastDrive > 10000) wasDriving = false;
-    $('planBox').style.display = driving ? 'block' : 'none';
-    $('planMsg').style.display = driving ? 'none' : 'block';
+    // Ohne Fahrdaten zeigt der Fahrplan die Demo – nicht bei jeder Abfrage kurz „Warte auf …“ (das flackerte)
+    var plan = driving || !!window.NovaDemo;
+    $('planBox').style.display = plan ? 'block' : 'none';
+    $('planMsg').style.display = plan ? 'none' : 'block';
     $('zdash').style.display = driving ? 'block' : 'none';
     $('zugMsg').style.display = driving ? 'none' : 'block';
     if (!driving) {
