@@ -1615,31 +1615,71 @@ def tts_max_secs(text):
 
 
 def speech_trim(pcm, rate):
-    """Kurze Störgeräusche/Knackser nach dem letzten Wort abschneiden (Gemini hängt manchmal einen an)."""
+    """Knackser/Störgeräusche nach dem letzten Wort entfernen (Gemini hängt oft einen kurz nach dem Satz an).
+
+    Sprache = anhaltend laute Abschnitte (>= 70 ms). Danach bleibt nur, was direkt anschließt und wie Sprache klingt
+    (z. B. ein leises End-t); kurze, impulsartige Stöße werden verworfen – auch wenn sie dicht am Wort liegen.
+    Am Ende ein kurzer, weicher Ausklang statt 150 ms Rest, in dem früher der Knackser stecken blieb."""
     import numpy as np
     a = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2").astype(np.float32)
-    fr = max(1, int(rate * 0.01))                                   # 10-ms-Rahmen
+    fr = max(1, int(rate * 0.005))                                  # 5-ms-Rahmen
     n = a.size // fr
-    if n < 20:
+    if n < 40:
         return pcm
-    rms = np.sqrt((a[: n * fr].reshape(n, fr) ** 2).mean(axis=1))
-    loud = rms > max(rms.max() * 0.04, 60)
-    segs, i = [], 0                                                 # zusammenhängende laute Abschnitte
+    blocks = a[: n * fr].reshape(n, fr)
+    rms = np.sqrt((blocks ** 2).mean(axis=1))
+    peak = np.abs(blocks).max(axis=1)
+    ref = float(np.percentile(rms, 95)) or 1.0
+    floor = float(np.percentile(rms, 10))
+    thr = max(ref * 0.025, floor * 3, 30.0)
+    loud = rms > thr
+    segs, i = [], 0                                                 # laute Abschnitte, Lücken < 20 ms zusammenfassen
     while i < n:
         if loud[i]:
             j = i
-            while j < n and loud[j]:
+            while j < n and (loud[j] or (j + 4 < n and loud[j:j + 4].any())):
                 j += 1
-            segs.append([i, j]); i = j
+            segs.append((i, j))
+            i = j
         else:
             i += 1
     if not segs:
         return pcm
-    # hinten: kurze Abschnitte (< 60 ms) nach einer Pause (>= 120 ms) sind Knackser, keine Sprache
-    while len(segs) > 1 and segs[-1][1] - segs[-1][0] < 6 and segs[-1][0] - segs[-2][1] >= 12:
-        segs.pop()
-    end = min(n, segs[-1][1] + 15) * fr                             # 150 ms Ausklang behalten
-    return a[:end].astype("<i2").tobytes()
+    speech = [k for k, (s0, s1) in enumerate(segs) if s1 - s0 >= 14 and rms[s0:s1].max() > ref * 0.08]
+    if not speech:
+        return pcm
+    last = speech[-1]
+    keep_end = segs[last][1]
+    for s0, s1 in segs[last + 1:]:
+        dur, gap = s1 - s0, s0 - keep_end
+        seg = a[s0 * fr:s1 * fr]
+        crest = float(np.abs(seg).max()) / (float(np.sqrt((seg ** 2).mean())) or 1.0)
+        plosive = gap <= 20 and 6 <= dur < 14 and crest < 5.5 and rms[s0:s1].max() < ref * 0.7
+        if not plosive:
+            break                                                    # ab hier nur noch Knackser/Rauschen
+        keep_end = s1
+    # Knackser, der direkt am letzten Laut klebt (Lücke < 20 ms): plötzlicher Spitzenwert nach dem Abklingen
+    for j in range(max(segs[last][0] + 10, keep_end - 8), keep_end):
+        before = peak[max(0, j - 3):j - 1].max() if j - 1 > max(0, j - 3) else 0
+        if peak[j] > 3 * before and peak[j] > thr * 4 and peak[j] / (rms[j] or 1) > 5 and rms[j - 1] < ref * 0.3:
+            segs.append((j, keep_end))
+            keep_end = j
+            break
+    tail = int(0.07 * rate)                                          # 70 ms weicher Ausklang
+    end = min(a.size, keep_end * fr + tail)
+    out = a[:end].copy()
+    ramp = max(1, int(rate * 0.002))
+    for s0, s1 in segs:                                              # verworfene Stöße im Ausklang stummschalten
+        if s0 >= keep_end and s0 * fr < end:
+            x0, x1 = max(keep_end * fr, s0 * fr - ramp), min(end, s1 * fr + ramp)
+            out[x0:x1] = 0
+    base = float(np.percentile(peak, 10)) + 1.0                      # leise Einzel-Klicks im Ausklang
+    for j in range(keep_end, min(n, end // fr)):
+        if peak[j] > max(6 * base, thr) and peak[j] / (rms[j] or 1) > 4:
+            out[max(0, j * fr - ramp):min(end, (j + 1) * fr + ramp)] = 0
+    fade = min(out.size, tail + 2 * fr)
+    out[out.size - fade:] *= (np.cos(np.linspace(0, np.pi, fade, dtype=np.float32)) + 1) / 2
+    return np.clip(out, -32768, 32767).astype("<i2").tobytes()
 
 
 def tts_style_clean(style):
@@ -1660,11 +1700,36 @@ async def _gemini_tts_call(key, model, voice, prompt):
     if r.status_code >= 300:
         raise RuntimeError(f"{r.status_code} {r.text[:300]}")
     try:
-        part = r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]
-    except (KeyError, IndexError):
+        parts = [p["inlineData"] for p in r.json()["candidates"][0]["content"]["parts"] if "inlineData" in p]
+    except (KeyError, IndexError, TypeError):
+        parts = []
+    if not parts:
         raise RuntimeError(f"keine Audiodaten von Gemini ({r.text[:150]})")
-    mm = re.search(r"rate=(\d+)", part.get("mimeType", ""))
-    return base64.b64decode(part["data"]), int(mm.group(1)) if mm else 24000
+    mm = re.search(r"rate=(\d+)", parts[0].get("mimeType", ""))
+    pcm = b"".join(base64.b64decode(p["data"]) for p in parts)
+    if pcm[:4] == b"RIFF" and b"data" in pcm[:200]:                 # falls doch mit WAV-Kopf: Kopf weg
+        pcm = pcm[pcm.index(b"data", 0, 200) + 8:]
+    gemini_sample_save(pcm, int(mm.group(1)) if mm else 24000)
+    return pcm, int(mm.group(1)) if mm else 24000
+
+
+def gemini_sample_save(pcm, rate):
+    """Die letzten 3 Roh-Aufnahmen von Gemini als WAV aufheben (%APPDATA%\\Nova\\stimme_proben) – zum Nachhören,
+    falls doch noch etwas knackt."""
+    try:
+        import wave
+        d = DATA_DIR / "stimme_proben"
+        d.mkdir(exist_ok=True)
+        old = sorted(d.glob("gemini_*.wav"))
+        for f in old[:-2]:
+            f.unlink(missing_ok=True)
+        with wave.open(str(d / f"gemini_{datetime.now():%Y%m%d_%H%M%S_%f}.wav"), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(rate)
+            w.writeframes(pcm[: len(pcm) // 2 * 2])
+    except Exception:
+        pass
 
 
 async def tts_eleven(text):
@@ -5605,6 +5670,28 @@ def selftest():
         assert abs(a.size / vo.RATE - 1.15) < 0.1, a.size
         return f"Dekodieren ok ({a.size / vo.RATE:.2f} s), PortAudio {sounddevice.get_portaudio_version()[1]}"
 
+    def gemini_click_check():
+        """Gemini-Knackser nach dem letzten Wort (direkt dran, 30 ms, 80 ms) wird entfernt, Wörter bleiben."""
+        import numpy as np
+        R = 24000
+        t = np.arange(int(R * 0.5)) / R
+        env = np.minimum(1, np.minimum(t / 0.02, (0.5 - t) / 0.03))
+        word = 9000 * env * (np.sin(2 * np.pi * 150 * t) + 0.5 * np.sin(2 * np.pi * 300 * t)) / 1.5
+        quiet = lambda s: np.random.default_rng(2).normal(0, 15, int(R * s))
+        click = np.zeros(int(R * 0.006)); click[3:6] = (12000, -9600, 4800)
+        res = []
+        for gap in (0.01, 0.03, 0.08):
+            a = np.concatenate([quiet(0.05), word, quiet(gap), click, quiet(0.3)])
+            out = np.frombuffer(speech_trim(a.astype("<i2").tobytes(), R), "<i2").astype(np.float32)
+            i0 = int(R * (0.55 + gap - 0.003))
+            rest = float(np.abs(out[i0:i0 + int(R * 0.02)]).max()) if out.size > i0 else 0.0
+            assert rest < 300, (gap, rest)
+            assert out.size >= int(R * 0.55), out.size
+            res.append(f"{int(gap * 1000)} ms: weg")
+        two = np.concatenate([quiet(0.05), word, quiet(0.25), word, quiet(0.3)])
+        assert len(speech_trim(two.astype("<i2").tobytes(), R)) // 2 >= int(R * 1.3)
+        return ", ".join(res) + ", Pause im Satz bleibt"
+
     def media_check():
         import media_ctl as mc
         items = [{"name": "", "url": "https://www.youtube.com/watch?v=abcdefghijk", "rect": (10, 100, 300, 260)},
@@ -5787,6 +5874,7 @@ def selftest():
     check("Spracherkennung Whisper", whisper)
     check("Zusatzbibliotheken (Papierkorb, Lautstärke)", bundled_libs)
     check("Stimme direkt abspielen (Lautstärkemixer)", voice_direct)
+    check("Gemini-Stimme ohne Knacken am Satzende", gemini_click_check)
     check("Videos/Musik steuern (Browser, Spotify)", media_check)
     check("Was läuft gerade (Windows-Medienwiedergabe)", media_winrt, required=False)
     check("Video im Browser nach Nummer starten (Edge)", media_browser, required=False)
