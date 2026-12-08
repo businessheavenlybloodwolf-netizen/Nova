@@ -545,7 +545,9 @@
   var demoTimer = null, demoWhy = '', NOTE = '';
   function demoRun() {
     if (demoTimer || !window.NovaDemo) return;
-    demoTimer = setInterval(function () {
+    demoTimer = setInterval(demoFrame, 250);
+    demoFrame();                                   // sofort zeigen, nicht erst nach 250 ms
+    function demoFrame() {
       if (lastDrive && Date.now() - lastDrive < 3000) { demoStop(); return; }    // echte Daten sind wieder da
       var d = window.NovaDemo.tick();
       if (view !== 'plan') return;
@@ -555,7 +557,7 @@
       $('planNote').className = 'demo';
       $('planNote').textContent = 'DEMO · ' + demoWhy + ' – simulierte Fahrt Leipzig Hbf → Riesa (vereinfacht)';
       renderPlan(d);
-    }, 250);
+    }
   }
   function demoStop() {
     if (!demoTimer) return;
@@ -950,6 +952,7 @@
   window.addEventListener('resize', drawMap, false);
   truckLoop();
 
+  if (window.NovaDemo) { demoWhy = OFFLINE ? 'Kein PC verbunden' : 'Keine Daten von Train Sim World'; demoRun(); }
   req('GET', '/phone/tablet/ping', null, 5000, function (err, j) {
     if (!err && j) { after = j.seq; document.title = (j.name || 'Nova') + ' Tablet'; }
     listen();
