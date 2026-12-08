@@ -54,6 +54,8 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean pageShown = false;
+    private boolean demoShown = false;             // ohne PC: eigene Kopie der Seite mit Demo-Fahrplan
+    private static final String DEMO = "file:///android_asset/index.html#demo";
     private boolean probing = false;
     private String current = null;                 // Basis-Adresse der gerade benutzten Verbindung
     private SpeechRecognizer recognizer;
@@ -86,12 +88,13 @@ public class MainActivity extends Activity {
 
             @Override
             public void onReceivedError(WebView v, int code, String desc, String url) {
+                if (url != null && url.startsWith("file:")) return;
                 lost();                                   // bis Android 5.1 nur für die Seite selbst
             }
 
             @Override
             public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
-                if (r.isForMainFrame()) lost();
+                if (r.isForMainFrame() && !"file".equals(r.getUrl().getScheme())) lost();
             }
         });
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
@@ -169,13 +172,16 @@ public class MainActivity extends Activity {
     private void lost() {
         pageShown = false;
         current = null;
-        String[] u = urls();
-        showStatus("Nova Tablet\n\nKeine Verbindung zum PC.\n\n"
-                + (u != null && u.length > 1
-                   ? "USB-Kabel anstecken oder WLAN einschalten und Nova am PC starten –\n"
-                   : "USB-Kabel stecken lassen und Nova am PC starten –\n")
-                + "das Tablet verbindet sich dann von selbst.");
+        showDemo();
         probe();
+    }
+
+    /** Kein PC erreichbar: Fahrplan mit Demo-Fahrt aus der App selbst zeigen, bis Nova antwortet. */
+    private void showDemo() {
+        if (demoShown) return;
+        demoShown = true;
+        web.loadUrl(DEMO);
+        status.setVisibility(View.GONE);
     }
 
     /** Prüft im Hintergrund alle gekoppelten Wege (USB zuerst) und lädt die Oberfläche über den ersten, der antwortet. */
@@ -200,11 +206,14 @@ public class MainActivity extends Activity {
                         probing = false;
                         if (found != null) {
                             pageShown = true;
+                            demoShown = false;
                             current = base(found);
                             web.loadUrl(found);
                             status.setVisibility(View.GONE);
                         } else {
+                            if (!refused) showDemo();
                             if (refused) {
+                                demoShown = false;
                                 showStatus("Nova Tablet\n\nDer PC kennt dieses Tablet nicht mehr.\n\n"
                                         + "Tablet per USB anschließen und am PC nochmal ausführen:\npython nova_tablet.py einrichten");
                             }

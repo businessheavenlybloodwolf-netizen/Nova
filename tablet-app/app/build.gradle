@@ -19,6 +19,13 @@ android {
         versionName ver
     }
 
+    // Kopie der Tablet-Oberfläche in der App: ohne PC zeigt sie den Fahrplan mit einer Demo-Fahrt
+    sourceSets {
+        main {
+            assets.srcDirs = ['../../tablet/web']
+        }
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8

@@ -93,6 +93,8 @@ Die Ansichten oben in der App:
   NOVA      mit Nova reden (Text oder Mikrofon), Antwort mit Stimme vom PC
   FAHRPLAN  EBuLa-Fahrplan mit Halten, Begrenzungen und Signalen
   ZUG       Zugdetails als Kacheln, antippen = Details
+            Ohne Zugdaten oder ohne PC fährt im FAHRPLAN eine Demo-Fahrt
+            Leipzig Hbf - Riesa (unten gelb "DEMO").
   LKW       Cockpit für Euro Truck Simulator 2 / American Truck Simulator
   NAVI      Karte mit deiner Position für ETS2 / ATS
 
