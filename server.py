@@ -1580,9 +1580,10 @@ async def tts_gemini(text):
     model = await gemini_tts_model(key)
     voice = cfg("GEMINI_TTS_VOICE") or "Charon"
     style = tts_style_clean(cfg("TTS_STYLE")).rstrip(". ")
-    # Einfache Form nach Googles Beispielen ("Stil. Sag: Text"). Liest das Modell doppelt oder die Anweisung mit,
-    # ist die Aufnahme viel länger als der Text -> ohne Stil-Zusatz neu sprechen, notfalls die kürzere nehmen.
-    prompts = [f"{style}. Sag auf Deutsch: {text}", f"Sag auf Deutsch: {text}"]
+    # Googles Aufbau für Sprachmodelle: Regie-Hinweise getrennt, gesprochen wird nur der Teil unter TRANSCRIPT.
+    # Hat Nova gemerkt, dass Gemini die Hinweise trotzdem mitspricht, geht nur noch der reine Text hin.
+    styled = f"### DIRECTOR'S NOTES\n{style}. Sprache: Deutsch.\n\n#### TRANSCRIPT\n{text}"
+    prompts = [text] if TTS_STATE.get("gemini_plain") else [styled, text]
     best = None
     for prompt in prompts:
         try:
@@ -1599,6 +1600,8 @@ async def tts_gemini(text):
             finally:
                 TTS_STATE["retried"] = False
         pcm = speech_trim(pcm, rate)
+        if prompt is styled:
+            gemini_leak_check(pcm, rate, text)
         secs = len(pcm) / 2 / rate
         if best is None or secs < best[2]:
             best = (pcm, rate, secs)
@@ -1607,6 +1610,37 @@ async def tts_gemini(text):
         print(f"Gemini-Stimme: {secs:.1f} s für {len(text)} Zeichen – vermutlich doppelt/Anweisung gelesen, neu.")
     pcm, rate, _ = best
     return await asyncio.to_thread(pcm_to_mp3, pcm, rate)
+
+
+LEAK_WORDS = ("sag auf deutsch", "sprich auf deutsch", "director", "transcript", "transkript", "regie", "butler",
+              "sprache deutsch", "sprache: deutsch", "audio profile", "kultiviert")
+
+
+def gemini_leak_check(pcm, rate, text):
+    """Im Hintergrund mit der eigenen Spracherkennung prüfen, ob Gemini die Regie-Hinweise mitgesprochen hat
+    (die ersten Sätze nach dem Start). Wenn ja: ab sofort nur noch den reinen Text schicken."""
+    if TTS_STATE.get("gemini_plain") or TTS_STATE.get("leak_checks", 0) >= 4 or cfg("STT_ENGINE") != "whisper":
+        return
+    TTS_STATE["leak_checks"] = TTS_STATE.get("leak_checks", 0) + 1
+
+    def run():
+        try:
+            import numpy as np
+            a = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2").astype(np.float32)
+            n = int(a.size * 16000 / rate)
+            a16 = np.interp(np.linspace(0, a.size - 1, n), np.arange(a.size), a).astype("<i2")
+            heard = norm_leak(transcribe(a16.tobytes()))
+            said = norm_leak(text)
+            if any(w in heard and w not in said for w in LEAK_WORDS):
+                TTS_STATE["gemini_plain"] = True
+                print(f"Gemini-Stimme hat die Regie-Hinweise mitgesprochen ({heard[:80]!r}) – ab jetzt nur noch reiner Text.")
+        except Exception as e:
+            print("Gemini-Prüfung:", e)
+    threading.Thread(target=run, daemon=True).start()
+
+
+def norm_leak(t):
+    return re.sub(r"[^a-zäöüß: ]+", " ", (t or "").lower()).replace("  ", " ")
 
 
 def tts_max_secs(text):
