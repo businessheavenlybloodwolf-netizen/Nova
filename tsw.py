@@ -26,6 +26,7 @@ POLL = 0.25                  # Sekunden zwischen zwei Durchläufen, solange ein 
 IDLE_AFTER = 15              # so lange nach der letzten Tablet-Abfrage weiterlesen, dann Pause
 STALE = 3.0                  # so lange gilt ein Wert noch, wenn eine Abfrage mal ausfällt (kein Flackern)
 CONNECT_FAILS = 3            # erst nach so vielen Fehlversuchen hintereinander gilt das Spiel als weg
+PLATFORM_TOL = 20            # so viele Meter vor dem Bahnsteig zählt die Zugspitze schon als "am Bahnsteig"
 RETRY_UNKNOWN = 10.0         # Werte, die dieser Zug gar nicht hat, erst nach so vielen Sekunden neu suchen
 TRANSIENT = (httpx.ReadError, httpx.ReadTimeout, httpx.RemoteProtocolError, httpx.WriteError,
              httpx.PoolTimeout, httpx.WriteTimeout)
@@ -626,8 +627,12 @@ class TSW:
                 v = _num(v.get("value") if isinstance(v, dict) else v)
                 if v and 1 < v < 1e4:
                     vmax = round(v * 3.6) if vmax is None else min(vmax, round(v * 3.6))
+        # Standort am Bahnsteig: Zugspitze irgendwo am Bahnsteig oder bis 20 m davor. TSW liefert nur die
+        # Entfernung bis zum Bahnsteigende, nicht den Haltepunkt, den das Spiel anzeigt – deshalb großzügig.
+        here = next((it for it in items if it["type"] == "stop" and it["dist"] <= it["len"] + PLATFORM_TOL), None)
+        at = {"name": here["name"], "track": here["track"], "kind": here["kind"]} if here else None
         return {"odo_km": round(self.odo_m / 1000, 2), "ahead": items[:30], "passed": self.passed[-10:],
-                "time": s.get("time", ""), "vmax": vmax}
+                "time": s.get("time", ""), "vmax": vmax, "at": at}
 
     @staticmethod
     def _must_brake(it, speed_ms):
@@ -705,7 +710,7 @@ class TSW:
         for key, it in now_keys.items():
             n = self.near.setdefault(key, {"name": it["name"], "track": it["track"], "arr": "", "dep": "",
                                            "stopped": False, "close": False})
-            if it["dist"] <= it["len"] + 50:       # Zug steht am oder im Bahnsteig
+            if it["dist"] <= it["len"] + PLATFORM_TOL:   # Zugspitze am Bahnsteig (oder bis 20 m davor)
                 n["close"] = True
                 if speed_ms < 0.3 and not n["arr"]:
                     n["arr"], n["stopped"], n["arr_s"] = clock, True, gnow

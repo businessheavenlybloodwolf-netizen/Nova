@@ -507,20 +507,23 @@
           (it.permissive ? ' <span class="perm">permissiv</span>' : ''), dcell(it), ''));
       }
     }
-    // Halteplatz: die Entfernung zum Bahnsteig zählt bis zum Halteplatz (Bahnsteigende)
+    // Bahnsteig voraus: Countdown bis zum Bahnsteiganfang (TSW kennt nur das Bahnsteigende, deshalb gilt
+    // ab 20 m vor dem Bahnsteig jede Halteposition am Bahnsteig als "am Halt"; dann zeigt der Standort den Ort)
     var st = null;
     for (j = 0; j < ahead.length; j++) if (ahead[j].type === 'stop') { st = ahead[j]; break; }
     BAND = [s.limit || 0, inSlow(ahead), vref];
-    if (st && st.dist <= 500) {
-      var done = s.speed < 1 && st.dist <= 50;
-      out.push(prow('halt', '', '', done ? 'Halteplatz ' + esc(st.name) + ' erreicht' :
-        'Halteplatz ' + esc(st.name) + '<span class="hbar"><i style="width:' + Math.round(100 - st.dist / 5) + '%"></i></span>',
-        done ? '✓' : 'noch ' + fmt(Math.max(0, st.dist)) + ' m', ''));
+    var at = r.at;
+    var toStart = st ? st.dist - (st.len || 0) - 20 : 0;
+    if (st && toStart <= 500 && !(at && at.name === st.name)) {
+      out.push(prow('halt', '', '', 'Bahnsteig ' + esc(st.name) + (st.track ? ' · Gl. ' + esc(st.track) : '') +
+        '<span class="hbar"><i style="width:' + Math.round(100 - Math.max(0, toStart) / 5) + '%"></i></span>',
+        'noch ' + fmt(Math.max(0, toStart)) + ' m', ''));
     }
     var brakeSoon = false;
     for (j = 0; j < ahead.length; j++) if (ahead[j].brake) brakeSoon = true;
     var nowCls = s.limit && s.speed > s.limit + 2 ? 'now over' : brakeSoon ? 'now warn' : 'now';
-    out.push(prow(nowCls, km(r.odo_km), s.limit ? '<span class="vs">' + fmt(s.limit) + '</span>' : '', '▶ Standort' + (inSlow(ahead) ? '<span class="lab">La</span>in Langsamfahrstelle' : ''),
+    out.push(prow(nowCls, km(r.odo_km), s.limit ? '<span class="vs">' + fmt(s.limit) + '</span>' : '', (at ? '▶ ' + kd(at) + '<b>' + esc(at.name) + '</b>' + (at.track ? ' <span class="gl">Gl. ' + esc(at.track) + '</span>' : '') +
+        (s.speed < 1 ? ' · Halt' : '') : '▶ Standort') + (inSlow(ahead) ? '<span class="lab">La</span>in Langsamfahrstelle' : ''),
       fmt(s.speed) + ' km/h', m ? m[1].substr(0, 5) : ''));
     BAND = null;
     for (i = passed.length - 1; i >= 0; i--) {             // zuletzt passierte direkt unter dem Standort

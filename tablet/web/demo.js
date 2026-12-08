@@ -163,11 +163,13 @@
     }
     var lim0 = limitAt(S.pos), nl = null;
     for (i = 0; i < items.length; i++) if (items[i].type === 'limit') { nl = items[i]; break; }
-    var time = '2026-01-01T' + hms(clock);
+    var time = '2026-01-01T' + hms(clock), at = null;
+    for (i = 0; i < items.length; i++)
+      if (items[i].type === 'stop' && items[i].dist <= items[i].len + 20) { at = { name: items[i].name, track: items[i].track, kind: items[i].kind }; break; }
     return {
       connected: false, driving: false, demo: true, game: 'Demo', speed: S.v * 3.6, limit: lim0,
       next_limit: nl ? nl.kmh : null, next_limit_dist: nl ? nl.dist : null, gradient: 0, time: time, sun_alt: 20,
-      route: { odo_km: Math.round(S.pos / 10) / 100, ahead: items.slice(0, 30), passed: passed.slice(-10), time: time, vmax: VMAX }
+      route: { odo_km: Math.round(S.pos / 10) / 100, ahead: items.slice(0, 30), passed: passed.slice(-10), time: time, vmax: VMAX, at: at }
     };
   }
 
