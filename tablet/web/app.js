@@ -443,7 +443,7 @@
   function gleis(it) {
     return it.track ? '<span class="gl">Gl. ' + esc(it.track) + (it.len ? ' · ' + fmt(it.len) + ' m' : '') + '</span>' : '';
   }
-  function delay(sec) {                    // +2 (später als geschätzt) rot, −1 grün, unter 1 min nichts
+  function delay(sec) {                    // +2 (Soll-Ankunft überschritten) rot, −1 (früher da) grün, unter 1 min nichts
     if (sec === null || sec === undefined || Math.abs(sec) < 60) return '';
     var m = Math.round(sec / 60);
     return '<span class="dl ' + (m > 0 ? 'late' : 'early') + '">' + (m > 0 ? '+' : '−') + Math.abs(m) + '</span>';
@@ -483,6 +483,8 @@
       BAND = band[i];
       eta = now === null || it.eta_s === undefined ? '' : hhmm(now + it.eta_s);
       if (it.type === 'stop') {
+        // Soll-Ankunft (fest) statt laufender Schätzung; +N erst, wenn sie überschritten ist (rechnet der PC)
+        if (it.plan_s !== undefined && it.plan_s !== null) eta = hhmm(it.plan_s);
         out.push(prow('stop', km(it.km), '', kd(it) + esc(it.name) + gleis(it), dist(it.dist), eta + delay(it.delay_s), ''));
       } else if (it.type === 'grade') {
         out.push(prow('grade', km(it.km), '', it.permille === 0 ? '<span class="gr">→</span>eben' :
