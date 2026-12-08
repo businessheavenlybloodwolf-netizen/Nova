@@ -163,6 +163,17 @@ def _game_sec(t):
     return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3)) if m else None
 
 
+def _clock_sec(v):
+    """Uhrzeit aus "…T13:05:20…" oder "13:05(:20)" in Sekunden seit Mitternacht."""
+    m = re.search(r"(?:T|^|\s)(\d\d?):(\d\d)(?::(\d\d))?", str(v or ""))
+    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3) or 0) if m else None
+
+
+def _dsec(a, b):
+    """a − b in Sekunden, über Mitternacht hinweg (−12 h … +12 h)."""
+    return (a - b + 43200) % 86400 - 43200
+
+
 def _pick(flat, *words, unit=None):
     """Ersten Wert, dessen Schlüssel alle Wörter enthält (und keins der ausgeschlossenen mit '!')."""
     want = [w for w in words if not w.startswith("!")]
@@ -571,7 +582,11 @@ class TSW:
                 continue
             seen.add(full)
             g = re.search(r"Bstg\.?\s*(\d+[a-z]?)$", full)
+            # Soll-Ankunft, falls das Spiel sie an der Markierung mitliefert (bisher in keiner Aufzeichnung gesehen)
+            sched = next((_clock_sec(v) for k, v in m.items() if re.search(r"arriv|sched|due", str(k), re.I)
+                          and isinstance(v, str) and _clock_sec(v) is not None), None)
             items.append({"type": "stop" if kind == "Platform" else "tunnel", "name": self._clean_name(full),
+                          "sched": sched,
                           "track": g.group(1) if g else "", "dist": dist / 100,
                           "len": round((_num(m.get("platformLength")) or 0) / 100), "key": full,
                           # mehrere Bahnsteiggleise = Bahnhof, eines = Haltepunkt (nur geschätzt aus den Markierungen)
@@ -615,8 +630,15 @@ class TSW:
         gnow = _game_sec(s.get("time"))
         for it in items:
             if it["type"] == "stop" and gnow is not None:
-                plan = self.plan.setdefault(it["key"], gnow + it["eta_s"])
-                it["delay_s"] = round(gnow + it["eta_s"] - plan)
+                # Soll-Ankunft: vom Spiel, sonst die erste Schätzung, wenn der Halt auftaucht. Sie bleibt fest.
+                # Verspätung erst, wenn diese Zeit überschritten ist und wir noch nicht da sind – vorher nichts.
+                if it.get("sched") is not None:
+                    self.plan[it["key"]] = it["sched"]
+                plan = self.plan.setdefault(it["key"], (gnow + it["eta_s"]) % 86400)
+                it["plan_s"] = plan
+                late = _dsec(gnow, plan)
+                it["delay_s"] = late if late >= 60 and it["dist"] > it["len"] + PLATFORM_TOL else None
+            it.pop("sched", None)
             if self._must_brake(it, speed_ms):
                 it["brake"] = True
         self._track_passed(items, s, speed_ms, gnow)
@@ -714,7 +736,7 @@ class TSW:
                 n["close"] = True
                 if speed_ms < 0.3 and not n["arr"]:
                     n["arr"], n["stopped"], n["arr_s"] = clock, True, gnow
-                    n["delay_s"] = None if gnow is None or key not in self.plan else round(gnow - self.plan[key])
+                    n["delay_s"] = None if gnow is None or key not in self.plan else _dsec(gnow, self.plan[key])
                 elif speed_ms >= 0.3 and n["arr"] and not n["dep"]:
                     n["dep"], n["dep_s"] = clock, gnow
                     self.plan = {}                 # neu planen ab hier: Schätzung gilt bis zum nächsten Halt
@@ -725,7 +747,7 @@ class TSW:
                 if not n["dep"]:
                     n["dep"] = clock
                 if n.get("delay_s") is None and key in self.plan and gnow is not None:
-                    n["delay_s"] = round(gnow - self.plan[key])     # durchgefahren: Zeitpunkt der Vorbeifahrt
+                    n["delay_s"] = _dsec(gnow, self.plan[key])     # durchgefahren: Zeitpunkt der Vorbeifahrt
                 self.plan.pop(key, None)
                 hs = n["dep_s"] - n["arr_s"] if n.get("dep_s") is not None and n.get("arr_s") is not None else None
                 if hs is not None and hs < 0:

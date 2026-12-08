@@ -51,6 +51,11 @@ Kopplungsschlüssel, PC-Einstellungen und Handy-Zugang sind darüber nicht errei
 - Fährt ein Zug, schaltet das Tablet automatisch auf ZUG, danach zurück zu Nova.
   Fragt man Nova während der Fahrt („Wie schnell darf ich hier?“), kennt Nova die Live-Daten.
 
+- **Ankunftszeit im FAHRPLAN**: Bei jedem Halt steht die Soll-Ankunft. Sie wird festgelegt, sobald der Halt
+  auftaucht, und ändert sich danach nicht mehr. TSW liefert die Fahrplanzeiten über seine Schnittstelle nicht,
+  deshalb schätzt Nova sie aus Entfernung und erlaubtem Tempo. Rot „+1“, „+2“ … erscheint erst, wenn diese Zeit
+  überschritten ist und der Zug noch nicht am Bahnsteig steht. Bei passierten Halten steht, wie viel zu spät (rot)
+  oder zu früh (grün) der Zug ankam.
 - **Demo-Fahrt im FAHRPLAN**: Kommen keine Zugdaten (TSW aus, im Menü) oder ist kein PC verbunden, fährt im Fahrplan
   eine simulierte Fahrt auf der echten Strecke Leipzig Hbf – Wurzen – Oschatz – Riesa (wie ein RE, Kilometer und
   Tempo vereinfacht), mit Halten, Durchfahrten, Signalen und einer Langsamfahrstelle. Unten steht dann gelb „DEMO“.
