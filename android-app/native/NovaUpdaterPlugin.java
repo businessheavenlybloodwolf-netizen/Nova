@@ -62,6 +62,7 @@ public class NovaUpdaterPlugin extends Plugin {
                 File out = new File(dir, "Nova-update.apk");
                 // GitHub leitet auf einen Download-Server um (https -> https, wird automatisch gefolgt)
                 String current = url;
+                boolean ok = false;
                 for (int hop = 0; hop < 6; hop++) {
                     con = (HttpURLConnection) new URL(current).openConnection();
                     con.setInstanceFollowRedirects(false);
@@ -77,8 +78,10 @@ public class NovaUpdaterPlugin extends Plugin {
                         continue;
                     }
                     if (code != 200) throw new Exception("HTTP " + code);
+                    ok = true;
                     break;
                 }
+                if (!ok) throw new Exception("Zu viele Weiterleitungen");
                 long total = con.getContentLengthLong();
                 long done = 0;
                 int lastPct = -1;
@@ -99,7 +102,7 @@ public class NovaUpdaterPlugin extends Plugin {
                         }
                     }
                 }
-                if (done < 1024 * 1024) throw new Exception("Datei unvollständig");
+                if (done < 1024 * 1024 || (total > 0 && done != total)) throw new Exception("Datei unvollständig");
                 if (!installAllowed()) {
                     JSObject r = new JSObject();
                     r.put("started", false);

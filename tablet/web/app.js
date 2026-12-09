@@ -46,6 +46,7 @@
   var view = 'nova', manualUntil = 0;
   var VIEWS = { nova: 'tabNova', plan: 'tabPlan', zug: 'tabZug', truck: 'tabTruck', navi: 'tabNavi' };
   function show(v, manual) {
+    if (v !== view && $('tdet')) closeDet();     // Detailfenster gehört zum alten Tab (auch beim automatischen Wechsel)
     view = v;
     for (var k in VIEWS) {
       $(k).className = 'view' + (k === v ? ' on' : '');
@@ -212,7 +213,9 @@
 
   // ---------- Fahrpult (Train Sim World) ----------
   var lastDrive = 0, wasDriving = false;
-  function fmt(v, d) { return v === null || v === undefined || isNaN(v) ? '–' : (+v).toFixed(d || 0); }
+  function fmt(v, d) {                     // "-0.0" (kleiner negativer Wert) als "0.0" zeigen
+    return v === null || v === undefined || isNaN(v) ? '–' : (+v).toFixed(d || 0).replace(/^-(0(\.0+)?)$/, '$1');
+  }
   function pct(v) { // Hebel 0..1 oder -1..1 bzw. 0..100
     if (v === null || v === undefined) return 0;
     v = Math.abs(v); if (v <= 1.0001) v *= 100;
@@ -461,6 +464,7 @@
   }
   function renderPlan(s) {
     var r = s.route || {}, now = gameSec(r.time || s.time), out = [], i, it, a, eta;
+    var at = r.at;
     var ahead = r.ahead || [], passed = r.passed || [];
     var m = /T(\d\d:\d\d:\d\d)/.exec(String(r.time || s.time || ''));
     $('pClock').textContent = m ? m[1] : '--:--:--';
@@ -485,6 +489,7 @@
       BAND = band[i];
       eta = now === null || it.eta_s === undefined ? '' : hhmm(now + it.eta_s);
       if (it.type === 'stop') {
+        if (at && at.name === it.name && at.track === it.track && it.dist <= (it.len || 0) + 20) continue;   // steht schon als Standort da
         // Soll-Ankunft (fest) statt laufender Schätzung; +N erst, wenn sie überschritten ist (rechnet der PC)
         if (it.plan_s !== undefined && it.plan_s !== null) eta = hhmm(it.plan_s);
         out.push(prow('stop', km(it.km), '', kd(it) + esc(it.name) + gleis(it), dist(it.dist), eta + delay(it.delay_s), ''));
@@ -516,7 +521,6 @@
     var st = null;
     for (j = 0; j < ahead.length; j++) if (ahead[j].type === 'stop') { st = ahead[j]; break; }
     BAND = [s.limit || 0, inSlow(ahead), vref];
-    var at = r.at;
     var toStart = st ? st.dist - (st.len || 0) - 20 : 0;
     if (st && toStart <= 500 && !(at && at.name === st.name)) {
       out.push(prow('halt', '', '', 'Bahnsteig ' + esc(st.name) + (st.track ? ' · Gl. ' + esc(st.track) : '') +
