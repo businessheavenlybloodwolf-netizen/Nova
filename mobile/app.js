@@ -1630,6 +1630,9 @@ async function showNews() {
   } catch { box.textContent = 'Update-Infos gerade nicht abrufbar (keine Internetverbindung?).'; }
 }
 $('newsBtn').onclick = showNews;
+$('topNews').onclick = () => {                        // Knopf oben: Einstellungen öffnen, direkt zur Update-Übersicht
+  $('setBtn').click(); showNews(); setTimeout(() => $('newsBtn').scrollIntoView({ block: 'start' }), 50);
+};
 
 /* ================= Nova-Uhr (Wear OS) ================= */
 // Die Uhr schickt Fragen ans Handy; beantwortet wird mit dem normalen Gehirn (PC, Claude, Gemini).

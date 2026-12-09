@@ -23,6 +23,7 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 .chip.away { background: #3aa8ff1c; border-color: #3aa8ff55; color: #a8d6ff; }
 #cost { margin-left: auto; opacity: .7; }
 #cost:empty { visibility: hidden; }
+#topNews { background: none; border: none; font-size: 20px; padding: 4px 4px; }
 #setBtn { background: none; border: none; color: var(--text); font-size: 22px; padding: 4px 6px; }
 #status { position: fixed; z-index: 2; left: 0; right: 0; top: 47%; text-align: center; font-size: 13px;
   letter-spacing: .25em; text-transform: uppercase; opacity: .75; pointer-events: none; }
@@ -105,6 +106,7 @@ html.assist #mic { width: 62px; height: 62px; font-size: 26px; }
   <span id="title">NOVA</span>
   <span id="mode" class="chip away" title="Wer antwortet gerade">Unterwegs</span>
   <span id="cost" class="chip"></span>
+  <button id="topNews" aria-label="Was ist neu?" title="Was ist neu?">🆕</button>
   <button id="setBtn" aria-label="Einstellungen">⚙</button>
 </div>
 <div id="status"></div>
