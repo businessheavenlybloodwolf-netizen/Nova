@@ -3091,6 +3091,14 @@ try:
 except TypeError:
     app = FastAPI(lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
+
+
+@app.exception_handler(json.JSONDecodeError)
+async def _bad_json(req, exc):
+    """Kaputter JSON-Inhalt einer Anfrage: 400 statt Serverfehler mit Traceback im Log."""
+    return JSONResponse({"error": "Ungültiges JSON"}, 400)
+
+
 CLIENTS = set()
 CLIENT_SENDS = {}            # Fenster -> send(), z. B. für Erinnerungen
 CLIENT_CONVS = {}            # Fenster -> Gespräch (für die Begrüßung)

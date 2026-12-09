@@ -810,7 +810,12 @@ def main():
     p.add_argument("--takt", type=int, default=5, help="mit --strecke: alle so viele Sekunden eine Probe")
     p.set_defaults(f=tsw_scan)
     a = ap.parse_args()
-    a.f(a)
+    try:
+        a.f(a)
+    except urllib.error.URLError as e:          # kein Internet / Firewall: verständlich statt Python-Fehler
+        sys.exit(f"Download fehlgeschlagen ({getattr(e, 'reason', e)}). Internetverbindung prüfen und nochmal versuchen.")
+    except KeyboardInterrupt:
+        sys.exit("Abgebrochen.")
 
 
 if __name__ == "__main__":

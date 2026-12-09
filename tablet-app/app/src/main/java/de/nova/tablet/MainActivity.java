@@ -164,7 +164,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (!pageShown) {
-            showStatus("Nova Tablet\n\nVerbinde mit Nova am PC …");
+            if (!demoShown) showStatus("Nova Tablet\n\nVerbinde mit Nova am PC …");   // läuft die Demo, bleibt sie stehen
             probe();
         }
     }
@@ -178,10 +178,10 @@ public class MainActivity extends Activity {
 
     /** Kein PC erreichbar: Fahrplan mit Demo-Fahrt aus der App selbst zeigen, bis Nova antwortet. */
     private void showDemo() {
+        status.setVisibility(View.GONE);            // auch wenn die Demo schon läuft: Warte-Text nicht darüberlegen
         if (demoShown) return;
         demoShown = true;
         web.loadUrl(DEMO);
-        status.setVisibility(View.GONE);
     }
 
     /** Prüft im Hintergrund alle gekoppelten Wege (USB zuerst) und lädt die Oberfläche über den ersten, der antwortet. */
