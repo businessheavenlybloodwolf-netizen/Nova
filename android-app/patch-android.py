@@ -29,7 +29,28 @@ s = re.sub(r'versionName "[^"]*"', f'versionName "{version}"', s)
 if "play-services-wearable" not in s:
     s = s.replace("dependencies {", "dependencies {\n    implementation 'com.google.android.gms:play-services-wearable:19.0.0'", 1)
     assert "play-services-wearable" in s, "build.gradle unerwartet"
+# Uhr-App zum ersten Mal installieren (ADB über WLAN, direkt vom Handy): libadb + TLS 1.3 + Zertifikat
+if "libadb-android" not in s:
+    s = s.replace("dependencies {", "dependencies {\n"
+                  "    implementation 'com.github.MuntashirAkon:libadb-android:3.1.1'\n"
+                  "    implementation 'org.conscrypt:conscrypt-android:2.5.3'\n"
+                  "    implementation 'org.bouncycastle:bcpkix-jdk18on:1.78.1'", 1)
+if "OSGI-INF/MANIFEST.MF" not in s:                    # Bouncy Castle bringt doppelte Metadaten mit
+    s = s.replace("android {", "android {\n    packagingOptions {\n        resources {\n"
+                  "            excludes += ['META-INF/versions/9/OSGI-INF/MANIFEST.MF']\n        }\n    }", 1)
 g.write_text(s)
+root = here / "android/build.gradle"                    # libadb kommt von JitPack
+r = root.read_text()
+if "jitpack.io" not in r:
+    r2 = re.sub(r"(allprojects\s*\{\s*repositories\s*\{)", r"\1\n        maven { url 'https://jitpack.io' }", r, count=1)
+    if r2 == r:
+        sg = here / "android/settings.gradle"           # neuere Vorlagen: Repositories in settings.gradle
+        t = sg.read_text()
+        t2 = re.sub(r"(dependencyResolutionManagement\s*\{[^}]*?repositories\s*\{)", r"\1\n        maven { url 'https://jitpack.io' }", t, count=1)
+        assert t2 != t, "keine Stelle für JitPack gefunden"
+        sg.write_text(t2)
+    else:
+        root.write_text(r2)
 # Eigener Baustein: App-Update herunterladen und installieren
 java = here / "android/app/src/main/java/de/nova/assistent"
 # Eigene Bausteine: App-Update, Anrufe von Nova (Hintergrunddienst), angepasste Hauptansicht

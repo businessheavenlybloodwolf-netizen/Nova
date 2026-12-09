@@ -19,6 +19,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(NovaCallPlugin.class);
         registerPlugin(NovaPhonePlugin.class);
         registerPlugin(NovaWearPlugin.class);
+        registerPlugin(NovaAdbPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         handleCall(getIntent());

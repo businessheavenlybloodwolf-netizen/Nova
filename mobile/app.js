@@ -1643,11 +1643,15 @@ async function latestWatchApk() {
   if (!a) throw new Error('Im neuesten Release ist keine Uhr-App.');
   return (watchLatest = { tag: j.tag_name, url: a.browser_download_url });
 }
+const NovaAdb = plugin('NovaAdb');
 async function refreshWatch() {
   if (!NovaWear || !NovaWear.watchInfo) return;
+  if (NovaAdb) $('watchBox').style.display = '';           // Erstinstallation geht auch ohne Bluetooth-Kopplung
   let w; try { w = await NovaWear.watchInfo(); } catch { return; }
-  $('watchBox').style.display = w.count ? '' : 'none';
-  if (!w.count) return;
+  $('watchBox').style.display = w.count || NovaAdb ? '' : 'none';
+  $('watchUpd').style.display = w.count ? '' : 'none';
+  if (!w.count) { $('watchInfo').textContent = 'Keine Uhr per Bluetooth verbunden.'; return; }
+  if (!w.version && NovaAdb) $('watchFirst').open = true;   // noch keine (bzw. zu alte) Nova-App auf der Uhr
   let latest = null; try { latest = await latestWatchApk(); } catch {}
   const v = w.version || '';
   $('watchInfo').textContent = `${w.name || 'Uhr'} verbunden · Uhr-App: ` + (v ? 'v' + v.replace(/^v/, '') : 'alte Version (einmal per PC aktualisieren)') +
@@ -1664,6 +1668,24 @@ $('watchUpd').onclick = async () => {
     await NovaWear.updateWatch({ url: l.url });
   } catch (e) { $('watchState').textContent = (e && e.message) || 'Uhr-Update fehlgeschlagen.'; b.disabled = false; }
 };
+if (NovaAdb) {
+  try { const w = JSON.parse(localStorage.getItem('watchAdb') || '{}'); $('wPair').value = w.pair || ''; $('wConn').value = w.conn || ''; } catch {}
+  NovaAdb.addListener('watchInstall', e => { $('wState').textContent = e.text || ''; });
+  $('wInstall').onclick = async () => {
+    const pair = $('wPair').value.trim(), code = $('wCode').value.trim(), conn = $('wConn').value.trim();
+    if (pair && !/^[\w.-]+:\d+$/.test(pair)) { $('wState').textContent = 'Koppeln: bitte als IP:Port eingeben.'; return; }
+    if (conn && !/^[\w.-]+:\d+$/.test(conn)) { $('wState').textContent = 'Verbinden: bitte als IP:Port eingeben.'; return; }
+    if (pair && !/^\d{6}$/.test(code)) { $('wState').textContent = 'Der Kopplungscode hat 6 Ziffern.'; return; }
+    localStorage.setItem('watchAdb', JSON.stringify({ pair, conn }));
+    $('wInstall').disabled = true; $('wState').textContent = 'Starte …';
+    try {
+      const l = await latestWatchApk();
+      await NovaAdb.installWatch({ pair, code, connect: conn, url: l.url });
+      $('wCode').value = ''; addMsg('tool', '⌚ Nova ist jetzt auf der Uhr.'); refreshWatch();
+    } catch (e) { $('wState').textContent = (e && e.message) || 'Hat nicht geklappt.'; }
+    $('wInstall').disabled = false;
+  };
+}
 if (NovaWear && NovaWear.addListener) {
   NovaWear.addListener('watchUpdate', e => {
     $('watchState').textContent = e.text || '';
