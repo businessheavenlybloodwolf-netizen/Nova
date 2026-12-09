@@ -243,15 +243,76 @@ Bedienung: App öffnen -> Nova hört sofort zu. Kugel antippen = sprechen bzw. s
            Knopf "Neu" unter der Kugel = die letzten Nova-Updates (kommen direkt von GitHub).
            Endet eine Antwort mit einer Frage, hört Nova danach gleich wieder zu.
 Tipp: In den Uhr-Einstellungen lässt sich Nova auf eine Taste legen (z. B. "Tasten anpassen").
-Installieren: Wear OS hat keinen Browser-Download – am einfachsten per ADB über WLAN:
-  Uhr: Einstellungen -> System -> Info -> 7x auf "Build-Nummer" tippen; dann Entwickleroptionen ->
-  "ADB-Debugging" und "Debugging über WLAN" an. Am PC: adb pair <IP:Port> (Kopplungscode der Uhr),
-  dann adb connect <IP:Port> und adb install NovaWatch.apk
-  Einfacher mit dem Tablet-Werkzeug (lädt die neueste NovaWatch.apk selbst):
+
+UHR-APP INSTALLIEREN – SCHRITT FÜR SCHRITT
+..........................................
+Wear OS kann Apps nicht aus dem Browser laden. Nova kommt deshalb über das "Debugging über WLAN" der Uhr
+auf die Uhr – das erledigt die Nova-App auf dem Handy für Sie, ein PC ist nicht nötig.
+
+Was Sie brauchen:
+ - die Nova-App auf dem Handy in der neuesten Version (⚙ zeigt den Abschnitt "Nova-Uhr")
+ - Handy und Uhr im SELBEN WLAN (die Uhr muss im WLAN sein, nicht nur per Bluetooth am Handy)
+
+Schritt 1 – Entwickleroptionen auf der Uhr freischalten (nur einmal)
+  Uhr: Einstellungen -> System -> Info (bzw. "Über die Uhr" / "Software-Info")
+  -> 7x schnell auf "Build-Nummer" tippen, bis "Sie sind jetzt Entwickler" erscheint.
+
+Schritt 2 – WLAN-Debugging einschalten
+  Uhr: Einstellungen -> Entwickleroptionen (ganz unten)
+  -> "ADB-Debugging" einschalten
+  -> "Debugging über WLAN" einschalten (Frage "Zulassen?" mit OK bestätigen).
+  Merken Sie sich die Adresse, die dort steht, z. B. 192.168.1.50:41055  (= "Verbinden"-Adresse)
+
+Schritt 3 – Kopplungscode anzeigen
+  Uhr: im Menü "Debugging über WLAN" -> "Neues Gerät koppeln".
+  Die Uhr zeigt eine zweite Adresse (z. B. 192.168.1.50:37123) und einen 6-stelligen Code.
+  Dieses Fenster OFFEN LASSEN, bis Schritt 5 fertig ist – sonst verfällt der Code.
+
+Schritt 4 – Daten in die Handy-App eintragen
+  Handy: Nova-App -> ⚙ -> "Nova-Uhr" -> "Nova zum ersten Mal auf die Uhr bringen" antippen.
+   - "Koppeln: IP:Port"   -> die Adresse aus Schritt 3 (z. B. 192.168.1.50:37123)
+   - "Kopplungscode"      -> der 6-stellige Code aus Schritt 3
+   - "Verbinden: IP:Port" -> die Adresse aus Schritt 2 (z. B. 192.168.1.50:41055)
+                             (darf leer bleiben – dann sucht das Handy die Uhr selbst im WLAN)
+
+Schritt 5 – Installieren
+  Handy: "Nova auf die Uhr installieren" antippen. Darunter steht, was gerade passiert:
+  "Kopple mit der Uhr …" -> "Verbinde …" -> "Lade die Uhr-App …" -> "Installiere …"
+  -> "Nova ist auf der Uhr installiert." Die Uhr-App startet danach von selbst.
+
+Schritt 6 – Aufräumen (empfohlen)
+  Uhr: Entwickleroptionen -> "Debugging über WLAN" wieder AUS (spart Akku). Beim nächsten Mal genügt
+  es, das wieder einzuschalten – koppeln (Schritt 3) muss man nicht nochmal, nur die Verbinden-Adresse
+  kann sich ändern.
+
+Fertig. Öffnen Sie danach einmal die Nova-App auf dem Handy – dann bekommt die Uhr Name, Key,
+Persönlichkeit und Gedächtnis automatisch.
+
+UHR-APP AKTUALISIEREN (später)
+..............................
+  Ist eine neue Uhr-App da, sagt die Handy-App Bescheid ("Für die Uhr gibt es v1.0.xx …").
+  Handy: ⚙ -> "Nova-Uhr" -> "Uhr-App aktualisieren". Das Handy schickt die neue Uhr-App per Bluetooth.
+  Uhr: Meldung "Nova-Update bereit" antippen -> "Installieren".
+  Beim allerersten Update fragt die Uhr, ob Nova Apps installieren darf: "Aus dieser Quelle zulassen"
+  einschalten, dann zurück zu Nova – die Installation läuft weiter.
+  Kein Entwickler-Modus und kein WLAN-Debugging nötig – nur Bluetooth zum Handy.
+  (Erlaubt eine Uhr das nicht, geht es wie bei der Erstinstallation oder am PC, siehe unten.)
+
+WENN ETWAS NICHT KLAPPT
+.......................
+  "Koppeln abgelehnt"           -> Code abgelaufen: auf der Uhr "Neues Gerät koppeln" neu öffnen, neuen Code eintragen.
+  "Uhr im WLAN nicht gefunden"  -> "Verbinden"-Adresse aus Schritt 2 eintragen; Uhr wirklich im WLAN (nicht nur Bluetooth)?
+  "Verbindung fehlgeschlagen"   -> die Adresse ändert sich nach jedem Neustart der Uhr – neu ablesen (Schritt 2).
+  "andere Signatur"             -> eine alte Nova-App auf der Uhr: dort deinstallieren (Einstellungen -> Apps -> Nova),
+                                   dann Schritt 5 wiederholen.
+  "keine Uhr"                   -> die Adresse gehört zu einem anderen Gerät (z. B. Tablet) – Adresse der Uhr nehmen.
+
+Alternative am PC (mit dem Tablet-Werkzeug, lädt die neueste NovaWatch.apk selbst):
     python tablet/nova_tablet.py uhr --koppeln IP:PORT CODE --ip IP:PORT   (beim ersten Mal)
-    python tablet/nova_tablet.py uhr                                         (Update – letzte Adresse wird gemerkt;
-                                                                              hat die Uhr eine neue IP/Port: --ip angeben)
-  (Alternativ Apps wie "Bugjaeger" oder "Easy Fire Tools" auf dem Handy.)
+    python tablet/nova_tablet.py uhr                                         (später – letzte Adresse wird gemerkt;
+                                                                              neue IP/Port: --ip angeben)
+  Oder von Hand: adb pair IP:PORT CODE, adb connect IP:PORT, adb install NovaWatch.apk
+
 Wichtig: Handy-App und Uhr-App müssen aus demselben Repo stammen (gleiche Signatur), sonst
          können sie nicht miteinander reden. Xiaomi-Uhren mit HyperOS/Vela (Watch S, Redmi Watch,
          Smart Band) können keine Android-Apps installieren – dort geht Nova leider nicht.

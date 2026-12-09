@@ -169,6 +169,23 @@ html.assist #mic { width: 62px; height: 62px; font-size: 26px; }
   <h3>Persönlichkeit</h3>
   <textarea id="sPers" placeholder="leer = Standard (höflicher Butler)"></textarea>
 
+  <div id="watchBox" style="display:none">
+  <h3>Nova-Uhr</h3>
+  <p class="note" id="watchInfo">Suche Uhr …</p>
+  <button class="btn sec" id="watchUpd">Uhr-App aktualisieren</button>
+  <p class="note" id="watchState"></p>
+  <details id="watchFirst" style="margin-top:10px">
+    <summary style="cursor:pointer;font-size:14px">Nova zum ersten Mal auf die Uhr bringen (ohne PC)</summary>
+    <p class="note">Handy und Uhr im selben WLAN. Auf der Uhr einmalig: Einstellungen → System → Info → 7× auf „Build-Nummer“ tippen.
+      Dann Entwickleroptionen → „ADB-Debugging“ und „Debugging über WLAN“ an → „Neues Gerät koppeln“: dort stehen IP:Port und ein Code.</p>
+    <input id="wPair" placeholder="Koppeln: IP:Port (z. B. 192.168.1.50:37123)" inputmode="url" autocomplete="off">
+    <input id="wCode" placeholder="Kopplungscode (6 Ziffern)" inputmode="numeric" autocomplete="off" style="margin-top:6px">
+    <input id="wConn" placeholder="Verbinden: IP:Port unter „Debugging über WLAN“ (leer = suchen)" inputmode="url" autocomplete="off" style="margin-top:6px">
+    <button class="btn" id="wInstall" style="margin-top:8px">Nova auf die Uhr installieren</button>
+    <p class="note" id="wState"></p>
+  </details>
+  </div>
+
   <h3>Was ist neu</h3>
   <p class="note">Die letzten Nova-Versionen und was sich geändert hat.</p>
   <button class="btn sec" id="newsBtn">Updates anzeigen</button>
