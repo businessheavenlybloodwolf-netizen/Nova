@@ -18,6 +18,9 @@ dann Entwickleroptionen -> "USB-Debugging" an, Tablet per USB anstecken, Abfrage
   python nova_tablet.py tsw-scan --strecke   nur Streckendaten, 90 s lang alle 5 s (beim Zufahren auf einen Halt)
   python nova_tablet.py tsw-scan --fahrgast  Fahrgast-Infos des Zugs suchen (Fahrziel, nächster Halt, Zugnummer),
                                        am besten während einer Fahrt mit Halten (z. B. im ICE), 3 Minuten
+  python nova_tablet.py uhr --koppeln IP:PORT CODE   Uhr einmalig koppeln (Wear OS: Debugging über WLAN -> "Mit Code koppeln")
+  python nova_tablet.py uhr --ip IP:PORT     Nova-App auf der Uhr installieren/aktualisieren (neueste NovaWatch.apk);
+                                       danach reicht "python nova_tablet.py uhr" (letzte Adresse wird gemerkt)
 
 Abschalten heißt "pm disable-user": nichts wird gelöscht, alles lässt sich mit "zurueck" oder einem
 Zurücksetzen auf Werkseinstellungen wiederherstellen. Root oder Bootloader werden nicht angefasst.
@@ -294,6 +297,52 @@ def installieren(a):
     app_installieren(a.apk)
     print(sh(f"monkey -p {APP} -c android.intent.category.LAUNCHER 1"))
     print("Installiert. Jetzt mit Nova koppeln: python nova_tablet.py einrichten")
+
+
+UHR_DATEI = HERE / "uhr_adresse.txt"
+
+
+def uhr(a):
+    """Nova-App auf der Wear-OS-Uhr installieren oder aktualisieren – per ADB über WLAN."""
+    global ADB
+    ADB = adb_pfad()
+    adb("start-server")
+    if a.koppeln:
+        ziel, code = a.koppeln
+        print(f"Kopple mit {ziel} ...")
+        out = adb("pair", ziel, code)
+        print(out)
+        if "Successfully" not in out:
+            sys.exit("Koppeln fehlgeschlagen. Auf der Uhr: Entwickleroptionen -> Debugging über WLAN -> "
+                     "\"Neues Gerät koppeln\" – dort stehen IP:Port und der Code (der Port ist ein anderer als beim Verbinden).")
+    ip = a.ip or (UHR_DATEI.read_text().strip() if UHR_DATEI.exists() else "")
+    if ip:
+        out = adb("connect", ip)
+        print(out)
+        if "connected" in out and "cannot" not in out and "failed" not in out:
+            UHR_DATEI.write_text(ip)
+    uhren = []
+    for l in adb("devices").splitlines()[1:]:
+        g = l.split()
+        if len(g) > 1 and g[1] == "device" and "watch" in adb("-s", g[0], "shell", "getprop ro.build.characteristics"):
+            uhren.append(g[0])
+    if not uhren:
+        sys.exit("Keine Uhr verbunden. Auf der Uhr: Entwickleroptionen -> \"ADB-Debugging\" und \"Debugging über WLAN\" an, "
+                 "dort steht IP:Port. Dann: python nova_tablet.py uhr --ip IP:PORT\n"
+                 "Beim ersten Mal vorher koppeln: python nova_tablet.py uhr --koppeln IP:PORT CODE")
+    apk = Path(a.apk) if a.apk else release_download("NovaWatch.apk")
+    for u in uhren:
+        vorher = adb("-s", u, "shell", "dumpsys package de.nova.assistent | grep versionName").replace("versionName=", "").strip()
+        print(f"Installiere auf {u} (bisher: {vorher or 'nicht installiert'}) ...")
+        out = adb("-s", u, "install", "-r", str(apk))
+        print(out)
+        if "Success" not in out:
+            if "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in out:
+                sys.exit("Die Uhr-App auf der Uhr hat eine andere Signatur. Einmal auf der Uhr deinstallieren "
+                         "(Einstellungen -> Apps -> Nova), dann nochmal.")
+            sys.exit("Installation fehlgeschlagen.")
+        jetzt = adb("-s", u, "shell", "dumpsys package de.nova.assistent | grep versionName").replace("versionName=", "").strip()
+        print(f"Fertig: Nova auf der Uhr ist jetzt Version {jetzt}.")
 
 
 def einrichten(a):
@@ -795,6 +844,11 @@ def main():
                    help="zusätzlich per WLAN erreichbar machen (Tablet und PC im selben Netz)")
     g.add_argument("--nur-usb", dest="wlan", action="store_false", help="WLAN wieder ausschalten, nur USB")
     p.set_defaults(f=einrichten)
+    p = sub.add_parser("uhr")
+    p.add_argument("--ip", help="IP:Port der Uhr (Debugging über WLAN), wird gemerkt")
+    p.add_argument("--koppeln", nargs=2, metavar=("IP:PORT", "CODE"), help="Uhr einmalig koppeln (Code von der Uhr)")
+    p.add_argument("--apk", help="eigene NovaWatch.apk statt der neuesten von GitHub")
+    p.set_defaults(f=uhr)
     p = sub.add_parser("tsw-scan")
     p.add_argument("--datei", help="Ausgabedatei (Standard: tsw_scan_DATUM.txt neben diesem Skript)")
     p.add_argument("--tiefe", type=int, default=4, help="so tief in den Datenbaum schauen")

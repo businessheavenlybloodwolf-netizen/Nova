@@ -239,13 +239,18 @@ So antwortet sie:
     das Internet des Handys per Bluetooth). Key, Name, Persönlichkeit und Gedächtnis bekommt die Uhr
     automatisch von der Handy-App – einmal die Handy-App öffnen genügt.
 Bedienung: App öffnen -> Nova hört sofort zu. Kugel antippen = sprechen bzw. stoppen.
-           Kugel gedrückt halten = Status (Handy verbunden? Key da?), eigenen Key eingeben, Verlauf löschen.
+           Kugel gedrückt halten = Status (Handy verbunden? Key da?), eigenen Key eingeben, Was ist neu, Verlauf löschen.
+           Knopf "Neu" unter der Kugel = die letzten Nova-Updates (kommen direkt von GitHub).
            Endet eine Antwort mit einer Frage, hört Nova danach gleich wieder zu.
 Tipp: In den Uhr-Einstellungen lässt sich Nova auf eine Taste legen (z. B. "Tasten anpassen").
 Installieren: Wear OS hat keinen Browser-Download – am einfachsten per ADB über WLAN:
   Uhr: Einstellungen -> System -> Info -> 7x auf "Build-Nummer" tippen; dann Entwickleroptionen ->
   "ADB-Debugging" und "Debugging über WLAN" an. Am PC: adb pair <IP:Port> (Kopplungscode der Uhr),
   dann adb connect <IP:Port> und adb install NovaWatch.apk
+  Einfacher mit dem Tablet-Werkzeug (lädt die neueste NovaWatch.apk selbst):
+    python tablet/nova_tablet.py uhr --koppeln IP:PORT CODE --ip IP:PORT   (beim ersten Mal)
+    python tablet/nova_tablet.py uhr                                         (Update – letzte Adresse wird gemerkt;
+                                                                              hat die Uhr eine neue IP/Port: --ip angeben)
   (Alternativ Apps wie "Bugjaeger" oder "Easy Fire Tools" auf dem Handy.)
 Wichtig: Handy-App und Uhr-App müssen aus demselben Repo stammen (gleiche Signatur), sonst
          können sie nicht miteinander reden. Xiaomi-Uhren mit HyperOS/Vela (Watch S, Redmi Watch,
