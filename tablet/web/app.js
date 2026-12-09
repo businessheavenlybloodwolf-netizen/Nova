@@ -600,7 +600,7 @@
     }
     $('tdash').style.display = ok ? 'block' : 'none';
     $('truckMsg').style.display = ok ? 'none' : 'block';
-    if (!ok && detKey && detKey.indexOf('z_') !== 0) closeDet();
+    if (!ok && detKey && detKey.indexOf('z_') !== 0 && detKey !== 'news') closeDet();
     if (!ok) { $('truckMsg').textContent = (s && s.error) || 'Warte auf Euro Truck Simulator …'; return; }
     T = s;
     if (s.coach) coachUI(s.coach);
@@ -691,6 +691,35 @@
     $('tdet').onclick = function (e) { if (e.target === $('tdet')) closeDet(); };
   })();
   function closeDet() { detKey = null; $('tdet').style.display = 'none'; }
+
+  // ---------- Update-Übersicht: was in den letzten Nova-Versionen neu ist (vom PC, aus den GitHub-Releases) ----------
+  function newsDate(iso) {
+    var d = new Date(iso); if (isNaN(d.getTime())) return '';
+    try { return d.toLocaleString('de-DE', { timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) + ' Uhr'; }
+    catch (e) { return d.toLocaleString(); }
+  }
+  function showNews() {
+    detKey = 'news'; $('tdet').style.display = 'block';
+    $('tdetTitle').textContent = 'WAS IST NEU'; $('tdetBody').innerHTML = '<div class="nvm">Lade …</div>';
+    req('GET', '/phone/tablet/updates', null, 15000, function (err, n) {
+      if (detKey !== 'news') return;
+      if (err || !n || !n.items || !n.items.length) { $('tdetBody').innerHTML = '<div class="nvm">Keine Update-Infos (PC ohne Internet?).</div>'; return; }
+      var h = '', i, j, it, p;
+      for (i = 0; i < n.items.length; i++) {
+        it = n.items[i]; if (it.internal) continue;
+        h += '<div class="nv"><div class="nvt">' + esc(it.title) + '</div><div class="nvm">' + esc(it.tag) + ' · ' + newsDate(it.date) +
+          (it.installed ? ' <span class="nvb">installiert</span>' : '') + (it.newer ? ' <span class="nvb new">neu</span>' : '') + '</div>';
+        if (it.text) h += '<div class="nvx">' + esc(it.text) + '</div>';
+        for (j = 0; j < it.points.length; j++) {
+          p = it.points[j];
+          h += p.charAt(0) === '§' ? '<div class="nvs">' + esc(p.substr(1).toUpperCase()) + '</div>' : '<div class="nvp">• ' + esc(p) + '</div>';
+        }
+        h += '</div>';
+      }
+      $('tdetBody').innerHTML = h;
+    });
+  }
+  if ($('newsBtn')) $('newsBtn').onclick = showNews;
   var DAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
   function clock(abs) {                    // Spielzeit in Minuten seit Montag 0:00 -> "Mi 14:05"
     if (abs === null || abs === undefined) return '–';
@@ -705,7 +734,7 @@
   function wearColor(p) { return p >= 25 ? '#ff4d6a' : p >= 10 ? '#f2b705' : '#3df5c2'; }
   function yes(b) { return b ? 'AN' : 'AUS'; }
   function renderDet(s) {
-    if (!detKey || detKey.indexOf('z_') === 0) return;
+    if (!detKey || detKey.indexOf('z_') === 0 || detKey === 'news') return;
     var A = mph(s), du = A ? ' mi' : ' km', vu = A ? ' mph' : ' km/h', h = '', title = '', k;
     var distU = function (m) { return m > 0 ? fmt(A ? m / 1609.344 : m / 1000, m < 10000 ? 1 : 0) + du : '–'; };
     var vol = function (l) { return fmt(A ? l / 3.785 : l) + (A ? ' gal' : ' l'); };

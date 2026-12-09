@@ -69,6 +69,21 @@
   #upd button{background:var(--accent);color:#02030a;border:none;border-radius:999px;padding:6px 14px;cursor:pointer;font-weight:600}
   #upd .x{background:transparent;color:inherit;padding:6px 8px}
   #updInfo{font-size:12px;opacity:.75;margin-top:6px}
+  /* ---- Update-Übersicht ---- */
+  #news{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;z-index:30}
+  #news .nbox{background:#0b1020;border:1px solid #ffffff22;border-radius:16px;width:min(720px,94vw);max-height:86vh;display:flex;flex-direction:column}
+  #news .nhead{display:flex;align-items:center;gap:10px;padding:16px 18px 10px;border-bottom:1px solid #ffffff14}
+  #news .nhead b{flex:1;font-size:17px;letter-spacing:.06em}
+  #news .nhead button{background:#ffffff14;color:inherit;border:none;border-radius:8px;padding:6px 12px;cursor:pointer}
+  #newsList{overflow-y:auto;padding:6px 18px 18px}
+  .nv{padding:12px 0;border-bottom:1px solid #ffffff10}
+  .nv h4{margin:0 0 4px;font-size:15px;font-weight:600}
+  .nv .nm{font-size:12px;opacity:.6;margin-bottom:6px}
+  .nv .nb{display:inline-block;font-size:11px;border-radius:6px;padding:1px 7px;margin-left:6px;vertical-align:1px}
+  .nv .nb.inst{background:#1f6f4a;color:#c9ffe3}.nv .nb.new{background:var(--accent);color:#02030a}
+  .nv ul{margin:4px 0 0 18px;padding:0;font-size:13px;line-height:1.5}
+  .nv .sub{list-style:none;margin-left:-18px;font-size:11px;letter-spacing:.08em;opacity:.65;margin-top:6px}
+  .nv p{margin:4px 0 0;font-size:13px;line-height:1.5;opacity:.85}
   #sCancel{background:#ffffff14;color:inherit;border:none;border-radius:10px;padding:10px 18px;font-size:15px;cursor:pointer}
   /* ---- Handy (Hochformat) ---- */
   @media (max-width: 700px) {
@@ -94,7 +109,8 @@
 <div id="status">verbinde…</div>
 <div id="model" title="Welches Claude-Modell gerade antwortet"></div>
 <div id="log"></div>
-<div id="upd"><span id="updText"></span><button id="updBtn">Jetzt aktualisieren</button><button class="x" id="updX" title="Später">✕</button></div>
+<div id="upd"><span id="updText"></span><button id="updBtn">Jetzt aktualisieren</button><button class="x" id="updNews" title="Was ist neu?">Was ist neu?</button><button class="x" id="updX" title="Später">✕</button></div>
+<div id="news"><div class="nbox"><div class="nhead"><b>WAS IST NEU</b><span id="newsVer" style="font-size:12px;opacity:.6"></span><button id="newsX">Schließen</button></div><div id="newsList">Lade …</div></div></div>
 <div id="interim"></div>
 <div id="hint">
   Leertaste / Mikro = sprechen<br>
@@ -431,7 +447,7 @@
     </div>
   </div>
   <span class="field">Updates</span>
-  <div class="row" style="margin-top:0"><span id="verText"></span><button id="checkUpd" style="background:#ffffff14;color:inherit;border:1px solid #ffffff22;border-radius:8px;padding:5px 10px;cursor:pointer">Nach Updates suchen</button></div>
+  <div class="row" style="margin-top:0"><span id="verText"></span><button id="checkUpd" style="background:#ffffff14;color:inherit;border:1px solid #ffffff22;border-radius:8px;padding:5px 10px;cursor:pointer">Nach Updates suchen</button><button id="showNews" style="background:#ffffff14;color:inherit;border:1px solid #ffffff22;border-radius:8px;padding:5px 10px;cursor:pointer">Was ist neu?</button></div>
   <div id="updInfo"></div>
   <div style="margin-top:18px;display:flex;gap:8px"><button id="sSave">Speichern</button><button id="sCancel">Abbrechen</button></div>
 </div></div>
@@ -1666,6 +1682,36 @@ $('updBtn').onclick = async () => {
   if (r.ok) { updating = true; $('updText').textContent = 'Update installiert – Nova startet neu…'; setState('thinking', 'startet neu'); }
   else { $('updText').textContent = 'Update fehlgeschlagen: ' + r.error; $('updX').style.display = ''; $('updBtn').style.display = ''; $('updBtn').disabled = false; }
 };
+/* ---- Update-Übersicht: füllt sich aus den Release-Texten auf GitHub ---- */
+function newsEsc(t) { return String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
+function newsDate(iso) {
+  const d = new Date(iso); if (isNaN(d)) return '';
+  try { return d.toLocaleString('de-DE', { timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' Uhr'; }
+  catch { return d.toLocaleString('de-DE'); }
+}
+async function showNews(force) {
+  $('news').style.display = 'flex'; $('newsList').textContent = 'Lade …';
+  const n = await fetch('/update/news' + (force ? '?check=1' : '')).then(r => r.json()).catch(() => null);
+  if (!n || !n.items.length) { $('newsList').textContent = 'Keine Update-Infos gefunden (keine Internetverbindung?).'; return; }
+  $('newsVer').textContent = 'installiert: ' + n.version;
+  $('newsList').innerHTML = n.items.filter(it => !it.internal).map(it =>
+    `<div class="nv"><h4>${newsEsc(it.title)}</h4><div class="nm">${newsEsc(it.tag)} · ${newsDate(it.date)}` +
+    (it.installed ? '<span class="nb inst">installiert</span>' : '') + (it.newer ? '<span class="nb new">neu – noch nicht installiert</span>' : '') + '</div>' +
+    (it.text ? `<p>${newsEsc(it.text)}</p>` : '') +
+    (it.points.length ? '<ul>' + it.points.map(p => p[0] === '§' ? `<li class="sub">${newsEsc(p.slice(1).toUpperCase())}</li>` : `<li>${newsEsc(p)}</li>`).join('') + '</ul>' : '') +
+    '</div>').join('') + (n.page ? `<p style="font-size:12px;opacity:.6;margin-top:12px">Alle Versionen: <a href="${newsEsc(n.page)}" target="_blank">GitHub</a></p>` : '');
+}
+$('showNews').onclick = () => showNews(true);
+$('updNews').onclick = () => showNews(false);
+$('newsX').onclick = () => { $('news').style.display = 'none'; };
+$('news').onclick = e => { if (e.target === $('news')) $('news').style.display = 'none'; };
+// Nach einem Update einmal von selbst zeigen, was neu ist (nur am PC)
+setTimeout(async () => {
+  const u = upd || await refreshUpdateInfo(false); if (!u || IS_REMOTE || !u.version || u.version === 'dev') return;
+  let seen = null; try { seen = localStorage.getItem('newsSeen'); } catch { return; }
+  try { localStorage.setItem('newsSeen', u.version); } catch {}
+  if (seen && seen !== u.version) showNews(false);
+}, 4000);
 setTimeout(() => refreshUpdateInfo(false), 2500);
 setInterval(() => refreshUpdateInfo(true), 6 * 3600 * 1000);
 $('sCancel').onclick = () => { stopMeter(); $('settings').style.display = 'none'; };

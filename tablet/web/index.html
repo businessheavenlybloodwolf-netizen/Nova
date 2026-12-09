@@ -158,6 +158,11 @@ body.overspeed #zug{-webkit-animation:flash 1s infinite;animation:flash 1s infin
 .tap:after{content:"›";position:absolute;right:12px;top:6px;color:#3a4a6a;font-size:26px}
 .tap:active{background:#141c33}
 #tSpeedBox.tap:after{display:none}#tjob.tap:after{position:static;margin-left:12px;font-size:22px}
+#newsBtn{position:absolute;top:14px;right:16px;z-index:5;background:#141c33;color:#9fb4d8;border:1px solid #23304d;border-radius:12px;padding:10px 16px;font-size:15px}
+.nv{padding:14px 0;border-bottom:1px solid #1a2440}.nvt{font-size:19px;color:#fff;margin-bottom:4px}
+.nvm{font-size:13px;color:#6f86b0;margin-bottom:6px}.nvb{background:#1f6f4a;color:#c9ffe3;border-radius:6px;padding:1px 7px;font-size:12px}
+.nvb.new{background:#3aa0ff;color:#02030a}.nvx{font-size:15px;color:#b8c6e0;line-height:1.5}
+.nvs{font-size:12px;letter-spacing:2px;color:#6f86b0;margin-top:8px}.nvp{font-size:15px;color:#d6e0f5;line-height:1.5;padding-left:6px}
 #tdet{position:fixed;left:0;top:0;right:0;bottom:0;z-index:60;background:rgba(0,0,0,.6);display:none}
 #tdetBox{position:absolute;left:8%;right:8%;top:90px;bottom:30px;border-radius:18px;background:#0b1020;border:1px solid #23304d;
   overflow-y:auto;-webkit-overflow-scrolling:touch;padding:0 28px 20px}
@@ -201,6 +206,7 @@ body.overspeed #zug{-webkit-animation:flash 1s infinite;animation:flash 1s infin
 <div id="status"></div>
 
 <div id="nova" class="view on">
+  <button id="newsBtn">Was ist neu?</button>
   <div id="orbBox"><div id="orb"></div><div id="orbText">Bereit</div></div>
   <div id="log"></div>
   <div id="bar">
