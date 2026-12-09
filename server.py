@@ -5506,6 +5506,83 @@ async def update_status(check: int = 0):
                          "canInstall": FROZEN})
 
 
+# ---------------- Update-Übersicht: was in den letzten Versionen neu ist ----------------
+# Füllt sich von selbst: jedes Release auf GitHub trägt die Beschreibung der Änderung. Zwischengespeichert
+# (15 min im Speicher, dauerhaft in %APPDATA%\Nova\updates.json für den Fall ohne Internet).
+NEWS = {"items": [], "ts": 0.0}
+NEWS_FILE = DATA_DIR / "updates.json"
+
+
+def _news_item(rel):
+    """GitHub-Release -> {tag, date, title, points, text, internal}. Interne Zeilen (Co-Autor, Sitzung) weg."""
+    body = str(rel.get("body") or "").replace("\r", "")
+    lines = [l.rstrip() for l in body.split("\n")
+             if not re.match(r"\s*(Co-Authored-By|Claude-Session|Signed-off-by|🤖|https://claude\.ai/)", l, re.I)]
+    title = next((l.strip() for l in lines if l.strip()), rel.get("name") or rel.get("tag_name") or "")
+    title = re.sub(r"\s*\(#\d+\)\s*$", "", title)
+    rest = lines[lines.index(next(l for l in lines if l.strip())) + 1:] if any(l.strip() for l in lines) else []
+    points, text, cur = [], [], None
+    for l in rest:
+        m = re.match(r"\s*[-*•]\s+(.*)", l)
+        if m:
+            cur = m.group(1).strip(); points.append(cur)
+        elif l.strip() and cur is not None and l.startswith(" "):
+            points[-1] += " " + l.strip()                     # eingerückte Fortsetzung eines Punkts
+        elif l.strip().endswith(":") and len(l.strip()) < 40:
+            points.append("§" + l.strip().rstrip(":"))        # Zwischenüberschrift (Tablet:, PC: …)
+            cur = None
+        elif l.strip():
+            text.append(l.strip()); cur = None
+    return {"tag": rel.get("tag_name", ""), "date": rel.get("published_at") or rel.get("created_at") or "",
+            "title": title, "points": points[:20], "text": " ".join(text)[:600],
+            "internal": bool(re.match(r"(CI|Build|Intern)\b", title, re.I))}
+
+
+async def update_news(force=False):
+    if not force and NEWS["items"] and time.time() - NEWS["ts"] < 900:
+        return NEWS["items"]
+    if _valid_repo(UPDATE_REPO):
+        try:
+            async with httpx.AsyncClient(timeout=10, follow_redirects=True) as h:
+                r = await h.get(f"https://api.github.com/repos/{UPDATE_REPO}/releases?per_page=30",
+                                headers={"Accept": "application/vnd.github+json", "User-Agent": "Nova-Updater"})
+            r.raise_for_status()
+            items = [_news_item(x) for x in r.json() if not x.get("draft")]
+            NEWS.update(items=items, ts=time.time())
+            try:
+                NEWS_FILE.write_text(json.dumps(items, ensure_ascii=False), encoding="utf-8")
+            except OSError:
+                pass
+            return items
+        except Exception as e:
+            print("Update-Übersicht:", repr(e))
+    if not NEWS["items"]:                                        # ohne Internet: zuletzt gespeicherte Liste
+        try:
+            NEWS["items"] = json.loads(NEWS_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+    return NEWS["items"]
+
+
+async def news_payload(force=False):
+    items = await update_news(force)
+    cur = _vtuple(VERSION)
+    out = [{**it, "installed": _vtuple(it["tag"]) == cur, "newer": VERSION != "dev" and _vtuple(it["tag"]) > cur}
+           for it in items]
+    return {"version": VERSION, "items": out, "page": f"https://github.com/{UPDATE_REPO}/releases"
+            if _valid_repo(UPDATE_REPO) else ""}
+
+
+@app.get("/update/news")
+async def update_news_route(check: int = 0):
+    return JSONResponse(await news_payload(bool(check)))
+
+
+@app.get("/phone/tablet/updates")
+async def tablet_updates():
+    return JSONResponse(await news_payload())
+
+
 @app.post("/update/install")
 async def update_install():
     try:

@@ -1594,6 +1594,43 @@ document.addEventListener('visibilitychange', async () => {
 });
 checkAppUpdate();
 
+/* ================= Update-Übersicht: Release-Texte von GitHub ================= */
+function newsItem(rel) {
+  const lines = String(rel.body || '').replace(/\r/g, '').split('\n')
+    .filter(l => !/^\s*(Co-Authored-By|Claude-Session|Signed-off-by|🤖|https:\/\/claude\.ai\/)/i.test(l));
+  const first = lines.findIndex(l => l.trim());
+  const title = (first >= 0 ? lines[first].trim() : rel.name || rel.tag_name || '').replace(/\s*\(#\d+\)\s*$/, '');
+  const points = [], text = [];
+  for (const l of lines.slice(first + 1)) {
+    const m = /^\s*[-*•]\s+(.*)/.exec(l);
+    if (m) points.push(m[1].trim());
+    else if (l.trim() && l.startsWith(' ') && points.length) points[points.length - 1] += ' ' + l.trim();
+    else if (/:\s*$/.test(l.trim()) && l.trim().length < 40) points.push('§' + l.trim().replace(/:\s*$/, ''));
+    else if (l.trim()) text.push(l.trim());
+  }
+  return { tag: rel.tag_name || '', date: rel.published_at || '', title, points: points.slice(0, 20), text: text.join(' ').slice(0, 600),
+           internal: /^(CI|Build|Intern)\b/i.test(title) };
+}
+async function showNews() {
+  const box = $('newsList'), esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  box.textContent = 'Lade …';
+  try {
+    let repo = 'businessheavenlybloodwolf-netizen/Nova';
+    try { const v = await (await fetch('version.json')).json(); if (v.repo) repo = v.repo; } catch {}
+    const rels = await (await fetch(`https://api.github.com/repos/${repo}/releases?per_page=30`)).json();
+    if (!Array.isArray(rels)) throw new Error('keine Liste');
+    const date = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString('de-DE', { timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' Uhr'; };
+    box.innerHTML = rels.filter(r => !r.draft).map(newsItem).filter(it => !it.internal).map(it =>
+      `<div class="nv"><div class="nvt">${esc(it.title)}</div><div class="nvm">${esc(it.tag)} · ${date(it.date)}` +
+      (APP_BUILD && it.tag === APP_BUILD ? '<span class="nvb">installiert</span>' : '') +
+      (APP_BUILD && /^v\d/.test(APP_BUILD) && newer(it.tag, APP_BUILD) ? '<span class="nvb new">neu</span>' : '') + '</div>' +
+      (it.text ? `<p>${esc(it.text)}</p>` : '') +
+      (it.points.length ? '<ul>' + it.points.map(p => p[0] === '§' ? `<li class="sub">${esc(p.slice(1).toUpperCase())}</li>` : `<li>${esc(p)}</li>`).join('') + '</ul>' : '') +
+      '</div>').join('') || 'Keine Updates gefunden.';
+  } catch { box.textContent = 'Update-Infos gerade nicht abrufbar (keine Internetverbindung?).'; }
+}
+$('newsBtn').onclick = showNews;
+
 /* ================= Nova-Uhr (Wear OS) ================= */
 // Die Uhr schickt Fragen ans Handy; beantwortet wird mit dem normalen Gehirn (PC, Claude, Gemini).
 // Läuft die App nicht, fragt die Uhr Claude selbst – dafür bekommt sie hier Key, Name, Persönlichkeit und Gedächtnis.

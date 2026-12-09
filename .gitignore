@@ -17,6 +17,7 @@ greeting_last.txt
 memory.json
 nova.log
 reminders.json
+updates.json
 remote_sessions.json
 selftest.txt
 overlay_*selftest.png

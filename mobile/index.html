@@ -52,6 +52,14 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 #settings, #confirm { position: fixed; inset: 0; z-index: 10; background: #02030a; display: none; overflow-y: auto;
   padding: calc(env(safe-area-inset-top) + 18px) 18px calc(env(safe-area-inset-bottom) + 30px); }
 #settings h2 { margin: 0 0 10px; font-size: 19px; letter-spacing: .2em; color: var(--accent); }
+#newsList .nv { padding: 10px 0; border-bottom: 1px solid #ffffff14; }
+#newsList .nvt { font-size: 15px; font-weight: 600; }
+#newsList .nvm { font-size: 12px; opacity: .6; margin: 2px 0 4px; }
+#newsList .nvb { background: #1f6f4a; color: #c9ffe3; border-radius: 6px; padding: 1px 6px; font-size: 11px; margin-left: 4px; }
+#newsList .nvb.new { background: var(--accent); color: #02030a; }
+#newsList ul { margin: 2px 0 0 18px; padding: 0; font-size: 13px; line-height: 1.5; }
+#newsList .sub { list-style: none; margin-left: -18px; font-size: 11px; letter-spacing: .08em; opacity: .6; margin-top: 4px; }
+#newsList p { margin: 2px 0; font-size: 13px; opacity: .85; line-height: 1.45; }
 #settings h3 { margin: 22px 0 6px; font-size: 14px; letter-spacing: .12em; text-transform: uppercase; opacity: .8; }
 .field { display: block; font-size: 13px; opacity: .75; margin: 10px 0 4px; }
 #settings input, #settings select, #settings textarea { width: 100%; font-size: 16px; padding: 10px 12px; border-radius: 10px;
@@ -158,6 +166,11 @@ html.assist #mic { width: 62px; height: 62px; font-size: 26px; }
 
   <h3>Persönlichkeit</h3>
   <textarea id="sPers" placeholder="leer = Standard (höflicher Butler)"></textarea>
+
+  <h3>Was ist neu</h3>
+  <p class="note">Die letzten Nova-Versionen und was sich geändert hat.</p>
+  <button class="btn sec" id="newsBtn">Updates anzeigen</button>
+  <div id="newsList"></div>
 
   <h3>Alle Rechte für Nova</h3>
   <p class="note">Hier sehen Sie auf einen Blick, was Nova auf diesem Handy darf. Ein Tipp auf „Einschalten“ öffnet die richtige Android-Einstellung.</p>
