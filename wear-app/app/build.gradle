@@ -17,6 +17,8 @@ android {
         targetSdk 34
         versionCode Math.max(nums[0] * 10000 + nums[1] * 100 + nums[2], 1)
         versionName ver
+        // Woher die Update-Übersicht ("Neu") die Release-Texte holt
+        resValue 'string', 'nova_repo', (project.findProperty('novaRepo') ?: 'businessheavenlybloodwolf-netizen/Nova').toString()
     }
 
     compileOptions {

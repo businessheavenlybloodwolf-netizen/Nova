@@ -39,7 +39,7 @@ public class WatchActivity extends Activity {
     private static final int REQ_SPEECH = 1;
 
     private OrbView orb;
-    private TextView status, answer;
+    private TextView title, status, answer;
     private ScrollView scroll;
     private WatchConfig cfg;
     private NovaBrain brain;
@@ -87,7 +87,7 @@ public class WatchActivity extends Activity {
         col.setGravity(Gravity.CENTER_HORIZONTAL);
         col.setPadding(dp(22), dp(10), dp(22), dp(40));
 
-        TextView title = new TextView(this);
+        title = new TextView(this);
         title.setText(cfg.name().toUpperCase(Locale.GERMANY));
         title.setTextColor(Color.argb(150, 160, 200, 255));
         title.setTextSize(11);
@@ -106,6 +106,21 @@ public class WatchActivity extends Activity {
         status.setGravity(Gravity.CENTER);
         status.setText("Tippen zum Sprechen");
         col.addView(status);
+
+        TextView news = new TextView(this);                 // Update-Übersicht: was ist neu in Nova
+        news.setText("Neu");
+        news.setTextColor(Color.argb(200, 160, 200, 255));
+        news.setTextSize(12);
+        news.setGravity(Gravity.CENTER);
+        news.setPadding(dp(14), dp(5), dp(14), dp(5));
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(1), Color.argb(90, 160, 200, 255));
+        news.setBackground(bg);
+        news.setOnClickListener(v -> showNews());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(6);
+        col.addView(news, lp);
 
         answer = new TextView(this);
         answer.setTextColor(Color.WHITE);
@@ -154,6 +169,7 @@ public class WatchActivity extends Activity {
             } finally {
                 buf.release();
             }
+            title.setText(cfg.name().toUpperCase(Locale.GERMANY));     // Name kann sich beim Abgleich ändern
         });
     }
 
@@ -236,7 +252,10 @@ public class WatchActivity extends Activity {
         if (ttsReady && !a.text.isEmpty()) {
             setState(a.error ? OrbView.State.ERROR : OrbView.State.SPEAKING, "spricht" + via);
             Bundle p = new Bundle();
-            tts.speak(forSpeech(a.text), TextToSpeech.QUEUE_FLUSH, p, (a.error ? "err:" : "ok:") + my);
+            String say = forSpeech(a.text);
+            int max = TextToSpeech.getMaxSpeechInputLength() - 1;      // längere Texte liest Android sonst gar nicht vor
+            if (say.length() > max) say = say.substring(0, max);
+            tts.speak(say, TextToSpeech.QUEUE_FLUSH, p, (a.error ? "err:" : "ok:") + my);
         } else {
             setState(a.error ? OrbView.State.ERROR : OrbView.State.IDLE, a.error ? "Fehler" : "Antwort" + via);
         }
@@ -274,10 +293,31 @@ public class WatchActivity extends Activity {
                         + (cfg.hasPhoneConfig() ? "" : "\n\nÖffne Nova einmal auf dem Handy, dann kommen Key und Einstellungen automatisch.");
                 new AlertDialog.Builder(this).setTitle(cfg.name()).setMessage(msg)
                         .setPositiveButton("Key eingeben", (d, w) -> enterKey())
-                        .setNeutralButton("Verlauf löschen", (d, w) -> { brain.clearHistory(); answer.setText(""); })
-                        .setNegativeButton("Schließen", null).show();
+                        .setNeutralButton("Was ist neu", (d, w) -> showNews())
+                        .setNegativeButton("Verlauf löschen", (d, w) -> { brain.clearHistory(); answer.setText(""); }).show();
             });
         });
+    }
+
+    /** Update-Übersicht: die letzten Nova-Versionen und was neu ist (Release-Texte von GitHub). */
+    private void showNews() {
+        ScrollView sv = new ScrollView(this);
+        TextView tv = new TextView(this);
+        tv.setTextColor(Color.rgb(220, 228, 245));
+        tv.setTextSize(13);
+        tv.setPadding(dp(18), dp(10), dp(18), dp(40));
+        tv.setText("Lade …");
+        sv.addView(tv);
+        AlertDialog dlg = new AlertDialog.Builder(this).setTitle("Was ist neu").setView(sv)
+                .setPositiveButton("Schließen", null).show();
+        String installed = "";
+        try { installed = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) {}
+        final String inst = installed;
+        final String repo = getString(R.string.nova_repo);
+        new Thread(() -> {                                  // eigener Thread: eine laufende Frage blockiert die Liste nicht
+            CharSequence t = NewsFeed.load(repo, inst);
+            ui.post(() -> { if (dlg.isShowing()) { tv.setText(t); sv.scrollTo(0, 0); } });
+        }).start();
     }
 
     private void enterKey() {
