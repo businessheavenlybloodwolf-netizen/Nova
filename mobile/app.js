@@ -1249,6 +1249,7 @@ function renderPc() {
   mk('Kopplung entfernen', () => { if (confirm('Kopplung mit dem PC entfernen?')) { pc = null; store.set('pc', null); pcOnline = false; showMode(); renderPc(); setupCalls(false, true); } });
 }
 $('setBtn').onclick = () => {
+  refreshWatch();
   $('sKey').value = cfg.key; $('sGemKey').value = cfg.gemKey; $('sBrain').value = cfg.brain || 'auto'; $('sName').value = cfg.name; $('sAnrede').value = anrede(); $('sCity').value = cfg.city; $('sLimit').value = cfg.limit;
   $('sConvo').checked = !!cfg.convo; $('sUsePc').checked = !!cfg.usePc; $('sPers').value = cfg.personality;
   $('sVoice').value = cfg.voice || ''; $('sPcVoice').checked = cfg.pcVoice !== false; $('sCalls').checked = cfg.calls !== false; renderCalls(); renderPhoneCtl(); renderRights();
@@ -1630,6 +1631,54 @@ async function showNews() {
   } catch { box.textContent = 'Update-Infos gerade nicht abrufbar (keine Internetverbindung?).'; }
 }
 $('newsBtn').onclick = showNews;
+
+/* ================= Uhr-App über das Handy aktualisieren (per Bluetooth) ================= */
+let watchLatest = null;            // {tag, url} der neuesten NovaWatch.apk
+async function latestWatchApk() {
+  if (watchLatest) return watchLatest;
+  let repo = 'businessheavenlybloodwolf-netizen/Nova';
+  try { const v = await (await fetch('version.json')).json(); if (v.repo) repo = v.repo; } catch {}
+  const j = await (await fetch(`https://api.github.com/repos/${repo}/releases/latest`)).json();
+  const a = (j.assets || []).find(x => x.name === 'NovaWatch.apk');
+  if (!a) throw new Error('Im neuesten Release ist keine Uhr-App.');
+  return (watchLatest = { tag: j.tag_name, url: a.browser_download_url });
+}
+async function refreshWatch() {
+  if (!NovaWear || !NovaWear.watchInfo) return;
+  let w; try { w = await NovaWear.watchInfo(); } catch { return; }
+  $('watchBox').style.display = w.count ? '' : 'none';
+  if (!w.count) return;
+  let latest = null; try { latest = await latestWatchApk(); } catch {}
+  const v = w.version || '';
+  $('watchInfo').textContent = `${w.name || 'Uhr'} verbunden · Uhr-App: ` + (v ? 'v' + v.replace(/^v/, '') : 'alte Version (einmal per PC aktualisieren)') +
+    (latest ? ` · neueste: ${latest.tag}` : '');
+  const old = !v || (latest && newer(latest.tag, v));
+  $('watchUpd').textContent = old ? 'Uhr-App aktualisieren' : 'Uhr-App neu aufspielen';
+  $('watchUpd').disabled = !v;                       // alte Uhr-Apps können noch nichts empfangen
+  return { w, latest, old: old && !!v };
+}
+$('watchUpd').onclick = async () => {
+  const b = $('watchUpd'); b.disabled = true; $('watchState').textContent = 'Starte …';
+  try {
+    const l = await latestWatchApk();
+    await NovaWear.updateWatch({ url: l.url });
+  } catch (e) { $('watchState').textContent = (e && e.message) || 'Uhr-Update fehlgeschlagen.'; b.disabled = false; }
+};
+if (NovaWear && NovaWear.addListener) {
+  NovaWear.addListener('watchUpdate', e => {
+    $('watchState').textContent = e.text || '';
+    if (['done', 'error', 'blocked'].includes(e.state)) { $('watchUpd').disabled = false; if (e.state === 'done') refreshWatch(); }
+    if (e.state && !['download', 'sending'].includes(e.state)) addMsg('tool', '⌚ ' + e.text);
+  });
+  // Beim Start: gibt es eine neuere Uhr-App? Dann einmal je Version Bescheid geben
+  setTimeout(async () => {
+    const r = await refreshWatch().catch(() => null);
+    if (!r || !r.old || !r.latest) return;
+    if (localStorage.getItem('watchHint') === r.latest.tag) return;
+    localStorage.setItem('watchHint', r.latest.tag);
+    addMsg('tool', `⌚ Für die Uhr gibt es ${r.latest.tag} – Einstellungen → Nova-Uhr → „Uhr-App aktualisieren“.`);
+  }, 6000);
+}
 $('topNews').onclick = () => {                        // Knopf oben: Einstellungen öffnen, direkt zur Update-Übersicht
   $('setBtn').click(); showNews(); setTimeout(() => $('newsBtn').scrollIntoView({ block: 'start' }), 50);
 };

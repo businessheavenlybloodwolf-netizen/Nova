@@ -247,6 +247,11 @@ Installieren: Wear OS hat keinen Browser-Download – am einfachsten per ADB üb
   Uhr: Einstellungen -> System -> Info -> 7x auf "Build-Nummer" tippen; dann Entwickleroptionen ->
   "ADB-Debugging" und "Debugging über WLAN" an. Am PC: adb pair <IP:Port> (Kopplungscode der Uhr),
   dann adb connect <IP:Port> und adb install NovaWatch.apk
+  Update übers Handy (ab Uhr-App v1.0.75, Uhr per Bluetooth mit dem Handy verbunden):
+    Handy-App -> ⚙ -> "Nova-Uhr" -> "Uhr-App aktualisieren". Das Handy lädt die neue Uhr-App und schickt sie
+    an die Uhr. Auf der Uhr erscheint "Nova-Update bereit" -> antippen -> "Installieren". Beim ersten Mal fragt
+    die Uhr, ob Nova Apps installieren darf ("Aus dieser Quelle zulassen") – einschalten, zurück zu Nova.
+    Erlaubt eine Uhr das nicht, bleibt der Weg über den PC (unten).
   Einfacher mit dem Tablet-Werkzeug (lädt die neueste NovaWatch.apk selbst):
     python tablet/nova_tablet.py uhr --koppeln IP:PORT CODE --ip IP:PORT   (beim ersten Mal)
     python tablet/nova_tablet.py uhr                                         (Update – letzte Adresse wird gemerkt;

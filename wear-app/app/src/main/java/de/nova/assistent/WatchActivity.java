@@ -67,7 +67,28 @@ public class WatchActivity extends Activity {
             @Override public void onError(String id) { ui.post(() -> afterSpeech(id)); }
         });
         loadPhoneConfig();
-        if (saved == null) ui.postDelayed(this::listen, 400);      // App geöffnet -> gleich zuhören
+        if (android.os.Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 2);   // für "Nova-Update bereit"
+        if (getIntent().getBooleanExtra(WatchUpdate.EXTRA_INSTALL, false)) ui.postDelayed(this::installUpdate, 300);
+        else if (saved == null) ui.postDelayed(this::listen, 400);      // App geöffnet -> gleich zuhören
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        if (i.getBooleanExtra(WatchUpdate.EXTRA_INSTALL, false)) installUpdate();
+    }
+
+    private boolean waitPermission;
+
+    /** Vom Handy geschicktes Update installieren (Benachrichtigung "Nova-Update bereit" angetippt). */
+    private void installUpdate() {
+        if (!WatchUpdate.pending(this)) { status.setText("Kein Update vorhanden"); return; }
+        String msg = WatchUpdate.install(this);
+        waitPermission = msg != null && msg.startsWith("Einmalig");
+        status.setText(msg == null ? "installiert Update …" : "Update");
+        if (msg != null) { answer.setTextColor(Color.WHITE); answer.setText(msg); }
     }
 
     private int dp(float v) {
@@ -140,6 +161,10 @@ public class WatchActivity extends Activity {
         super.onResume();
         orb.setRunning(true);
         loadPhoneConfig();
+        if (waitPermission && getPackageManager().canRequestPackageInstalls()) {   // zurück aus "Aus dieser Quelle zulassen"
+            waitPermission = false;
+            ui.postDelayed(this::installUpdate, 300);
+        }
     }
 
     @Override
