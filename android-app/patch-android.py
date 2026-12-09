@@ -34,7 +34,7 @@ if "libadb-android" not in s:
     s = s.replace("dependencies {", "dependencies {\n"
                   "    implementation 'com.github.MuntashirAkon:libadb-android:3.1.1'\n"
                   "    implementation 'org.conscrypt:conscrypt-android:2.5.3'\n"
-                  "    implementation 'org.bouncycastle:bcpkix-jdk18on:1.78.1'", 1)
+                  "    implementation 'org.bouncycastle:bcpkix-jdk15to18:1.81'", 1)
 if "OSGI-INF/MANIFEST.MF" not in s:                    # Bouncy Castle bringt doppelte Metadaten mit
     s = s.replace("android {", "android {\n    packagingOptions {\n        resources {\n"
                   "            excludes += ['META-INF/versions/9/OSGI-INF/MANIFEST.MF']\n        }\n    }", 1)
